@@ -482,4 +482,10 @@
 - Final verification: Release build exit 0, Debug build exit 0, ctest Release 116/116, ctest Debug 116/116.
 - `tests/test_drdynvc.cpp` working-tree hash equals HEAD hash; no accidental test edit remains.
 - 220 worktree status entries remain from historical evidence, generated probes, recordings, and prior work. They are unclassified and preserved; no checkout/reset/restore/delete was used.
-- Unverified: real-device DPI visuals, live reconnect with changed channel ids, live socket failure injection, and desktop warning-dialog presentation.
+- Unverified: real-device DPI visuals, live reconnect with changed channel ids, live socket failure injection, and desktop warning-dialog presentation.## 最终反思：批903-940全程
+- 检查项: 重述目标(持续修复 rtsc_gui 的可见缺陷与功能失败); 复核中间结论(批915 #47、批917 #50、批918候选均被证伪); 复核工具调用(读取/搜索/编译/ctest/变异/git push); 枚举替代路径(真机验证、源码守卫、注入测试、静态全路径审计); 证伪当前结论(三次可靠发送失败变异、剪贴板三变异、DPI字体变异、重连路径守卫); 检查不足(真实机器 DPI、socket失败、重连动态id、MessageBox视觉仍未验证)。
+- 结论: 当前已完成的产品改动均有红证→实现→变异红→恢复绿→双配置全量 ctest 证据；未将被证伪候选写入产品。
+- 偏差: 批920红证初次锚点错误导致 SKIP；批922首版 OpenClipboard(NULL) 修复仍违反 Win32 owner 约束；批923前服务端写失败未传播；批930前音频重连只 Reset 未按新静态id重绑；批932 trace 局部变量生命周期不足；每项均已纠正。
+- 纠正措施: 锚点改为源码真实结构并重跑 FAIL；按 Microsoft Learn 改用有效 owner并补回滚；新增服务端失败计数与诊断；新增按名称重绑定；移动 trace owner至session-loop作用域；所有修正均重新编译、变异、双配置测试。
+- 证据位置: [BASH: Release/Debug build exit 0; ctest Release/Debug 100% tests passed, 116/116]; [BASH: git push e3dec52..fe17199 master -> master]; [READ:tools/rtsc_gui/main.cpp:3419-3486]; [READ:src/client/client.cpp:55-75]; [READ:src/channel/rail_client.cpp:336-343]; [READ:src/channel/cliprdr_server.cpp:431-443].
+- 教训: 任何回调、状态、计数或资源都必须沿所有成功/失败/重连/销毁路径追踪，并以独立变异证明守卫真正命中；未验证真机边界必须显式保留。
