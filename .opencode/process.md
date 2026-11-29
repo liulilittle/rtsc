@@ -463,4 +463,8 @@
 - Audited server Cliprdr/Rdpdr/Rdpsnd/RdpGfx counter structs, Fill* functions, and tools/rtsc_server/diag_format.cpp consumers. The new format_data_apply_fail field is present at all three layers; existing counters are similarly consumed.
 - Audited GUI clipboard/audio diagnostics: local_apply_fail_count and audio reject/capture counters are consumed by main.cpp summaries and unit-tested formatter paths.
 - No product defect found. Full Release/Debug build and ctest remain green 116/116 x2.
-- Unverified: visual formatting of long diagnostic lines on a live console/window.
+- Unverified: visual formatting of long diagnostic lines on a live console/window.## Batch937: residual failure-path audit
+- Audited remaining GUI failure/reporting branches after batch936: screenshot, smartcard, clipboard download, RDP save, bitmap cache, reconnect and diagnostic summaries all expose failure outcomes; no product defect found.
+- Evidence locations: tools/rtsc_gui/main.cpp:3703-3747, 3883-3897, 3986-4027, 4050-4071, 4967-4983; tools/rtsc_gui/screenshot_save.cpp:24-52.
+- Verification reused Release/Debug zero-error builds and ctest 116/116 x2.
+- Unverified: visual desktop rendering of warning dialogs and long diagnostic output.
