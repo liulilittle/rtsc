@@ -529,11 +529,14 @@ void DrdynvcClient::CloseChannel(uint32_t channel_id) {
 }
 
 void DrdynvcClient::SendPdu(const std::vector<uint8_t>& dvc_pdu) {
-    if (!send_) return;
+    if (!send_ && !reliable_send_) return;
     const std::vector<std::vector<uint8_t>> chunks =
         rtsc::proto::FragmentChannelMessage(
             dvc_pdu, rtsc::proto::kDefaultChannelChunkSize);
-    for (const auto& chunk : chunks) send_(chunk);
+    for (const auto& chunk : chunks) {
+        if (reliable_send_ && !reliable_send_(chunk)) return;
+        if (!reliable_send_) send_(chunk);
+    }
 }
 
 }  // namespace rtsc::channel

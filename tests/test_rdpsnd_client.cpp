@@ -203,6 +203,20 @@ RTSC_TEST(rdpsnd_server_formats_triggers_client_formats) {
     CHECK_EQ(client.quality_mode_count(), static_cast<unsigned>(1));
 }
 
+RTSC_TEST(rdpsnd_reliable_sender_failure_is_nonfatal) {
+    MockPlayer player;
+    rtsc::channel::RdpsndClient client(
+        &player, [](const std::vector<uint8_t>&) {});
+    unsigned calls = 0;
+    client.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        ++calls;
+        return false;
+    });
+    FeedPdu(client, SndMsgType::kFormats,
+             ServerFormatsBody({PcmFormat(2, 44100)}, 8));
+    CHECK(calls >= 1);
+}
+
 RTSC_TEST(rdpsnd_wave2_plays_and_confirms) {
     MockPlayer player;
     std::vector<std::vector<uint8_t>> sent;

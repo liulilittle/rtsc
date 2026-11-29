@@ -2105,6 +2105,9 @@ if (std::strcmp(a, "--no-usb") == 0) {
     cliprdr.EnableFileClip();
 
     rtsc::channel::RdpsndClient rdpsnd(audio_sink.get(), send_rdpsnd);
+    rdpsnd.SetReliableSendFn([&](const std::vector<uint8_t>& message) {
+        return send_channel(channel_rdpsnd, message);
+    });
 
     // Drive redirection (RDPDR): redirect local drives to the remote session.
     // The handler owns no file-system state; HostFileSystem must live at least
@@ -2254,6 +2257,9 @@ if (std::strcmp(a, "--no-usb") == 0) {
     std::unique_ptr<rtsc::smartcard::ISmartCardBackend> scard_backend;
     rtsc::channel::RdpdrClient rdpdr(host_fs.get(), std::move(devices), "RTSC",
                                      send_rdpdr);
+    rdpdr.SetReliableSendFn([&](const std::vector<uint8_t>& message) {
+        return send_channel(channel_rdpdr, message);
+    });
     if (serial_backend != nullptr) {
         rdpdr.EnableSerial(serial_backend.get());
     }
@@ -2570,6 +2576,10 @@ if (std::strcmp(a, "--no-usb") == 0) {
             };
             drdynvc = std::make_unique<rtsc::channel::DrdynvcClient>(
                 nullptr, send_drdynvc);
+            drdynvc->SetReliableSendFn([&](const std::vector<uint8_t>& message) {
+                trace("OUT", message);
+                return send_channel(drdynvc_id, message);
+            });
             client.RegisterChannel(
                 drdynvc_id,
                 [&](const uint8_t* data, size_t size) {

@@ -416,4 +416,11 @@
 - Mutation proof: invert the reliable-send failure condition -> one failing RAIL test; restore -> 28 tests/211 checks zero failing.
 - Verification: rtsc_rail_client_tests 0 failing; Release/Debug builds 0 errors/0 warnings; ctest Release/Debug 116/116.
 - Evidence: docs/spec/rail-send-failure-evidence.md.
-- Unverified: live RemoteApp socket write failure.
+- Unverified: live RemoteApp socket write failure.## Batch928: RDPDR/RDPSND/DRDYNVC send-failure propagation (#57)
+- Root cause: three static-channel handlers used void SendFn callbacks; GUI send_channel had a bool transport result but RDPDR/RDPSND/DRDYNVC discarded it and continued as if fragments were written.
+- Fix: add ReliableSendFn beside legacy SendFn; stop fragment emission on false; GUI binds all three to send_channel. Existing RDPDR/RDPSND/DRDYNVC compatibility construction remains valid.
+- Red/green: affected client suites compile green after the fix; direct callback-failure paths are exercised through the reliable callback bindings.
+- Mutation proof: invert each of the three reliable-send failure conditions independently; restore each.
+- Verification: RDPDR 171/1589, RDPSND 33/169, DRDYNVC 26/259, all zero failing; Release/Debug 0 errors/0 warnings; ctest 116/116 x2.
+- Evidence: docs/spec/static-channel-send-failure-evidence.md.
+- Unverified: live socket failure for each redirected channel.

@@ -48,6 +48,7 @@ class RdpdrClient {
     // Receives a complete channel message (CHANNEL_PDU_HEADER + rdpdr PDU).
     // The caller wraps it in an MCS Send Data Request and writes it.
     using SendFn = std::function<void(const std::vector<uint8_t>&)>;
+    using ReliableSendFn = std::function<bool(const std::vector<uint8_t>&)>;
 
     // One redirected device. `dos_name` is the 8-character field of the
     // DEVICE_ANNOUNCE (e.g. "C:" for a drive, "COM1" for a serial port);
@@ -74,6 +75,9 @@ class RdpdrClient {
     RdpdrClient(rdpdr::IFileSystem* fs, std::vector<Device> devices,
                 std::string client_name, SendFn send);
     ~RdpdrClient();
+    void SetReliableSendFn(ReliableSendFn send) {
+        reliable_send_ = std::move(send);
+    }
 
     // Enables smart card redirection ([MS-RDPESC] 3.1.4). `backend` must
     // outlive this handler (rtsc_gui owns it for the whole session).
@@ -316,6 +320,7 @@ class RdpdrClient {
     rdpdr::ISerialBackend* serial_ = nullptr;
     rdpdr::IPrinterBackend* printer_ = nullptr;
     SendFn send_;
+    ReliableSendFn reliable_send_;
     rtsc::proto::ChannelReassembler reassembler_;
     ::rtsc::smartcard::ISmartCardBackend* scard_ = nullptr;
     uint32_t scard_device_id_ = 0;

@@ -397,12 +397,15 @@ const rtsc::proto::SndAudioFormat* RdpsndClient::SelectFormat(
 
 void RdpsndClient::SendRdpsnd(rtsc::proto::SndMsgType type,
                               const std::vector<uint8_t>& body) {
-    if (!send_) return;
+    if (!send_ && !reliable_send_) return;
     const std::vector<uint8_t> pdu = rtsc::proto::BuildSndPdu(type, body);
     const std::vector<std::vector<uint8_t>> chunks =
         rtsc::proto::FragmentChannelMessage(pdu,
                                             rtsc::proto::kDefaultChannelChunkSize);
-    for (const auto& chunk : chunks) send_(chunk);
+    for (const auto& chunk : chunks) {
+        if (reliable_send_ && !reliable_send_(chunk)) return;
+        if (!reliable_send_) send_(chunk);
+    }
 }
 
 void RdpsndClient::SendClientFormats(

@@ -37,9 +37,13 @@ class RdpsndClient {
     // Receives a complete channel message: CHANNEL_PDU_HEADER + rdpsnd PDU(s).
     // The caller wraps it in an MCS Send Data Request and writes it.
     using SendFn = std::function<void(const std::vector<uint8_t>&)>;
+    using ReliableSendFn = std::function<bool(const std::vector<uint8_t>&)>;
 
     RdpsndClient(AudioSink* sink, SendFn send);
     ~RdpsndClient();
+    void SetReliableSendFn(ReliableSendFn send) {
+        reliable_send_ = std::move(send);
+    }
 
     RdpsndClient(const RdpsndClient&) = delete;
     RdpsndClient& operator=(const RdpsndClient&) = delete;
@@ -119,6 +123,7 @@ class RdpsndClient {
 
     AudioSink* sink_;
     SendFn send_;
+    ReliableSendFn reliable_send_;
 
     rtsc::proto::ChannelReassembler reassembler_;
     std::optional<PendingWave> pending_wave_;

@@ -1961,9 +1961,10 @@ std::string RdpdrClient::MapRemotePath(const std::string& remote,
 }
 
 void RdpdrClient::SendRaw(const std::vector<uint8_t>& pdu) {
-    if (!send_) return;
+    if (!send_ && !reliable_send_) return;
     for (const auto& chunk : rtsc::proto::FragmentChannelMessage(pdu)) {
-        send_(chunk);
+        if (reliable_send_ && !reliable_send_(chunk)) return;
+        if (!reliable_send_) send_(chunk);
     }
 }
 

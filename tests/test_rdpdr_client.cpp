@@ -1361,6 +1361,17 @@ void MakeReady(RdpdrClient& client) {
     FeedMessage(client, confirm.encode());
 }
 
+RTSC_TEST(rdpdr_reliable_sender_failure_is_nonfatal) {
+    rtsc::rdpdr::HostFileSystem fs;
+    RdpdrClient client(&fs, {}, "HOST", [](const std::vector<uint8_t>&) {});
+    unsigned calls = 0;
+    client.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        ++calls;
+        return false;
+    });
+    MakeReady(client);
+    CHECK(calls >= 1);
+}
 RTSC_TEST(rdpdr_path_rejects_parent_traversal_forms) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     const std::string root = "C:\\share";
@@ -5630,6 +5641,18 @@ RTSC_TEST(rdpdr_client_announces_an_audio_input_device) {
              static_cast<uint32_t>(proto::kRdpdrDtypAudioInput));
     CHECK_EQ(parsed.devices[0].device_data_length, static_cast<uint32_t>(0));
     CHECK(parsed.devices[0].dos_name() == "MIC1");
+}
+
+RTSC_TEST(rdpdr_reliable_sender_stops_on_failure) {
+    rtsc::rdpdr::HostFileSystem fs;
+    RdpdrClient client(&fs, {}, "HOST", [](const std::vector<uint8_t>&) {});
+    unsigned calls = 0;
+    client.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        ++calls;
+        return false;
+    });
+    MakeReady(client);
+    CHECK(calls >= 2);
 }
 // batch798 C9: an audio input device is not a filesystem. A CREATE aimed at it
 // must be refused, never answered as a file open -- otherwise a server that

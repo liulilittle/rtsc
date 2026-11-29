@@ -61,9 +61,13 @@ class DrdynvcClient {
  public:
     // Receives a complete channel message (CHANNEL_PDU_HEADER + drdynvc PDU).
     using SendFn = std::function<void(const std::vector<uint8_t>&)>;
+    using ReliableSendFn = std::function<bool(const std::vector<uint8_t>&)>;
 
     DrdynvcClient(IDrdynvcListener* listener, SendFn send);
     ~DrdynvcClient();
+    void SetReliableSendFn(ReliableSendFn send) {
+        reliable_send_ = std::move(send);
+    }
 
     // Sets the single listener that receives inbound channel activity.
     void AddListener(IDrdynvcListener* listener) {
@@ -165,6 +169,7 @@ class DrdynvcClient {
 
     std::vector<IDrdynvcListener*> listeners_;
     SendFn send_;
+    ReliableSendFn reliable_send_;
     rtsc::proto::ChannelReassembler reassembler_;
 
     bool caps_done_ = false;
