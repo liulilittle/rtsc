@@ -33,9 +33,9 @@ uint32_t MapAdvertisedFormat(uint32_t format) {
 namespace {
 
 #if defined(_WIN32)
-// The Win32 clipboard. The clipboard is a process-wide resource, so the window
-// handle passed to OpenClipboard is nullptr (no WM_DRAWCLIPBOARD owner needed
-// here: the window backend observes changes itself).
+// The Win32 clipboard. Read-only operations do not need a window owner. Writes
+// use the desktop window as owner because EmptyClipboard transfers ownership
+// before SetClipboardData publishes the prepared block.
 //
 // The server serves one shared clipboard to every session (shared desktop
 // semantics). OpenClipboard is process-global and OpenClipboard/CloseClipboard
@@ -133,24 +133,35 @@ class Win32Clipboard final : public Clipboard {
 
     bool write(uint32_t format, const std::vector<uint8_t>& data) override {
         std::lock_guard<std::mutex> lock(g_clipboard_mutex);
-        if (!OpenClipboard(nullptr)) return false;
-        EmptyClipboard();
-        bool ok = true;
+        if (!OpenClipboard(GetDesktopWindow())) return false;
+        // Allocate and fill the block BEFORE the clipboard is emptied: an
+        // allocation failure must leave the previous contents untouched, and a
+        // failed publish must release the block instead of leaking it.
+        HGLOBAL handle = nullptr;
         if (!data.empty()) {
-            HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, data.size());
+            handle = GlobalAlloc(GMEM_MOVEABLE, data.size());
             if (handle == nullptr) {
-                ok = false;
-            } else {
-                void* ptr = GlobalLock(handle);
-                if (ptr == nullptr) {
-                    GlobalFree(handle);
-                    ok = false;
-                } else {
-                    std::memcpy(ptr, data.data(), data.size());
-                    GlobalUnlock(handle);
-                    if (SetClipboardData(format, handle) == nullptr) ok = false;
-                }
+                CloseClipboard();
+                return false;
             }
+            void* ptr = GlobalLock(handle);
+            if (ptr == nullptr) {
+                GlobalFree(handle);
+                CloseClipboard();
+                return false;
+            }
+            std::memcpy(ptr, data.data(), data.size());
+            GlobalUnlock(handle);
+        }
+        if (!EmptyClipboard()) {
+            GlobalFree(handle);
+            CloseClipboard();
+            return false;
+        }
+        bool ok = true;
+        if (handle != nullptr && SetClipboardData(format, handle) == nullptr) {
+            GlobalFree(handle);
+            ok = false;
         }
         CloseClipboard();
         return ok;

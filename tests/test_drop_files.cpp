@@ -586,4 +586,51 @@ RTSC_TEST(drop_files_serves_real_file_end_to_end) {
     CHECK_BYTES(out, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
 }
 
+// Batch922 (#54): Win32Clipboard::write calls EmptyClipboard() first, then
+// allocates and publishes the new block. Two failure paths used to lose data
+// permanently: (a) SetClipboardData failing left the allocated HGLOBAL
+// unreleased (leak), and (b) either failure left the clipboard already
+// emptied, so the user lost whatever they had copied. The block must be
+// allocated and filled before EmptyClipboard, and a failed publish must free
+// the block.
+RTSC_TEST(clipboard_write_allocates_before_emptying_and_frees_on_failure) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) +
+                         "/src/clipboard/clipboard.cpp",
+                     std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t begin = src.find("bool write(uint32_t format");
+    const size_t end = begin == std::string::npos
+                           ? std::string::npos
+                           : src.find("uint64_t sequence_number() const override",
+                                      begin);
+    CHECK(begin != std::string::npos);
+    CHECK(end != std::string::npos);
+    if (begin == std::string::npos || end == std::string::npos) return;
+    const std::string body = src.substr(begin, end - begin);
+    CHECK(body.find("OpenClipboard(GetDesktopWindow())") != std::string::npos);
+    CHECK(body.find("if (!EmptyClipboard())") != std::string::npos);
+    const size_t empty = body.find("EmptyClipboard()");
+    const size_t alloc = body.find("GlobalAlloc(");
+    CHECK(empty != std::string::npos);
+    CHECK(alloc != std::string::npos);
+    if (empty == std::string::npos || alloc == std::string::npos) return;
+    // The allocation must exist before the clipboard is emptied, otherwise a
+    // failed allocation destroys the previous contents for nothing.
+    CHECK(alloc < empty);
+    // A publish failure must release the block it allocated.
+    const size_t publish = body.find("SetClipboardData(");
+    CHECK(publish != std::string::npos);
+    if (publish == std::string::npos) return;
+    const std::string after = body.substr(publish);
+    CHECK(after.find("GlobalFree(") != std::string::npos);
+    const size_t empty_failure = body.find("if (!EmptyClipboard())");
+    CHECK(empty_failure != std::string::npos);
+    if (empty_failure != std::string::npos) {
+        CHECK(body.find("GlobalFree(handle)", empty_failure) !=
+              std::string::npos);
+    }
+}
 int main() { return rtsc::test::run_all("rtsc_clipboard_tests"); }

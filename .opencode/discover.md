@@ -898,3 +898,5 @@ tsc-recording-20261125-070809.(æ‰©å±•åè¢«æˆªæ–­),æµ‹è¯•å…ˆå¤±è´¥æ‰å‘ç°ã€‚[ä
 [Åú919] PowerShell Ë«ÒıºÅ/PowerShell ×Ö·û´®ÀïĞ´ `"\n`" »á±»×ª³ÉÕæ»»ĞĞ, µ¼ÖÂ find ºãÎª 0; ±¾´Î¸ÄÓÃµ¥ÒıºÅ×Ö·û´®(ÄÚ²¿ \n ±£³Ö×ÖÃæ) ºó H=1¡£½ÌÑµ: ·²ÔÚ PS ÀïËÑË÷ C++ Ô´ÂëÖĞµÄ "\n" ×ÖÃæÁ¿, ±ØĞëÓÃµ¥ÒıºÅ°ü¹ü»òÓÃ [regex]::Escape ÇÒÑéÖ¤ SourceHasLiteral¡£
 [Åú920] ÎÒĞ´µÄºìÖ¤µÚÒ»´ÎÃªµãÓÃÁË "HWND edit(" ¶øÔ´ÂëÊÇ "const auto edit = ", ²âÊÔ×ß SkipTest ·µ»Ø OK ¶ø·Ç FAIL, ÎÒ²îµã°ÑËüµ±³É"ºìÖ¤ÒÑ³ÉÁ¢"¡£½ÌÑµ: ºìÖ¤±ØĞë¿´µ½ FAIL ĞĞºÅ; ¿´µ½ SKIP ¾ÍÊÇÔÚ²âÒ»¸ö²»´æÔÚµÄÃªµã, ±ØĞëÏÈ°ÑÃªµã¶ÔÆëÔ´ÂëÔÙÌ¸ºìÖ¤¡£
 [Åú920] ÊµÏÖµÚÒ»°æ°Ñ DeleteObject(field_font_) ·ÅÔÚÏú»Ù¾É EDIT Ö®Ç°(×ÖÌåÉúÃüÖÜÆÚ³¬¹ıÊ¹ÓÃ·½), Êô×ÔÔì UAF ·çÏÕ; ÒÑÒÆµ½Ïú»ÙÑ­»·Ö®ºó¡£½ÌÑµ: Ã¿´ÎĞÂÔö×ÊÔ´ÖØ½¨´úÂë, ±ØĞëÎÊÒ»¾ä"´Ë¿Ì»¹ÓĞË­ÔÚÓÃËü"¡£
+
+[Batch922][Initial clipboard repair was incomplete because OpenClipboard(nullptr) still made SetClipboardData fail][Read Microsoft Learn, add owner-specific red guard, then verify owner/rollback/free mutations independently]

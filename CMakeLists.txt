@@ -273,6 +273,10 @@ target_include_directories(rtsc_cliprdr_server_tests PRIVATE tests)
 add_executable(rtsc_clipboard_tests tests/test_drop_files.cpp)
 target_link_libraries(rtsc_clipboard_tests PRIVATE rtsc_cliprdr rtsc_proto rtsc_crypto rtsc_util)
 target_include_directories(rtsc_clipboard_tests PRIVATE tests)
+# The Win32 clipboard backend guard reads the source tree (RTSC_SOURCE_DIR
+# comes from CMake in forward-slash form).
+target_compile_definitions(rtsc_clipboard_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 
 # RDP connection file (.rdp) settings codec.
 add_executable(rtsc_rdp_file_tests tests/test_rdp_file.cpp)

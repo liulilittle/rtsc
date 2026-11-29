@@ -162,3 +162,8 @@
 - [x] --bitmap-cache-dir / --rail / --no-redirect-com / --no-redirect-printers 补齐 usage; 红证 4 条先 FAIL 后 OK; 变异 1 failing; 全量 116/116 ×2
 ## 批920: connect 对话框原生 EDIT 字体不随 DPI(#52)(完成)
 - [x] field_font_ 按 Sx(-14) 重建 + WM_SETFONT + 析构登记; 红证先 FAIL 后 OK; 变异 1 failing(改序后再验证仍 1); 全量 116/116 ×2
+## 批921: help/conninfo 原生控件字体不随 DPI(#53)(完成)
+- [x] 两对话框补 ui_font_(-Sx(16)) + apply_font + 析构; 红证 4 条先 FAIL 后 OK; 双文件各自变异各 1 failing; 全量 116/116 ×2; 已推送 f7b8d97
+
+## Batch922: Win32 clipboard write failure ownership (#54)
+- [x] Source guard, owner/rollback/free repair, three mutation reds, Release/Debug builds and ctest 116/116.

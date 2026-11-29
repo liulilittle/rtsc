@@ -370,3 +370,18 @@
 - 顺序缺陷自纠: 首版把 DeleteObject(field_font_) 放在销毁旧控件之前, 会让仍引用该 HFONT 的 EDIT 悬空; 已把重建块移到 DestroyWindow 循环之后, 并在注释写明顺序理由(第17条 1:1 对应/生命周期)。
 - 验证: 变异(WM_SETFONT -> WM_SETTEXT) → 1 failing, 改序后再次变异仍 1 failing, 恢复后 84/474 0 失败; rtsc_gui 单独编译 0e0w; 全量 Release/Debug 各 0e0w; ctest 116/116 ×2。
 - 未验证: 真机 125%/150%/200% DPI 下 EDIT 文字与标签的实际视觉匹配; 跨 DPI 拖动后重建字体的可读性。
+## 批921: help/conninfo 原生控件字体不随 DPI(#53)(完成)
+- 同型排查(第16条 C8): 扫 tools/rtsc_gui + src/ui 全部含 L"EDIT"/L"BUTTON"/L"STATIC" 的 .cpp, 得到三处: connect_dialog(已于批920修)、help_dialog、connection_info_dialog; 后两者只有原生控件、零 WM_SETFONT、且坐标全部 Sx()/ScaleMetric(), 高 DPI 下必然字小框大。
+- 红证: tests/test_connection_dialog.cpp: gui_dialogs_assign_a_dpi_scaled_font_to_native_controls, 对两个文件各断言 (a) 全文件有 WM_SETFONT (b) CreateControls 切片内有 CreateFontW(; 修复前 4 条全 FAIL。
+- 实现: help_dialog 新增 ui_font_(-Sx(16), Microsoft YaHei UI) + apply_font lambda + 析构 DeleteObject; connection_info_dialog 同型(额外给 group box 与两个按钮套 apply_font)。两处的字体重建都在子控件销毁之后(WM_DPICHANGED 路径先销毁全部 GW_CHILD 再 CreateControls)。
+- 验证: 变异(help 的 WM_SETFONT -> WM_SETTEXT) 1 failing; 再单独变异 conninfo 的 WM_SETFONT -> WM_SETTEXT 同样 1 failing(两次都证明守卫咬住两个文件); 恢复后 85/482 0 失败; rtsc_gui 单独编译 0e0w; 全量 Release/Debug 各 0e0w; ctest 116/116 ×2。
+- 提交: f7b8d97 已推送 origin/master。
+- 未验证: 真机 125%/150%/200% 下两个对话框的实际观感(需用户目视)。
+
+## Batch922: Win32 clipboard write failure ownership (#54)
+- Root cause: Microsoft Learn documents that OpenClipboard(NULL) followed by EmptyClipboard gives a null owner and makes SetClipboardData fail; the old path also allocated after clearing and omitted failure cleanup.
+- Red proof: tests/test_drop_files.cpp:596-634 first failed owner/rollback guards, then passed after src/clipboard/clipboard.cpp:136-164 used GetDesktopWindow, preallocated data, checked EmptyClipboard, and freed handles on failure.
+- Mutation proof: owner replacement, inverted EmptyClipboard condition, and removed publish-failure GlobalFree each produced a failing test; each was restored.
+- Verification: rtsc_clipboard_tests 0 failing; Release/Debug builds 0 errors/0 warnings; ctest Release/Debug 116/116.
+- Evidence: docs/spec/clipboard-write-evidence.md.
+- Unverified: live desktop clipboard failure injection; the automated guard is source-level because Win32Clipboard is private.

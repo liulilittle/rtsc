@@ -2056,3 +2056,6 @@ dpei_client_counts_server_bound_pdus_as_role_inversion(DataIncoming/Data â†’ mal
 ¡¾×Ô»æ + Ô­Éú¿Ø¼þ»ìºÏÊ±±ØÐëË«¹ìËõ·Å¡¿Ò»¸ö´°¿ÚÀï¼ÈÓÐ×Ô»æ(HDC Ó³Éä/MM_ANISOTROPIC)ÓÖÓÐÔ­Éú×Ó¿Ø¼þ(EDIT/BUTTON/STATIC)Ê±, ×Ô»æËõ·Å²»¸²¸Ç×Ó¿Ø¼þ: ×Ó¿Ø¼þ±ØÐëÏÔÊ½ WM_SETFONT(ÇÒ×ÖÌå±¾Éí°´ DPI ÐÂ½¨), ·ñÔò¸ß·ÖÆÁÏÂÍ¬Ò»¶Ô»°¿ò³öÏÖÁ½Ì××ÖºÅ¡£ÅÅ²é·¨: grep ¸ÃÎÄ¼þ WM_SETFONT ¼ÆÊý == 0 ÇÒÍ¬Ê±´æÔÚ SetMapMode/MM_ANISOTROPIC, ¼´ÃüÖÐ¡£
 ¡¾SKIP ²»ÊÇºìÖ¤¡¿²âÊÔÓÃ SkipTest ÌáÇ°ÍË³öÊ±, Êä³öÊÇ OK/SKIP ¶ø·Ç FAIL, ²»ÄÜ×÷Îª"ÏÈ¹Û²ìÊ§°Ü"µÄÖ¤¾Ý; ÃªµãÕÒ²»µ½±ØÐëÁ¢¿Ì¸ÄÃªµãÖØÅÜ, Ö±µ½¿´µ½ÕæÕýµÄ FAIL ÐÐºÅ¡£
 ¡¾ÊÍ·ÅË³Ðò: ÏÈÏú»ÙÊ¹ÓÃ·½, ÔÙ DeleteObject¡¿DeleteObject(HFONT/HBRUSH) Ö®Ç°±ØÐëÏÈ DestroyWindow ËùÓÐÒýÓÃËüµÄ×Ó¿Ø¼þ(WM_SETFONT »á½¨Á¢ÒýÓÃ)¡£ÖØ½¨×ÖÌå¿é±ØÐë·ÅÔÚÏú»ÙÑ­»·Ö®ºó, ²»ÄÜ·ÅÔÚº¯Êý¿ªÍ·¡£
+¡¾Í¬ÐÍÅÅ²éÊÇÊÕÎ²±Ø×öÏî¡¿ÐÞÍêÒ»¸ö"Ä³Àà´°¿ÚÈ±ÉÙÄ³ÊôÐÔ"µÄÈ±ÏÝ, ±ØÐëÁ¢¿Ì¶Ô¸ÃÊôÐÔ×öÈ«²ÖÉ¨Ãè(´Ë´¦: º¬ L"EDIT"/L"BUTTON"/L"STATIC" ÇÒ WM_SETFONT ¼ÆÊýÎª 0), Ò»´ÎÐÞÍêËùÓÐÍ¬ÐÍµã;#52 ÐÞÍêÁ¢¿ÌÉ¨³ö help/conninfo Á½¸öÍ¬ÐÍµã(#53)¡£É¨·¨ÓÃ (ÎÄ¼þº¬Ô­Éú¿Ø¼þ) AND (È±Ê§ÊôÐÔ) µÄ½»¼¯, ²»Òª¿¿¼ÇÒäµãÃûµ¥¡£
+
+¡¾Win32¼ôÌù°åÐ´ÈëËùÓÐÈ¨¡¿OpenClipboard/EmptyClipboard/SetClipboardData Ð´ÈëÁ´±ØÐëÍ¬Ê±ºË¶Ô owner¡¢Ê§°Ü·µ»ØÓë HGLOBAL ÉúÃüÖÜÆÚ£ºOpenClipboard(NULL)+EmptyClipboard »áÁî SetClipboardData Ê§°Ü£»SetClipboardData Ê§°ÜÊ±¾ä±úÈÔÓÉµ÷ÓÃ·½ÓµÓÐ£¬±ØÐë GlobalFree£»EmptyClipboard Ê§°ÜÒ²±ØÐëÊÍ·ÅÔ¤±¸¾ä±ú¡£Ô´ÂëÊØÎÀ¿ÉÑéÖ¤½á¹¹£¬Õæ»ú¹ÊÕÏ×¢ÈëÁí±êÎ´ÑéÖ¤¡£
