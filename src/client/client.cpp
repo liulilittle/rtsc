@@ -52,6 +52,28 @@ Client::Client(security::ConnectionDriver driver, uint16_t width, uint16_t heigh
     activity_id_ = GenerateActivityId();
 }
 
+bool Client::RebindAudioInputForReconnect() {
+    if (audio_input_ == nullptr || audio_input_transport_ == nullptr) {
+        return false;
+    }
+    if (audio_input_channel_id_ != 0) {
+        driver_.SetChannelHandler(audio_input_channel_id_, nullptr);
+    }
+    audio_input_channel_id_ = driver_.ChannelIdForName(audio_input_channel_name_);
+    audio_input_attached_ = false;
+    if (audio_input_channel_id_ == 0) return false;
+    driver_.SetChannelHandler(
+        audio_input_channel_id_, [this](const uint8_t* data, size_t size) {
+            if (audio_input_transport_ != nullptr) {
+                audio_input_transport_->OnChannelData(data, size);
+            }
+        });
+    audio_input_->Reset();
+    audio_input_->Start();
+    audio_input_attached_ = true;
+    return true;
+}
+
 uint16_t Client::StartRailChannel(uint32_t build_number, uint32_t client_flags) {
     const uint16_t id = driver_.ChannelIdForName(proto::kRailChannelName);
     if (id == 0) return 0;
@@ -107,6 +129,7 @@ channel::RdpeiClient& Client::InstallAudioInput(
     audio_input_ = std::move(handler);
     const uint16_t id = driver_.ChannelIdForName(channel_name);
     audio_input_channel_id_ = id;
+    audio_input_channel_name_ = channel_name;
     audio_input_attached_ = false;
     if (id != 0) {
         driver_.SetChannelHandler(

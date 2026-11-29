@@ -3475,7 +3475,7 @@ reconnecting = false;
                 // channel; without this the microphone silently stops after a
                 // reconnect (the stale channel id never matches the new DVC).
                 if (client.audio_input() != nullptr) {
-                    client.audio_input()->Reset();
+                    client.RebindAudioInputForReconnectForTest();
                 }
                 // The logon notification belongs to the new session.
                 logon_reported = false;

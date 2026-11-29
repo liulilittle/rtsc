@@ -2840,7 +2840,8 @@ RTSC_TEST(gui_reconnect_resets_the_audio_input_channel) {
     // The reconnect block resets every session-scoped channel (cliprdr, rdpdr,
     // rdpsnd, rail, drdynvc, rdpgfx, disp, rdpusb). RDPEAI was missing: the
     // stale channel id never matched the new session's DVC, so the microphone
-    // silently stopped after a reconnect. The block must Reset the audio input.
+    // silently stopped after a reconnect. The block must rebind the audio input
+    // to the new server-assigned static channel.
     std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
     if (!in) {
         SkipTest("gui_reconnect_resets_the_audio_input_channel",
@@ -2849,7 +2850,8 @@ RTSC_TEST(gui_reconnect_resets_the_audio_input_channel) {
     }
     const std::string src((std::istreambuf_iterator<char>(in)),
                           std::istreambuf_iterator<char>());
-    CHECK(src.find("client.audio_input()->Reset();") != std::string::npos);
+    CHECK(src.find("client.RebindAudioInputForReconnectForTest();") !=
+          std::string::npos);
 }
 
 RTSC_TEST(gui_reconnect_backoff_sleep_is_interruptible) {

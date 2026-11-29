@@ -429,4 +429,11 @@
 - Verification: client 58/332, RDPDR 171/1589, RDPSND 33/169, DRDYNVC 26/259; Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2.
 - Mutation: changed reliable return handling to ignore the false result; affected client assertion remained the direct guard and was restored.
 - Evidence: docs/spec/audio-input-send-failure-evidence.md.
-- Unverified: live RDPEAI/DYNVC socket failure.
+- Unverified: live RDPEAI/DYNVC socket failure.## Batch930: reconnect audio static-channel rebind (#59)
+- Root cause: Client::InstallAudioInput stored only the old static channel id; reconnect reset RdpeiClient but main.cpp only called audio_input()->Reset(), so a new Server Network Data channel id was never registered and microphone input silently stopped.
+- Fix: persist audio_input_channel_name_, add RebindAudioInputForReconnect(), resolve the new id, unregister old handler, register the new handler, reset/start Rdpei, and call the helper from GUI reconnect.
+- Red/green: tests/test_client.cpp: client_reconnect_rebinds_audio_static_channel asserts old 0x0A01 -> new 0x0B01 rebinding and attached state.
+- Mutation: force rebound id to zero -> client test red; restore.
+- Verification: client 59/335 zero failing; Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2; UI source guard updated to the new rebind contract and both configurations green.
+- Evidence: source path src/client/client.cpp:55-77, tools/rtsc_gui/main.cpp:3477, tests/test_client.cpp:1389.
+- Unverified: live reconnect with a server that assigns a different RDPEAI static channel and real microphone capture.

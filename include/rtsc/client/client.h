@@ -49,6 +49,9 @@ class Client {
     // Reconnect() itself needs a full handshake peer, so the reset is exposed
     // directly to keep it unit-testable.
     void ResetForReconnectForTest() { ResetForReconnect(); }
+    bool RebindAudioInputForReconnectForTest() {
+        return RebindAudioInputForReconnect();
+    }
 
     // Test hook: seed the server input capability flags the way a Demand Active
     // PDU would, so a capability-gated encoder can be exercised without a full
@@ -420,6 +423,9 @@ size_t dropped_extended_button_count() const noexcept {
     std::function<void(uint16_t, const std::vector<uint8_t>&)> channel_send_;
     std::function<bool(uint16_t, const std::vector<uint8_t>&)>
         reliable_channel_send_;
+    std::string audio_input_channel_name_;
+
+    bool RebindAudioInputForReconnect();
     uint16_t audio_input_channel_id_ = 0;
     bool audio_input_attached_ = false;
 

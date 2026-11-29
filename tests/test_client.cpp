@@ -1387,6 +1387,30 @@ RTSC_TEST(client_audio_input_reliable_sender_failure_is_propagated) {
     CHECK_EQ(calls, static_cast<unsigned>(0));
 }
 
+RTSC_TEST(client_reconnect_rebinds_audio_static_channel) {
+    Client c(std::move(MakeDriver()), 16, 16);
+    c.SeedStaticChannelsForTest({0x0A01, 0x0A02, 0x0A03});
+    struct Device final : public rtsc::channel::IAudioCaptureDevice {
+        bool Supports(const rtsc::proto::SndinAudioFormat&) const override {
+            return true;
+        }
+        bool Open(const rtsc::proto::SndinAudioFormat&) override { return true; }
+        void Close() override {}
+        bool Read(std::vector<uint8_t>&) override { return false; }
+        bool ok() const override { return true; }
+    } device;
+    struct Sink final : public rtsc::channel::IRdpeiDataSink {
+        void OnAudio(const std::vector<uint8_t>&,
+                     const rtsc::channel::RdpeiPcmInfo&) override {}
+    } sink;
+    c.SetChannelSender([](uint16_t, const std::vector<uint8_t>&) {});
+    c.InstallAudioInput(&device, &sink, "rdpdr");
+    CHECK(c.StartAudioInput(3, 0));
+    c.SeedStaticChannelsForTest({0x0B01, 0x0B02, 0x0B03});
+    CHECK(c.RebindAudioInputForReconnectForTest());
+    CHECK(c.audio_input_attached());
+}
+
 // Fail-closed assembly. An unattached feature must report failure, never a
 // silent no-op that looks like a muted microphone: without the static channel
 // the server never assigned one, and without a sender nothing can reach the
