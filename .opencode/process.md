@@ -446,4 +446,17 @@
 - Fix: move FileTrace and trace_drdynvc to the reconnect-surviving scope; all inbound/outbound DVC callbacks use the stable trace helper.
 - Red/green: rtsc_gui rebuilt successfully; mutation preserves compilation but the lifetime contract is guarded by the source structure and backup diff; no behavior rollback.
 - Verification: Release/Debug full builds 0 errors/0 warnings; ctest 116/116 x2.
-- Unverified: live reconnect with RTSC_DVC_TRACE enabled and post-reconnect DVC traffic.
+- Unverified: live reconnect with RTSC_DVC_TRACE enabled and post-reconnect DVC traffic.## Batch933: reconnect callback/state follow-up audit
+- Rechecked reconnect success/failure branches after batches 930-932: RAIL StartRailChannel resolves its name each success; DRDYNVC uses rebind_drdynvc; RDPEAI uses RebindAudioInputForReconnect; transport rebuild and handshake failures break instead of re-entering Pump with a null/handshake-less transport.
+- No additional product defect found. Evidence: tools/rtsc_gui/main.cpp:3380-3405, 3428-3462, 3477-3486; src/client/client.cpp:55-75, 77-96.
+- Verification reused current full Release/Debug builds and ctest 116/116 x2.
+- Unverified: live reconnect under a server that changes all static channel ids simultaneously.## Batch934: save/exit/diagnostic failure-path audit
+- Audited GUI RDP save paths at tools/rtsc_gui/main.cpp:3986-4027: encode failure, open failure, and write failure each report to stdout and MessageBox; no omission found.
+- Audited remote clipboard file persistence at main.cpp:3703-3747: unsafe path, open failure, write failure, partial-file deletion, and retry de-duplication are all explicit.
+- Audited bitmap-cache summary at main.cpp:4967-4973 and audio/recording summaries: failure outcomes are printed; no silent return found.
+- No product change in this verification batch. Full Release/Debug ctest remains 116/116.
+- Unverified: visual rendering of the MessageBox on a live desktop.## Batch935: screenshot/smartcard/visible failure-path audit
+- Audited screenshot SaveScreenshotBmp: empty path, empty surface, BMP encoding, open, write, and partial-file removal are all explicit at tools/rtsc_gui/screenshot_save.cpp:24-52; GUI shows MessageBox on failure at main.cpp:3883-3897.
+- Audited smart-card toggle: service unavailable is logged and shown with MessageBox at main.cpp:4050-4071; disable path reports actual state.
+- No product defect found; verification-only batch. Full Release/Debug builds and ctest 116/116 x2 remain green.
+- Unverified: live visual display of screenshot/smartcard MessageBox.
