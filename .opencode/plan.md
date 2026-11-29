@@ -186,4 +186,5 @@
 - [x] Server and GUI diagnostic counter write/fill/format consumption audited; no omitted field found; ctest green.## Batch937: residual failure-path audit [x]
 - [x] Remaining GUI save, resource, reconnect and diagnostic failure branches audited; no new defect; full ctest green.## Batch938: resource enumeration/redirect failure visibility audit [x]
 - [x] Drive/serial/printer/USB/audio missing states and user-visible diagnostics audited; no new defect; full ctest green.## Batch939: worktree scope audit [x]
-- [x] Classified current status, preserved unclassified historical artifacts, retained only the current-batch desktop input audit document; full ctest green.
+- [x] Classified current status, preserved unclassified historical artifacts, retained only the current-batch desktop input audit document; full ctest green.## Batch940: final target/worktree/verification review [x]
+- [x] Goal active, latest push e3dec52, source hash check clean for accidental test edit, Release/Debug build and ctest 116/116 x2.

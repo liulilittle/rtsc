@@ -476,4 +476,10 @@
 - The only current-batch untracked audit artifact is `docs/spec/desktop-input-send-failure-audit.md`; it is retained for evidence and will be included with the W8 update.
 - `tests/test_drdynvc.cpp` has no content hash difference from HEAD after the temporary test experiment; no source change is retained.
 - No product change in this hygiene batch. Full Release/Debug ctest remains 116/116 x2.
-- Scope rule: never use checkout/reset/restore or delete unclassified worktree artifacts.
+- Scope rule: never use checkout/reset/restore or delete unclassified worktree artifacts.## Batch940: final target/worktree/verification review
+- Goal remains active by design; no user close instruction received.
+- Latest pushed commit: `e3dec52` (Batch939). GitHub push confirmed in the preceding batch.
+- Final verification: Release build exit 0, Debug build exit 0, ctest Release 116/116, ctest Debug 116/116.
+- `tests/test_drdynvc.cpp` working-tree hash equals HEAD hash; no accidental test edit remains.
+- 220 worktree status entries remain from historical evidence, generated probes, recordings, and prior work. They are unclassified and preserved; no checkout/reset/restore/delete was used.
+- Unverified: real-device DPI visuals, live reconnect with changed channel ids, live socket failure injection, and desktop warning-dialog presentation.
