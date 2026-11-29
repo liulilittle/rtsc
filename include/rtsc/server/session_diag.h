@@ -27,6 +27,7 @@ struct CliprdrCounters {
     unsigned local_format_list = 0;
     unsigned format_data_request = 0;
     unsigned format_data_applied = 0;
+    unsigned format_data_apply_fail = 0;
     unsigned format_list_response = 0;
     unsigned format_list_response_received = 0;
     unsigned temp_directory = 0;

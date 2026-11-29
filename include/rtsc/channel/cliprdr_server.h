@@ -159,6 +159,9 @@ class CliprdrServer {
     unsigned format_data_applied_count() const {
         return format_data_applied_count_;
     }
+    unsigned format_data_apply_fail_count() const {
+        return format_data_apply_fail_count_;
+    }
     unsigned temp_directory_count() const { return temp_directory_count_; }
     unsigned lock_clipdata_count() const { return lock_clipdata_count_; }
     unsigned unlock_clipdata_count() const { return unlock_clipdata_count_; }
@@ -274,6 +277,7 @@ class CliprdrServer {
     unsigned format_data_response_sent_count_ = 0;
     unsigned format_data_response_received_count_ = 0;
     unsigned format_data_applied_count_ = 0;
+    unsigned format_data_apply_fail_count_ = 0;
     unsigned temp_directory_count_ = 0;
     unsigned lock_clipdata_count_ = 0;
     unsigned unlock_clipdata_count_ = 0;

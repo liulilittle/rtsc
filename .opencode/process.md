@@ -385,3 +385,12 @@
 - Verification: rtsc_clipboard_tests 0 failing; Release/Debug builds 0 errors/0 warnings; ctest Release/Debug 116/116.
 - Evidence: docs/spec/clipboard-write-evidence.md.
 - Unverified: live desktop clipboard failure injection; the automated guard is source-level because Win32Clipboard is private.
+
+## Batch923: server CLIPRDR write failure propagation (#55)
+- Root cause: CliprdrServer ignored Clipboard::write() at src/channel/cliprdr_server.cpp:435, then armed last_applied_seq_ and incremented applied count even when the local paste failed.
+- Red proof: test_cliprdr_server.cpp:438 injected write_fails_; before fix the failure scenario was accepted as applied. After fix it asserts applied=0, apply_fail=1, no pending request, no write count, and later local change visibility.
+- Fix: failure branch increments format_data_apply_fail_count_, clears pending_format_, and returns before sequence guard; success-only path records sequence/count.
+- Observability: session_diag CliprdrCounters and server diagnostic line now expose apply_fail=; test_server_diag_format.cpp asserts the label/value.
+- Mutation proof: inverted server write condition -> 4 failing tests; changed diagnostic label -> 1 failing test; restored both.
+- Verification: Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2; evidence docs/ spec/cliprdr-server-write-evidence.md.
+- Unverified: live desktop clipboard failure injection.

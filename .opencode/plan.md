@@ -167,3 +167,6 @@
 
 ## Batch922: Win32 clipboard write failure ownership (#54)
 - [x] Source guard, owner/rollback/free repair, three mutation reds, Release/Debug builds and ctest 116/116.
+
+## Batch923: server CLIPRDR write failure propagation
+- [x] Failure path, diagnostic counter, red/green test, two mutations, Release/Debug ctest 116/116.

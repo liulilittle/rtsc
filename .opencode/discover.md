@@ -900,3 +900,5 @@ tsc-recording-20261125-070809.(æ‰©å±•åè¢«æˆªæ–­),æµ‹è¯•å…ˆå¤±è´¥æ‰å‘ç°ã€‚[ä
 [Åú920] ÊµÏÖµÚÒ»°æ°Ñ DeleteObject(field_font_) ·ÅÔÚÏú»Ù¾É EDIT Ö®Ç°(×ÖÌåÉúÃüÖÜÆÚ³¬¹ıÊ¹ÓÃ·½), Êô×ÔÔì UAF ·çÏÕ; ÒÑÒÆµ½Ïú»ÙÑ­»·Ö®ºó¡£½ÌÑµ: Ã¿´ÎĞÂÔö×ÊÔ´ÖØ½¨´úÂë, ±ØĞëÎÊÒ»¾ä"´Ë¿Ì»¹ÓĞË­ÔÚÓÃËü"¡£
 
 [Batch922][Initial clipboard repair was incomplete because OpenClipboard(nullptr) still made SetClipboardData fail][Read Microsoft Learn, add owner-specific red guard, then verify owner/rollback/free mutations independently]
+
+[Batch923][CliprdrServer ignored Clipboard::write failure and armed a false echo guard][Add injected write-failure integration test, propagate failure counter through diagnostics, mutate condition and label, then restore]

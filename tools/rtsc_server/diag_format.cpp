@@ -15,7 +15,10 @@ std::string FormatSessionDiagLine(const SessionDiagSample& s) {
                 " remote_lists=" + std::to_string(s.cliprdr.remote_format_list) +
                 " local_lists=" + std::to_string(s.cliprdr.local_format_list) +
                 " data_req=" + std::to_string(s.cliprdr.format_data_request) +
-                " data_applied=" + std::to_string(s.cliprdr.format_data_applied) +
+                " data_applied=" +
+                std::to_string(s.cliprdr.format_data_applied) +
+                " apply_fail=" +
+                std::to_string(s.cliprdr.format_data_apply_fail) +
                 " resp=" + std::to_string(s.cliprdr.format_list_response) +
                 "/" + std::to_string(s.cliprdr.format_list_response_received) +
                 " temp_dir=" + std::to_string(s.cliprdr.temp_directory) +

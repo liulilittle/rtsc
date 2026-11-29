@@ -2059,3 +2059,5 @@ dpei_client_counts_server_bound_pdus_as_role_inversion(DataIncoming/Data â†’ mal
 ¡¾Í¬ĞÍÅÅ²éÊÇÊÕÎ²±Ø×öÏî¡¿ĞŞÍêÒ»¸ö"Ä³Àà´°¿ÚÈ±ÉÙÄ³ÊôĞÔ"µÄÈ±Ïİ, ±ØĞëÁ¢¿Ì¶Ô¸ÃÊôĞÔ×öÈ«²ÖÉ¨Ãè(´Ë´¦: º¬ L"EDIT"/L"BUTTON"/L"STATIC" ÇÒ WM_SETFONT ¼ÆÊıÎª 0), Ò»´ÎĞŞÍêËùÓĞÍ¬ĞÍµã;#52 ĞŞÍêÁ¢¿ÌÉ¨³ö help/conninfo Á½¸öÍ¬ĞÍµã(#53)¡£É¨·¨ÓÃ (ÎÄ¼şº¬Ô­Éú¿Ø¼ş) AND (È±Ê§ÊôĞÔ) µÄ½»¼¯, ²»Òª¿¿¼ÇÒäµãÃûµ¥¡£
 
 ¡¾Win32¼ôÌù°åĞ´ÈëËùÓĞÈ¨¡¿OpenClipboard/EmptyClipboard/SetClipboardData Ğ´ÈëÁ´±ØĞëÍ¬Ê±ºË¶Ô owner¡¢Ê§°Ü·µ»ØÓë HGLOBAL ÉúÃüÖÜÆÚ£ºOpenClipboard(NULL)+EmptyClipboard »áÁî SetClipboardData Ê§°Ü£»SetClipboardData Ê§°ÜÊ±¾ä±úÈÔÓÉµ÷ÓÃ·½ÓµÓĞ£¬±ØĞë GlobalFree£»EmptyClipboard Ê§°ÜÒ²±ØĞëÊÍ·ÅÔ¤±¸¾ä±ú¡£Ô´ÂëÊØÎÀ¿ÉÑéÖ¤½á¹¹£¬Õæ»ú¹ÊÕÏ×¢ÈëÁí±êÎ´ÑéÖ¤¡£
+
+¡¾CLIPRDR ·şÎñ¶ËĞ´ÈëÊ§°Ü±ØĞë´«²¥¡¿ÈÎºÎÔ¶¶ËÊı¾İĞ´Èë±¾µØ¼ôÌù°åµÄµ÷ÓÃ¶¼±ØĞë¼ì²é bool ·µ»ØÖµ£»Ê§°ÜÊ±²»µÃÔö¼Ó applied ¼ÆÊı¡¢²»µÃ°²×° echo-suppression ĞòºÅ£¬±ØĞëÇåÀí pending ×´Ì¬²¢Ôö¼Ó¿É¹Û²âÊ§°Ü¼ÆÊı¡£Ê§°Ü¼ÆÊı±ØĞë½ÓÈëÕï¶ÏÕªÒª£¬·ñÔò×´Ì¬ËäÕıÈ·ÈÔ²»¿ÉÔËÓª¶¨Î»¡£

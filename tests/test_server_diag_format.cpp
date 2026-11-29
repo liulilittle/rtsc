@@ -32,12 +32,13 @@ RTSC_TEST(session_diag_line_has_all_three_channels) {
     s.cliprdr.local_format_list = 15;
     s.cliprdr.format_data_request = 16;
     s.cliprdr.format_data_applied = 17;
-    s.cliprdr.format_list_response = 18;
-    s.cliprdr.format_list_response_received = 19;
-    s.cliprdr.temp_directory = 20;
-    s.cliprdr.lock_clipdata = 21;
-    s.cliprdr.unlock_clipdata = 22;
-    s.cliprdr.malformed_pdu = 23;
+    s.cliprdr.format_data_apply_fail = 18;
+    s.cliprdr.format_list_response = 19;
+    s.cliprdr.format_list_response_received = 20;
+    s.cliprdr.temp_directory = 21;
+    s.cliprdr.lock_clipdata = 22;
+    s.cliprdr.unlock_clipdata = 23;
+    s.cliprdr.malformed_pdu = 24;
     s.has_rdpdr = true;
     s.rdpdr.server_announce = 31;
     s.rdpdr.server_capability = 32;
@@ -80,12 +81,13 @@ RTSC_TEST(session_diag_line_has_all_three_channels) {
     CHECK(line.find("monitor_ready=11") != std::string::npos);
     CHECK(line.find("caps=12/13") != std::string::npos);
     CHECK(line.find("remote_lists=14 local_lists=15") != std::string::npos);
-    CHECK(line.find("data_req=16 data_applied=17") != std::string::npos);
-    CHECK(line.find("resp=18/19") != std::string::npos);
-    CHECK(line.find("temp_dir=20") != std::string::npos);
-    CHECK(line.find("locks=21/22") != std::string::npos);
+    CHECK(line.find("data_req=16 data_applied=17 apply_fail=18") !=
+          std::string::npos);
+    CHECK(line.find("resp=19/20") != std::string::npos);
+    CHECK(line.find("temp_dir=21") != std::string::npos);
+    CHECK(line.find("locks=22/23") != std::string::npos);
     CHECK(line.find("cliprdr") != std::string::npos &&
-          line.find("malformed=23") != std::string::npos);
+          line.find("malformed=24") != std::string::npos);
     // rdpdr half: io request/completion and timeout are separate lanes.
     CHECK(line.find("announce=31 srv_caps=32") != std::string::npos);
     CHECK(line.find("client_announce=33 name=34 confirm=35") !=

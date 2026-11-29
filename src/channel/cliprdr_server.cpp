@@ -429,10 +429,15 @@ void CliprdrServer::OnFormatDataResponse(
         pending_format_ = 0;
         return;
     }
-    // Apply the remote data. The write bumps the clipboard sequence number;
-    // the post-application sequence is remembered so the resulting local
+    // Apply the remote data. A failed local write must not be recorded as an
+    // applied update or arm the echo-swallow sequence guard.
+    if (!clipboard_->write(pending_format_, pdu.data)) {
+        ++format_data_apply_fail_count_;
+        pending_format_ = 0;
+        return;
+    }
+    // The post-application sequence is remembered so the resulting local
     // "change" is swallowed ("应用后 seq").
-    clipboard_->write(pending_format_, pdu.data);
     last_applied_seq_ = clipboard_->sequence_number();
     has_last_applied_seq_ = true;
     pending_format_ = 0;

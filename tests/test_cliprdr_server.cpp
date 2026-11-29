@@ -43,6 +43,7 @@ class FakeClipboard final : public rtsc::clipboard::Clipboard {
         return true;
     }
     bool write(uint32_t format, const std::vector<uint8_t>& data) override {
+        if (write_fails_) return false;
         data_[format] = data;
         ++write_count_;
         ++seq_;
@@ -54,6 +55,7 @@ class FakeClipboard final : public rtsc::clipboard::Clipboard {
     void bump() { ++seq_; }
 
     bool read_fails_ = false;
+    bool write_fails_ = false;
     std::vector<uint32_t> formats_;
     std::map<uint32_t, std::vector<uint8_t>> data_;
     uint64_t seq_ = 0;
@@ -429,6 +431,37 @@ RTSC_TEST(cliprdr_server_request_client_format_applies_and_swallows_echo) {
     clip.bump();
     server->OnLocalClipboardChanged();
     CHECK_EQ(sent.size(), after_start + 2);
+    CHECK(DecodeChunk(sent.back()).header.msg_type ==
+          CliprdrMsgType::kFormatList);
+}
+
+RTSC_TEST(cliprdr_server_write_failure_is_not_counted_as_applied) {
+    FakeClipboard clip;
+    clip.write_fails_ = true;
+    clip.formats_ = {kCfUnicodeText};
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    FeedClientCaps(*server, 0);
+    const size_t after_start = sent.size();
+
+    CHECK(server->RequestClientFormat(kCfUnicodeText));
+    const std::vector<uint8_t> text = {0x41, 0x00, 0x00, 0x00};
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse, kClipResponseOk,
+            text);
+
+    CHECK_EQ(server->format_data_applied_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server->format_data_apply_fail_count(), static_cast<unsigned>(1));
+    server->OnLocalClipboardChanged();
+    CHECK_EQ(sent.size(), after_start + 1);
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(0));
+    CHECK_EQ(clip.write_count_, static_cast<unsigned>(0));
+
+    // A later genuine local change must not be mistaken for an echo of the
+    // failed write. Change the advertised bytes as well as the sequence.
+    clip.data_[kCfUnicodeText] = {0x42, 0x00, 0x00, 0x00};
+    clip.bump();
+    server->OnLocalClipboardChanged();
     CHECK(DecodeChunk(sent.back()).header.msg_type ==
           CliprdrMsgType::kFormatList);
 }

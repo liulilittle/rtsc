@@ -24,6 +24,7 @@ void FillCliprdrCounters(const rtsc::channel::CliprdrServer& c,
     out.local_format_list = c.local_format_list_count();
     out.format_data_request = c.format_data_request_count();
     out.format_data_applied = c.format_data_applied_count();
+    out.format_data_apply_fail = c.format_data_apply_fail_count();
     out.format_list_response = c.format_list_response_count();
     out.format_list_response_received = c.format_list_response_received_count();
     out.temp_directory = c.temp_directory_count();
