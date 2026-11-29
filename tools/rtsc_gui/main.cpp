@@ -2533,6 +2533,12 @@ if (std::strcmp(a, "--no-usb") == 0) {
         /*camera=*/camera_switch);
     uint16_t drdynvc_id = 0;
     std::function<bool()> rebind_drdynvc;
+    rtsc::gui::FileTrace dvc_trace;
+    const auto trace_drdynvc = [&dvc_trace](const char* dir,
+                                             const std::vector<uint8_t>& m) {
+        if (!dvc_trace.ok()) return;
+        dvc_trace.WriteHexLine(dir, m.empty() ? nullptr : m.data(), m.size());
+    };
     if (dynamic_channels_needed) {
         drdynvc_id = client.driver().ChannelIdForName("drdynvc");
         if (drdynvc_id == 0) {
@@ -2545,7 +2551,6 @@ if (std::strcmp(a, "--no-usb") == 0) {
             // drdynvc command flow (caps / create / data) can be read directly
             // off the wire instead of guessed. batch527: FileTrace owns the
             // handle so it is closed even when the session exits early.
-            rtsc::gui::FileTrace dvc_trace;
 #if defined(_WIN32)
             {
                 char path_buf[4096];
@@ -2566,20 +2571,14 @@ if (std::strcmp(a, "--no-usb") == 0) {
                 if (f != nullptr) dvc_trace = rtsc::gui::FileTrace(f);
             }
 #endif
-            auto trace = [&dvc_trace](const char* dir,
-                                      const std::vector<uint8_t>& m) {
-                if (!dvc_trace.ok()) return;
-                dvc_trace.WriteHexLine(dir, m.empty() ? nullptr : m.data(),
-                                       m.size());
-            };
             const auto send_drdynvc = [&](const std::vector<uint8_t>& m) {
-                trace("OUT", m);
+                trace_drdynvc("OUT", m);
                 send_channel(drdynvc_id, m);
             };
             drdynvc = std::make_unique<rtsc::channel::DrdynvcClient>(
                 nullptr, send_drdynvc);
             drdynvc->SetReliableSendFn([&](const std::vector<uint8_t>& message) {
-                trace("OUT", message);
+                trace_drdynvc("OUT", message);
                 return send_channel(drdynvc_id, message);
             });
             rebind_drdynvc = [&]() {
@@ -2588,6 +2587,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
                 client.RegisterChannel(
                     drdynvc_id,
                     [&](const uint8_t* data, size_t size) {
+                        trace_drdynvc("IN",
+                                      std::vector<uint8_t>(data, data + size));
                         drdynvc->OnChannelData(data, size);
                     });
                 drdynvc->Reset();

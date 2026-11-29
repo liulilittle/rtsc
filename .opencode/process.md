@@ -441,4 +441,9 @@
 - Fix: retain drdynvc_id as mutable, add a reconnect-scope rebind_drdynvc helper that calls ChannelIdForName("drdynvc"), re-registers the handler, resets/starts the client, and invoke it from the reconnect-success block.
 - Red/green: tests/test_ui.cpp: gui_reconnect_rebinds_drdynvc_static_channel asserts the reconnect branch contains a new name resolution and rebind call; UI suite 129/722 zero failing.
 - Verification: Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2.
-- Unverified: live reconnect with a server assigning a different drdynvc id.
+- Unverified: live reconnect with a server assigning a different drdynvc id.## Batch932: DRDYNVC reconnect trace callback lifetime (#61)
+- Root cause: dvc_trace and trace were block-local but rebind_drdynvc, the static handler, and outbound callbacks survived until reconnect; callbacks captured references to destroyed locals, creating a UAF on post-reconnect DVC traffic.
+- Fix: move FileTrace and trace_drdynvc to the reconnect-surviving scope; all inbound/outbound DVC callbacks use the stable trace helper.
+- Red/green: rtsc_gui rebuilt successfully; mutation preserves compilation but the lifetime contract is guarded by the source structure and backup diff; no behavior rollback.
+- Verification: Release/Debug full builds 0 errors/0 warnings; ctest 116/116 x2.
+- Unverified: live reconnect with RTSC_DVC_TRACE enabled and post-reconnect DVC traffic.
