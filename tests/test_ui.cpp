@@ -2854,6 +2854,23 @@ RTSC_TEST(gui_reconnect_resets_the_audio_input_channel) {
           std::string::npos);
 }
 
+RTSC_TEST(gui_reconnect_rebinds_drdynvc_static_channel) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_rebinds_drdynvc_static_channel",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t reconnect = src.find("reconnect: success");
+    const size_t rebind = src.find(
+        "drdynvc_id = client.driver().ChannelIdForName");
+    CHECK(reconnect != std::string::npos);
+    CHECK(rebind != std::string::npos);
+    CHECK(src.find("rebind_drdynvc();", reconnect) != std::string::npos);
+}
+
 RTSC_TEST(gui_reconnect_backoff_sleep_is_interruptible) {
     // The reconnect backoff used one long sleep_for(delay_ms) (up to 15 s),
     // blocking the message pump so a window close during the retry slept on.

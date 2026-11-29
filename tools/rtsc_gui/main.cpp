@@ -2531,8 +2531,10 @@ if (std::strcmp(a, "--no-usb") == 0) {
         rtsc::usb::UsbGateEnabled(usb_spec) || camera_switch, disp_enabled,
         /*graphics=*/GfxEnabledByEnv(), /*microphone=*/microphone_switch,
         /*camera=*/camera_switch);
+    uint16_t drdynvc_id = 0;
+    std::function<bool()> rebind_drdynvc;
     if (dynamic_channels_needed) {
-        const uint16_t drdynvc_id = client.driver().ChannelIdForName("drdynvc");
+        drdynvc_id = client.driver().ChannelIdForName("drdynvc");
         if (drdynvc_id == 0) {
             std::printf(
                 "drdynvc: server did not assign the static virtual channel; "
@@ -2580,13 +2582,19 @@ if (std::strcmp(a, "--no-usb") == 0) {
                 trace("OUT", message);
                 return send_channel(drdynvc_id, message);
             });
-            client.RegisterChannel(
-                drdynvc_id,
-                [&](const uint8_t* data, size_t size) {
-                    trace("IN",
-                          std::vector<uint8_t>(data, data + size));
-                    drdynvc->OnChannelData(data, size);
-                });
+            rebind_drdynvc = [&]() {
+                drdynvc_id = client.driver().ChannelIdForName("drdynvc");
+                if (drdynvc_id == 0) return false;
+                client.RegisterChannel(
+                    drdynvc_id,
+                    [&](const uint8_t* data, size_t size) {
+                        drdynvc->OnChannelData(data, size);
+                    });
+                drdynvc->Reset();
+                drdynvc->Start();
+                return true;
+            };
+            rebind_drdynvc();
             drdynvc->Start();
             std::printf("drdynvc: static channel id %u\n",
                         static_cast<unsigned>(drdynvc_id));
@@ -3450,8 +3458,7 @@ reconnecting = false;
                     }
                 }
                 if (drdynvc != nullptr) {
-                    drdynvc->Reset();
-                    drdynvc->Start();
+                    rebind_drdynvc();
                 }
                 if (rdpgfx != nullptr) {
                     rdpgfx->Reset();

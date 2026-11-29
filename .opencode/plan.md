@@ -177,4 +177,5 @@
 - [x] Reliable sender, GUI propagation, red/green test, mutation red, Release/Debug ctest 116/116.## Batch928: static-channel send-failure propagation (#57) [x]
 - [x] RDPDR/RDPSND/DRDYNVC reliable send callbacks, GUI wiring, suite verification, three mutations, ctest 116/116 x2.## Batch929: audio-input dynamic-channel send failure (#58) [x]
 - [x] Reliable channel sender propagated into audio-input DrdynvcClient; duplicate GUI sender removed; client and full ctest green.## Batch930: reconnect audio static-channel rebind (#59) [x]
-- [x] Persist channel name, rebind new server-assigned id after reconnect, update UI guard, mutation red, full ctest 116/116 x2.
+- [x] Persist channel name, rebind new server-assigned id after reconnect, update UI guard, mutation red, full ctest 116/116 x2.## Batch931: reconnect DRDYNVC static-channel rebind (#60) [x]
+- [x] Name-based re-resolve, handler re-registration, reset/start on reconnect; UI guard green; ctest 116/116 x2.

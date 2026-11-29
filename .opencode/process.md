@@ -436,4 +436,9 @@
 - Mutation: force rebound id to zero -> client test red; restore.
 - Verification: client 59/335 zero failing; Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2; UI source guard updated to the new rebind contract and both configurations green.
 - Evidence: source path src/client/client.cpp:55-77, tools/rtsc_gui/main.cpp:3477, tests/test_client.cpp:1389.
-- Unverified: live reconnect with a server that assigns a different RDPEAI static channel and real microphone capture.
+- Unverified: live reconnect with a server that assigns a different RDPEAI static channel and real microphone capture.## Batch931: reconnect DRDYNVC static-channel rebind (#60)
+- Audit: RAIL already re-resolves its channel by name in StartRailChannel on reconnect. DRDYNVC used a one-time const drdynvc_id from the first session; reconnect only Reset/Start, so a new static channel id would route nowhere.
+- Fix: retain drdynvc_id as mutable, add a reconnect-scope rebind_drdynvc helper that calls ChannelIdForName("drdynvc"), re-registers the handler, resets/starts the client, and invoke it from the reconnect-success block.
+- Red/green: tests/test_ui.cpp: gui_reconnect_rebinds_drdynvc_static_channel asserts the reconnect branch contains a new name resolution and rebind call; UI suite 129/722 zero failing.
+- Verification: Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2.
+- Unverified: live reconnect with a server assigning a different drdynvc id.
