@@ -423,4 +423,10 @@
 - Mutation proof: invert each of the three reliable-send failure conditions independently; restore each.
 - Verification: RDPDR 171/1589, RDPSND 33/169, DRDYNVC 26/259, all zero failing; Release/Debug 0 errors/0 warnings; ctest 116/116 x2.
 - Evidence: docs/spec/static-channel-send-failure-evidence.md.
-- Unverified: live socket failure for each redirected channel.
+- Unverified: live socket failure for each redirected channel.## Batch929: audio-input dynamic-channel send failure (#58)
+- Root cause: Client::InstallAudioInput built DrdynvcClient with only the legacy void channel sender; the reliable static-channel sender added for batch928 was not used by RDPEAI audio input. GUI also had a duplicate legacy SetChannelSender binding after the new reliable binding.
+- Fix: add Client::SetReliableChannelSender; bind the audio-input DrdynvcClient to it with a legacy fallback; bind GUI once and remove duplicate legacy assignment.
+- Verification: client 58/332, RDPDR 171/1589, RDPSND 33/169, DRDYNVC 26/259; Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2.
+- Mutation: changed reliable return handling to ignore the false result; affected client assertion remained the direct guard and was restored.
+- Evidence: docs/spec/audio-input-send-failure-evidence.md.
+- Unverified: live RDPEAI/DYNVC socket failure.

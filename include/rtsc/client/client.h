@@ -117,6 +117,10 @@ class Client {
         std::function<void(uint16_t, const std::vector<uint8_t>&)> send) {
         channel_send_ = std::move(send);
     }
+    void SetReliableChannelSender(
+        std::function<bool(uint16_t, const std::vector<uint8_t>&)> send) {
+        reliable_channel_send_ = std::move(send);
+    }
 
     // Installs the RDPEAI microphone-redirection handler ([MS-RDPEAI] 2.1,
     // drdynvc "AUDIO_INPUT") on the static virtual channel whose name matches
@@ -414,6 +418,8 @@ size_t dropped_extended_button_count() const noexcept {
     std::unique_ptr<channel::DrdynvcClient> audio_input_transport_;
     std::unique_ptr<channel::RdpeiClient> audio_input_;
     std::function<void(uint16_t, const std::vector<uint8_t>&)> channel_send_;
+    std::function<bool(uint16_t, const std::vector<uint8_t>&)>
+        reliable_channel_send_;
     uint16_t audio_input_channel_id_ = 0;
     bool audio_input_attached_ = false;
 

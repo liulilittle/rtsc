@@ -175,4 +175,5 @@
 - [x] Traced pressed-state lifetime through admission, SendInput failure, peer release, and ReleaseSession; candidate falsified; desktop input suite green.## Batch926: GUI input send/empty-wire audit [x]
 - [x] Traced encoded flag, transport write, channel-id precondition, and GUI counters; candidate falsified; affected suites green.## Batch927: RAIL transport write failure propagation (#56) [x]
 - [x] Reliable sender, GUI propagation, red/green test, mutation red, Release/Debug ctest 116/116.## Batch928: static-channel send-failure propagation (#57) [x]
-- [x] RDPDR/RDPSND/DRDYNVC reliable send callbacks, GUI wiring, suite verification, three mutations, ctest 116/116 x2.
+- [x] RDPDR/RDPSND/DRDYNVC reliable send callbacks, GUI wiring, suite verification, three mutations, ctest 116/116 x2.## Batch929: audio-input dynamic-channel send failure (#58) [x]
+- [x] Reliable channel sender propagated into audio-input DrdynvcClient; duplicate GUI sender removed; client and full ctest green.

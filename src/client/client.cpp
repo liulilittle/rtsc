@@ -88,6 +88,18 @@ channel::RdpeiClient& Client::InstallAudioInput(
                 channel_send_(audio_input_channel_id_, m);
             }
         });
+    audio_input_transport_->SetReliableSendFn(
+        [this](const std::vector<uint8_t>& m) {
+            if (audio_input_channel_id_ == 0) return false;
+            if (reliable_channel_send_) {
+                return reliable_channel_send_(audio_input_channel_id_, m);
+            }
+            if (channel_send_) {
+                channel_send_(audio_input_channel_id_, m);
+                return true;
+            }
+            return false;
+        });
     auto handler = std::make_unique<channel::RdpeiClient>(
         audio_input_transport_.get(), device, sink);
     audio_input_transport_->AddListener(handler.get());

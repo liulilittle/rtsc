@@ -2451,6 +2451,10 @@ if (std::strcmp(a, "--no-usb") == 0) {
                                     const std::vector<uint8_t>& message) {
             send_channel(channel_id, message);
         });
+        client.SetReliableChannelSender(
+            [&](uint16_t channel_id, const std::vector<uint8_t>& message) {
+                return send_channel(channel_id, message);
+            });
         // --record-microphone: keep a WAV copy of what is redirected, so the
         // capture can be audited afterwards. The handler arms the file itself on
         // MSG_SNDIN_OPEN (it owns the negotiated format), and the session loop
@@ -2458,10 +2462,6 @@ if (std::strcmp(a, "--no-usb") == 0) {
         if (record_microphone) {
             recorder = std::make_unique<rtsc::audio::WavRecorder>();
         }
-        client.SetChannelSender([&](uint16_t channel_id,
-                                    const std::vector<uint8_t>& message) {
-            send_channel(channel_id, message);
-        });
         client.InstallAudioInput(capture, &null_rdpei_sink,
                                  rtsc::gui::kAudioInputChannelName);
         if (client.StartAudioInput(kRailBuildNumber, 0)) {
