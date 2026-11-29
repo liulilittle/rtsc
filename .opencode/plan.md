@@ -182,4 +182,5 @@
 - [x] Move trace owner/helper outside dynamic-channel block; reconnect callbacks no longer reference block-local state; full ctest 116/116 x2.## Batch933: reconnect callback/state follow-up audit [x]
 - [x] Rechecked RAIL/DRDYNVC/RDPEAI rebind and failure exits; no new defect; full ctest remains green.## Batch934: save/exit/diagnostic failure-path audit [x]
 - [x] RDP save, clipboard download, bitmap cache, audio/recording summary failure paths audited; no new defect.## Batch935: screenshot/smartcard visible failure-path audit [x]
-- [x] Screenshot and smart-card failure branches audited; no silent failure found; full ctest green.
+- [x] Screenshot and smart-card failure branches audited; no silent failure found; full ctest green.## Batch936: diagnostic counter consumption audit [x]
+- [x] Server and GUI diagnostic counter write/fill/format consumption audited; no omitted field found; ctest green.

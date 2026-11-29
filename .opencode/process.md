@@ -459,4 +459,8 @@
 - Audited screenshot SaveScreenshotBmp: empty path, empty surface, BMP encoding, open, write, and partial-file removal are all explicit at tools/rtsc_gui/screenshot_save.cpp:24-52; GUI shows MessageBox on failure at main.cpp:3883-3897.
 - Audited smart-card toggle: service unavailable is logged and shown with MessageBox at main.cpp:4050-4071; disable path reports actual state.
 - No product defect found; verification-only batch. Full Release/Debug builds and ctest 116/116 x2 remain green.
-- Unverified: live visual display of screenshot/smartcard MessageBox.
+- Unverified: live visual display of screenshot/smartcard MessageBox.## Batch936: diagnostic counter consumption audit
+- Audited server Cliprdr/Rdpdr/Rdpsnd/RdpGfx counter structs, Fill* functions, and tools/rtsc_server/diag_format.cpp consumers. The new format_data_apply_fail field is present at all three layers; existing counters are similarly consumed.
+- Audited GUI clipboard/audio diagnostics: local_apply_fail_count and audio reject/capture counters are consumed by main.cpp summaries and unit-tested formatter paths.
+- No product defect found. Full Release/Debug build and ctest remain green 116/116 x2.
+- Unverified: visual formatting of long diagnostic lines on a live console/window.
