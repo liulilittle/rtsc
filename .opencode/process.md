@@ -467,4 +467,8 @@
 - Audited remaining GUI failure/reporting branches after batch936: screenshot, smartcard, clipboard download, RDP save, bitmap cache, reconnect and diagnostic summaries all expose failure outcomes; no product defect found.
 - Evidence locations: tools/rtsc_gui/main.cpp:3703-3747, 3883-3897, 3986-4027, 4050-4071, 4967-4983; tools/rtsc_gui/screenshot_save.cpp:24-52.
 - Verification reused Release/Debug zero-error builds and ctest 116/116 x2.
-- Unverified: visual desktop rendering of warning dialogs and long diagnostic output.
+- Unverified: visual desktop rendering of warning dialogs and long diagnostic output.## Batch938: resource enumeration/redirect failure visibility audit
+- Audited drives, serial, printers, USB enumeration/reconcile, audio sink, and shared resources warning at tools/rtsc_gui/main.cpp:2157-2249, 2722-2739, 2955-3000, 3535-3569.
+- Requested-but-unavailable resources set explicit missing flags, print details, and show the unified Windows resources-unavailable MessageBox; USB skipped counts are carried to the diagnostics summary.
+- No product defect found. Full Release/Debug builds and ctest 116/116 x2 remain green.
+- Unverified: physical hot-plug and absent-device MessageBox display on a live machine.

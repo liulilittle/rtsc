@@ -184,4 +184,5 @@
 - [x] RDP save, clipboard download, bitmap cache, audio/recording summary failure paths audited; no new defect.## Batch935: screenshot/smartcard visible failure-path audit [x]
 - [x] Screenshot and smart-card failure branches audited; no silent failure found; full ctest green.## Batch936: diagnostic counter consumption audit [x]
 - [x] Server and GUI diagnostic counter write/fill/format consumption audited; no omitted field found; ctest green.## Batch937: residual failure-path audit [x]
-- [x] Remaining GUI save, resource, reconnect and diagnostic failure branches audited; no new defect; full ctest green.
+- [x] Remaining GUI save, resource, reconnect and diagnostic failure branches audited; no new defect; full ctest green.## Batch938: resource enumeration/redirect failure visibility audit [x]
+- [x] Drive/serial/printer/USB/audio missing states and user-visible diagnostics audited; no new defect; full ctest green.
