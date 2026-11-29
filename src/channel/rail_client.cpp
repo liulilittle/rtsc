@@ -1,4 +1,4 @@
-﻿// RAIL (Remote Programs Virtual Channel) client handler implementation
+// RAIL (Remote Programs Virtual Channel) client handler implementation
 // ([MS-RDPERP]).
 
 #include "rtsc/channel/rail_client.h"
@@ -334,8 +334,9 @@ bool RailClient::SendLocalMoveSize(const rtsc::proto::RailLocalMoveSize& order) 
 }
 
 bool RailClient::SendRaw(const std::vector<uint8_t>& pdu) {
-    if (pdu.empty() || !send_) return false;
-    send_(pdu);
+    if (pdu.empty() || (!send_ && !reliable_send_)) return false;
+    if (reliable_send_ && !reliable_send_(pdu)) return false;
+    if (!reliable_send_) send_(pdu);
     ++send_count_;
     return true;
 }

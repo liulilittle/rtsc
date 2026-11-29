@@ -2065,7 +2065,10 @@ if (std::strcmp(a, "--no-usb") == 0) {
         std::string send_error;
         if (client.SendChannelPdu(*transport, channel_id, message, send_error)) {
             ++channel_sends;
+            return true;
         }
+        std::printf("channel write failed: %s\n", send_error.c_str());
+        return false;
     };
     const auto send_rdpsnd = [&](const std::vector<uint8_t>& message) {
         send_channel(channel_rdpsnd, message);
@@ -2078,8 +2081,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
     // StartRailChannel() after Connect().
     client.SetRailSender([&](uint16_t channel_id,
                              const std::vector<uint8_t>& message) {
-        send_channel(channel_id, message);
-        return true;
+        return send_channel(channel_id, message);
     });
 
     // Clipboard redirection (CLIPRDR): decode the cliprdr static virtual channel

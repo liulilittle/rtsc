@@ -394,3 +394,26 @@
 - Mutation proof: inverted server write condition -> 4 failing tests; changed diagnostic label -> 1 failing test; restored both.
 - Verification: Release/Debug builds 0 errors/0 warnings; ctest 116/116 x2; evidence docs/ spec/cliprdr-server-write-evidence.md.
 - Unverified: live desktop clipboard failure injection.
+## Batch924: CLIPRDR write-call-site sweep
+- Scanned all production `Clipboard::write` call sites: `src/channel/cliprdr_server.cpp:434` now checks failure and exposes `apply_fail`; `src/channel/cliprdr_client.cpp:486-499` already checks failure and increments `local_apply_fail_count`; `src/ui/window_win32.cpp:926-944` already reports failed drop writes with a MessageBox.
+- No additional same-type production omission found; this was a verification-only batch with no product change.
+- Verification source: grep result for `clipboard_->write(` returned exactly the three production call sites above plus one test comment; grep for `format_data_apply_fail_count|local_apply_fail_count` showed both counters consumed by diagnostics/tests.
+- Unverified: live UI/desktop presentation of the server diagnostic field.## Batch925: desktop input SendInput failure audit
+- Candidate: a failed Win32 SendInput could leave a held key/button untracked or stuck.
+- Path evidence: desktop_input_map.h:317-340 and desktop_input_map.cpp:214-227 track only queue-admitted presses; desktop_input_win32.cpp:762-768 increments send-failure stats without erasing pressed state; ReleaseSession at 354-380 enumerates remaining held inputs and queues synthetic releases.
+- Conclusion: no product defect found; the state has both peer-release and session-teardown release paths. No product code changed.
+- Verification: rtsc_desktop_input_tests 79 tests, 0 failing, 14027 checks; physical SendInput failure injection remains unverified.
+- Evidence: docs/spec/desktop-input-send-failure-audit.md.## Batch926: GUI input send/empty-wire audit
+- Candidate: Client::SendInput returns true when its encoded PDU becomes empty before transport write, while GUI counts encoded sends and NoteInputSent separately.
+- Evidence: src/client/client.cpp:756-767 sets encoded=false for deliberately dropped input; tests/test_client.cpp:411-445 directly assert encoded=true plus one transport write for valid input and encoded=false plus zero writes for unsupported horizontal wheel. tools/rtsc_gui/main.cpp:3252-3263 increments input_sends/NoteInputSent only when encoded is true; the main loop calls this after Connect/Reconnect has completed.
+- ConnectionDriver::SendApplicationPdu checks user/io channel IDs at src/security/connection_driver.cpp:520-529; tests set IDs before valid sends. Connect/Reconnect establishes the active session before the GUI loop uses the transport.
+- Conclusion: no product defect found; no product code changed.
+- Verification: client 57/330, gui_send 4/68, connection_dialog 85/482, all zero failing.
+- Unverified: a live reconnect race between transport replacement and GUI input flush.## Batch927: RAIL transport write failure propagation (#56)
+- Root cause: RailClient::SendRaw called a void SendFn and incremented send_count_ regardless of the transport result. Client::SetRailSender had a bool contract, but the result was discarded; tools/rtsc_gui/main.cpp returned true unconditionally after send_channel.
+- Red proof: tests/test_rail_client.cpp:614 injects ReliableSendFn=false; after the implementation it asserts SendExec=false, send_count=0, and has_send_fn=true.
+- Fix: add ReliableSendFn alongside the compatibility SendFn; route Client::SetRailSender through it; propagate main.cpp channel result and log failure.
+- Mutation proof: invert the reliable-send failure condition -> one failing RAIL test; restore -> 28 tests/211 checks zero failing.
+- Verification: rtsc_rail_client_tests 0 failing; Release/Debug builds 0 errors/0 warnings; ctest Release/Debug 116/116.
+- Evidence: docs/spec/rail-send-failure-evidence.md.
+- Unverified: live RemoteApp socket write failure.

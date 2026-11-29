@@ -611,6 +611,17 @@ RTSC_TEST(rail_client_sends_exec_and_parses_exec_result) {
     CHECK_EQ(rail.exec_result_count(), static_cast<unsigned>(1));
 }
 
+RTSC_TEST(rail_client_reports_transport_send_failure) {
+    rtsc::channel::RailClient rail;
+    rail.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+    CHECK(rail.has_send_fn());
+    RailClientExecute exec;
+    exec.exe_or_file = u"C:\\Windows\\System32\\notepad.exe";
+    CHECK(!rail.SendExec(exec));
+    CHECK_EQ(rail.send_count(), static_cast<unsigned>(0));
+}
+
 RTSC_TEST(rail_client_sends_syscommand_and_sysmenu) {
     std::vector<std::vector<uint8_t>> sent;
     rtsc::channel::RailClient rail(

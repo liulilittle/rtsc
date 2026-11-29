@@ -36,6 +36,8 @@ class RailClient {
     // Receives a complete channel message (CHANNEL_PDU_HEADER + RAIL orders).
     // The caller wraps it in an MCS Send Data Request and writes it.
     using SendFn = std::function<void(const std::vector<uint8_t>&)>;
+    using ReliableSendFn =
+        std::function<bool(const std::vector<uint8_t>&)>;
 
     // Receives each decoded inbound RAIL order. The handler has already updated
     // the window state and counters; the callback can react to the order.
@@ -50,7 +52,12 @@ class RailClient {
 
     // Rebinds the send function (e.g. after the rail channel id is known).
     void SetSendFn(SendFn send) { send_ = std::move(send); }
-    bool has_send_fn() const { return static_cast<bool>(send_); }
+    void SetReliableSendFn(ReliableSendFn send) {
+        reliable_send_ = std::move(send);
+    }
+    bool has_send_fn() const {
+        return static_cast<bool>(send_) || static_cast<bool>(reliable_send_);
+    }
 
     // Feeds one inbound virtual-channel chunk (the MCS Send Data user_data). A
     // message may be split across calls.
@@ -190,6 +197,7 @@ class RailClient {
 
     rtsc::proto::RailChannel channel_;
     SendFn send_;
+    ReliableSendFn reliable_send_;
     OrderHandler handler_;
 
     bool auto_respond_get_app_id_ = true;

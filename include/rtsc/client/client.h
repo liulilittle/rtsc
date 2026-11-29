@@ -95,10 +95,11 @@ class Client {
     void SetRailSender(
         std::function<bool(uint16_t, const std::vector<uint8_t>&)> send) {
         rail_send_ = std::move(send);
-        rail_.SetSendFn([this](const std::vector<uint8_t>& m) {
+        rail_.SetReliableSendFn([this](const std::vector<uint8_t>& m) {
             if (rail_channel_id_ != 0 && rail_send_) {
-                rail_send_(rail_channel_id_, m);
+                return rail_send_(rail_channel_id_, m);
             }
+            return false;
         });
     }
 
