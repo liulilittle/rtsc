@@ -168,6 +168,19 @@ RTSC_TEST(session_info_activity_id_is_uuid_shaped) {
     CHECK(a.activity_id != b.activity_id);
 }
 
+RTSC_TEST(session_info_activity_id_override_is_kept) {
+    // The dialog polls CollectSessionInfo every second. Without an override the
+    // collector re-rolls a fresh id each call, so the "活动 ID" field appears to
+    // change every second while the dialog stays open. The session's id is
+    // stable (Client::activity_id_), and the front-end supplies it here so the
+    // field is stable too. An empty override keeps the old random behaviour
+    // (session_info_activity_id_is_uuid_shaped pins two calls differing).
+    SessionInfoInput in;
+    in.activity_id = "01234567-89ab-4cd0-8ef1-23456789abcd";
+    const SessionInfo si = CollectSessionInfo(in, 0);
+    CHECK(si.activity_id == in.activity_id);
+}
+
 RTSC_TEST(session_info_local_os_is_reported) {
     const std::string os = LocalOsString();
     CHECK(!os.empty());

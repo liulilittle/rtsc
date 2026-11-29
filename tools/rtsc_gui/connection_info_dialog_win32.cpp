@@ -23,13 +23,16 @@ using rtsc::client::SessionInfo;
 constexpr const wchar_t* kClassName = L"RtscConnInfoDialog";
 constexpr const wchar_t* kTitle = L"连接信息";
 
-// Client-area layout, in pixels. The detail groups occupy kDetailTop ..
-// kDetailBottom; collapsing them shrinks the window by that many pixels.
-constexpr int kClientWidth = 460;
-constexpr int kFullClientHeight = 360;
-constexpr int kCollapsedClientHeight = 96;
-constexpr int kDetailTop = 88;
-constexpr int kDetailHeight = 232;
+// Client-area layout, in 96-DPI pixels. The members below scale to the
+// monitor DPI; collapsing the detail groups shrinks the window by that
+// many scaled pixels.
+// Base (96-DPI) metrics. The members below scale them to the monitor DPI.
+constexpr int kClientWidthBase = 460;
+constexpr int kFullClientHeightBase = 360;
+constexpr int kCollapsedClientHeightBase = 124;
+constexpr int kButtonBottomGapBase = 36;
+constexpr int kDetailTopBase = 88;
+constexpr int kDetailHeightBase = 232;
 
 constexpr DWORD kStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
 
@@ -63,6 +66,10 @@ std::wstring ToWide(const std::string& s) {
 
 class ConnInfoDialog {
  public:
+    ~ConnInfoDialog() {
+        if (ui_font_ != nullptr) DeleteObject(ui_font_);
+    }
+
     bool Create(void* parent, const std::function<SessionInfo()>& collect) {
         parent_ = reinterpret_cast<HWND>(parent);
         collect_ = collect;
@@ -79,7 +86,15 @@ class ConnInfoDialog {
             return false;
         }
 
-        RECT r{0, 0, kClientWidth, kFullClientHeight};
+        // The dialog is centred on its parent, so the parent's DPI is the one
+        // the user will see it on. Read it before the window exists; there is
+        // no cheaper way to size a dialog correctly on a scaled monitor.
+        {
+            const UINT dpi = parent_ != nullptr ? ::GetDpiForWindow(parent_)
+                                                 : ::GetDpiForSystem();
+            if (dpi != 0) scale_ = static_cast<int>(dpi);
+        }
+        RECT r{0, 0, kClientWidthFn(), kFullClientHeightFn()};
         AdjustWindowRect(&r, kStyle, FALSE);
         hwnd_ = CreateWindowExW(WS_EX_DLGMODALFRAME, kClassName, kTitle, kStyle,
                                 CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
@@ -133,6 +148,39 @@ class ConnInfoDialog {
             case WM_COMMAND:
                 if (HandleCommand(LOWORD(wp))) return 0;
                 break;
+                case WM_DPICHANGED: {
+                    // The window moved to a monitor with another scale factor.
+                    // Metrics are DPI-scaled at creation, so rebuild them here;
+                    // otherwise the dialog keeps the old scale. The visible text
+                    // is refreshed right after the rebuild from the collector.
+                    const UINT new_dpi = HIWORD(wp);
+                    if (new_dpi != 0 && scale_ != static_cast<int>(new_dpi)) {
+                        scale_ = static_cast<int>(new_dpi);
+                        HWND child = GetWindow(hwnd, GW_CHILD);
+                        while (child != nullptr) {
+                            HWND next = GetWindow(child, GW_HWNDNEXT);
+                            DestroyWindow(child);
+                            child = next;
+                        }
+                        detail_controls_.clear();
+                        CreateControls();
+                        const UINT cmd = expanded_ ? SW_SHOW : SW_HIDE;
+                        for (HWND h : detail_controls_) ShowWindow(h, cmd);
+                        ApplyInfo(collect_());
+                        // The frame still carries the pixel size computed for the
+                        // OLD DPI. Re-apply it from the scaled metrics, otherwise
+                        // one collapse/expand after a monitor move leaves the frame
+                        // and the button row disagreeing.
+                        const int new_h = expanded_ ? kFullClientHeightFn()
+                                                   : kCollapsedClientHeightFn();
+                        RECT fr{0, 0, kClientWidthFn(), new_h};
+                        AdjustWindowRect(&fr, kStyle, FALSE);
+                        SetWindowPos(hwnd, nullptr, 0, 0, fr.right - fr.left,
+                                     fr.bottom - fr.top,
+                                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
             case WM_TIMER:
                 // Keep the live fields (frame rate, round-trip, timestamp)
                 // current while the dialog is open.
@@ -169,72 +217,102 @@ class ConnInfoDialog {
         expanded_ = !expanded_;
         const UINT cmd = expanded_ ? SW_SHOW : SW_HIDE;
         for (HWND h : detail_controls_) ShowWindow(h, cmd);
-        const int height = expanded_ ? kFullClientHeight : kCollapsedClientHeight;
-        RECT r{0, 0, kClientWidth, height};
+        const int height = expanded_ ? kFullClientHeightFn() : kCollapsedClientHeightFn();
+        RECT r{0, 0, kClientWidthFn(), height};
         AdjustWindowRect(&r, kStyle, FALSE);
         SetWindowPos(hwnd_, nullptr, 0, 0, r.right - r.left, r.bottom - r.top,
                      SWP_NOMOVE | SWP_NOZORDER);
+        // The button row moves with the bottom edge so both buttons stay
+        // inside the client area when collapsed.
+        const int button_y = height - kButtonBottomGapFn();
+        // Same scaled margin the control was created with: a raw 8 here moved
+        // the button by (Sx(8) - 8) px on every collapse/expand toggle.
+        PlaceButton(details_button_, Sx(8), button_y);
+        PlaceButton(ok_button_, kClientWidthFn() - Sx(92), button_y);
         SetWindowTextW(details_button_, expanded_ ? L"隐藏详细信息(D)"
                                                   : L"显示详细信息(D)");
         CenterOnParent();
     }
 
+    void PlaceButton(HWND button, int x, int y) {
+        SetWindowPos(button, nullptr, x, y, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     void CreateControls() {
         HINSTANCE inst = GetModuleHandleW(nullptr);
-        const auto static_ctl = [this, inst](int id, const wchar_t* text, int x,
-                                             int y, int w, int h, bool detail) {
-            HWND c = CreateWindowExW(0, L"STATIC", text,
-                                     WS_CHILD | WS_VISIBLE | SS_LEFT, x, y, w, h,
-                                     hwnd_, reinterpret_cast<HMENU>(
-                                                 static_cast<INT_PTR>(id)),
-                                     inst, nullptr);
+        // Native STATIC/BUTTON paint their own text, so the stock 96-DPI font
+        // would stay small while every metric here is Sx()-scaled. Rebuild the
+        // font at the current DPI; the caller destroys the previous children
+        // first, so no live window points at the released HFONT.
+        if (ui_font_ != nullptr) DeleteObject(ui_font_);
+        ui_font_ = CreateFontW(-Sx(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                              DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+        const auto apply_font = [this](HWND c) {
+            if (c != nullptr && ui_font_ != nullptr) {
+                SendMessageW(c, WM_SETFONT,
+                             reinterpret_cast<WPARAM>(ui_font_), TRUE);
+            }
+            return c;
+        };
+        const auto static_ctl = [this, inst, &apply_font](
+                                    int id, const wchar_t* text, int x, int y,
+                                    int w, int h, bool detail) {
+            HWND c = apply_font(CreateWindowExW(
+                0, L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_LEFT, x, y, w, h,
+                hwnd_,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), inst,
+                nullptr));
             if (detail) detail_controls_.push_back(c);
             return c;
         };
-        const auto group = [this, inst](const wchar_t* text, int x, int y, int w,
-                                        int h) {
-            HWND c = CreateWindowExW(0, L"BUTTON", text,
-                                     WS_CHILD | WS_VISIBLE | BS_GROUPBOX, x, y,
-                                     w, h, hwnd_, nullptr, inst, nullptr);
+        const auto group = [this, inst, &apply_font](const wchar_t* text, int x,
+                                                    int y, int w, int h) {
+            HWND c = apply_font(CreateWindowExW(
+                0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_GROUPBOX, x, y,
+                w, h, hwnd_, nullptr, inst, nullptr));
             detail_controls_.push_back(c);
             return c;
         };
 
         // Header: quality banner, timestamp, activity id (always visible).
-        static_ctl(kIdQuality, L"", 12, 12, 428, 20, false);
-        static_ctl(kIdTimestamp, L"", 12, 40, 428, 20, false);
-        static_ctl(kIdActivity, L"", 12, 64, 428, 20, false);
+        static_ctl(kIdQuality, L"", Sx(12), Sx(12), Sx(428), Sx(20), false);
+        static_ctl(kIdTimestamp, L"", Sx(12), Sx(40), Sx(428), Sx(20), false);
+        static_ctl(kIdActivity, L"", Sx(12), Sx(64), Sx(428), Sx(20), false);
 
         // [Client details]
-        group(L"[Client details]", 8, kDetailTop, 428, 56);
-        static_ctl(kIdClientVersion, L"", 16, kDetailTop + 18, 412, 20, true);
-        static_ctl(kIdLocalOs, L"", 16, kDetailTop + 38, 412, 20, true);
+        group(L"[Client details]", Sx(8), kDetailTopFn(), Sx(428), Sx(56));
+        static_ctl(kIdClientVersion, L"", Sx(16), kDetailTopFn() + Sx(18), Sx(412), Sx(20), true);
+        static_ctl(kIdLocalOs, L"", Sx(16), kDetailTopFn() + Sx(38), Sx(412), Sx(20), true);
 
         // [Network details]
-        group(L"[Network details]", 8, kDetailTop + 64, 428, 96);
-        static_ctl(kIdProtocol, L"", 16, kDetailTop + 82, 412, 20, true);
-        static_ctl(kIdRtt, L"", 16, kDetailTop + 102, 412, 20, true);
-        static_ctl(kIdBandwidth, L"", 16, kDetailTop + 122, 412, 20, true);
-        static_ctl(kIdFrameRate, L"", 16, kDetailTop + 142, 412, 20, true);
+        group(L"[Network details]", Sx(8), kDetailTopFn() + Sx(64), Sx(428), Sx(96));
+        static_ctl(kIdProtocol, L"", Sx(16), kDetailTopFn() + Sx(82), Sx(412), Sx(20), true);
+        static_ctl(kIdRtt, L"", Sx(16), kDetailTopFn() + Sx(102), Sx(412), Sx(20), true);
+        static_ctl(kIdBandwidth, L"", Sx(16), kDetailTopFn() + Sx(122), Sx(412), Sx(20), true);
+        static_ctl(kIdFrameRate, L"", Sx(16), kDetailTopFn() + Sx(142), Sx(412), Sx(20), true);
 
         // [Remote computer details]
-        group(L"[Remote computer details]", 8, kDetailTop + 168, 428, 76);
-        static_ctl(kIdSessionType, L"", 16, kDetailTop + 186, 412, 20, true);
-        static_ctl(kIdGatewayName, L"", 16, kDetailTop + 206, 412, 20, true);
-        static_ctl(kIdGatewayMethod, L"", 16, kDetailTop + 226, 412, 20, true);
-        static_ctl(kIdRemoteComputer, L"", 16, kDetailTop + 246, 412, 20, true);
+        group(L"[Remote computer details]", Sx(8), kDetailTopFn() + Sx(168), Sx(428), Sx(76));
+        static_ctl(kIdSessionType, L"", Sx(16), kDetailTopFn() + Sx(186), Sx(412), Sx(20), true);
+        static_ctl(kIdGatewayName, L"", Sx(16), kDetailTopFn() + Sx(206), Sx(412), Sx(20), true);
+        static_ctl(kIdGatewayMethod, L"", Sx(16), kDetailTopFn() + Sx(226), Sx(412), Sx(20), true);
+        static_ctl(kIdRemoteComputer, L"", Sx(16), kDetailTopFn() + Sx(246), Sx(412), Sx(20), true);
 
-        details_button_ = CreateWindowExW(
+        details_button_ = apply_font(CreateWindowExW(
             0, L"BUTTON", L"隐藏详细信息(D)",
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 8,
-            kFullClientHeight - 36, 140, 24, hwnd_,
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, Sx(8),
+            kFullClientHeightFn() - kButtonBottomGapFn(), Sx(140), Sx(24), hwnd_,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdToggleDetails)),
-            inst, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"确定",
+            inst, nullptr));
+        ok_button_ = apply_font(CreateWindowExW(0, L"BUTTON", L"确定",
                         WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
-                        kClientWidth - 92, kFullClientHeight - 36, 80, 24, hwnd_,
+                        kClientWidthFn() - Sx(92), kFullClientHeightFn() - kButtonBottomGapFn(), Sx(80),
+                        Sx(24), hwnd_,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdOk)),
-                        inst, nullptr);
+                        inst, nullptr));
     }
 
     void ApplyInfo(const SessionInfo& si) {
@@ -274,9 +352,25 @@ class ConnInfoDialog {
                      SWP_NOSIZE | SWP_NOZORDER);
     }
 
+    // Per-window DPI. This dialog was laid out in raw 96-DPI pixels while
+    // the connection dialog already scaled, so on a scaled monitor it came
+    // up visibly cramped next to the rest of the program.
+    int Sx(int value) const {
+        if (scale_ <= 0) return value;
+        return static_cast<int>((static_cast<int64_t>(value) * scale_ + 48) / 96);
+    }
+    int kClientWidthFn() const { return Sx(kClientWidthBase); }
+    int kFullClientHeightFn() const { return Sx(kFullClientHeightBase); }
+    int kCollapsedClientHeightFn() const { return Sx(kCollapsedClientHeightBase); }
+    int kButtonBottomGapFn() const { return Sx(kButtonBottomGapBase); }
+    int kDetailTopFn() const { return Sx(kDetailTopBase); }
+    int kDetailHeightFn() const { return Sx(kDetailHeightBase); }
     HWND hwnd_ = nullptr;
     HWND parent_ = nullptr;
+    HFONT ui_font_ = nullptr;
+    int scale_ = 96;
     HWND details_button_ = nullptr;
+    HWND ok_button_ = nullptr;
     std::function<SessionInfo()> collect_;
     std::vector<HWND> detail_controls_;
     bool expanded_ = true;

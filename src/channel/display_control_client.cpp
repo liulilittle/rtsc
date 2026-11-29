@@ -25,6 +25,7 @@ void DisplayControlClient::Reset() {
     caps_ = rtsc::proto::DisplayControlCaps{};
     pending_.clear();
     has_pending_ = false;
+    layout_count_ = 0;
 }
 
 bool DisplayControlClient::Start() {
@@ -61,9 +62,22 @@ void DisplayControlClient::OnChannelData(
 
 void DisplayControlClient::OnChannelClosed(uint32_t channel_id) {
     if (channel_id != channel_id_) return;
+    // The whole per-session state restarts here, exactly as Reset() does: the
+    // peer may drop the channel at any time, and a later Start() must create a
+    // fresh one instead of reusing the dead id, while the layout counter must
+    // not carry the dead session's totals into the next.
+    transport_.RemoveListener(this);
+    channel_id_ = 0;
+    started_ = false;
     channel_opened_ = false;
     ready_ = false;
     caps_ = rtsc::proto::DisplayControlCaps{};
+    layout_count_ = 0;
+    // The pending layout belongs to the dead channel: keeping it would make
+    // the next session's CAPS trigger SendPending() and apply a stale monitor
+    // arrangement chosen for the old session.
+    pending_.clear();
+    has_pending_ = false;
 }
 
 bool DisplayControlClient::SetMonitors(

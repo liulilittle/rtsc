@@ -300,6 +300,39 @@ RTSC_TEST(persistent_key_list_matches_official_shape) {
     CHECK_EQ(pdu.key2[0], static_cast<uint32_t>(0x2000));
 }
 
+RTSC_TEST(persistent_key_list_write_round_trips) {
+    // The write() path must produce exactly what parse() accepts, including the
+    // 18-byte share data header and the totalLength field.
+    PersistentKeyListPdu pdu;
+    pdu.num_entries[0] = 2;
+    pdu.num_entries[2] = 1;
+    pdu.total_entries[0] = 2;
+    pdu.total_entries[2] = 1;
+    pdu.bit_mask = PersistentKeyListPdu::kPersistFirstPdu |
+                   PersistentKeyListPdu::kPersistLastPdu;
+    pdu.key1 = {0xAAAA0001, 0xAAAA0002, 0xCCCC0003};
+    pdu.key2 = {0xBBBB0001, 0xBBBB0002, 0xDDDD0003};
+
+    ByteWriter w;
+    const ShareDataHeader header{};
+    pdu.write(w, header);
+    const auto bytes = w.take();
+    CHECK_EQ(bytes.size(), static_cast<size_t>(18 + 24 + 3 * 8));
+
+    PersistentKeyListPdu out;
+    CHECK(PersistentKeyListPdu::parse(bytes.data(), bytes.size(), out) ==
+          Status::Ok);
+    CHECK_EQ(out.num_entries[0], static_cast<uint16_t>(2));
+    CHECK_EQ(out.num_entries[2], static_cast<uint16_t>(1));
+    CHECK_EQ(out.bit_mask,
+             static_cast<uint8_t>(PersistentKeyListPdu::kPersistFirstPdu |
+                                  PersistentKeyListPdu::kPersistLastPdu));
+    CHECK_EQ(out.key1.size(), static_cast<size_t>(3));
+    CHECK_EQ(out.key1[0], static_cast<uint32_t>(0xAAAA0001));
+    CHECK_EQ(out.key2[0], static_cast<uint32_t>(0xBBBB0001));
+    CHECK_EQ(out.key1[2], static_cast<uint32_t>(0xCCCC0003));
+}
+
 RTSC_TEST(persistent_key_list_rejects_truncated_entries) {
     uint16_t counts[5] = {0, 0, 25, 0, 0};
     uint16_t totals[5] = {0, 0, 25, 0, 0};
@@ -367,6 +400,61 @@ RTSC_TEST(build_slow_path_data_pdu_roundtrips_as_synchronize) {
     CHECK(SynchronizePdu::parse(bytes.data(), bytes.size(), pdu) == Status::Ok);
     CHECK_EQ(pdu.message_type, static_cast<uint16_t>(1));
     CHECK_EQ(pdu.target_user, static_cast<uint16_t>(0x03EA));
+}
+
+// totalLength is the authoritative PDU size ([MS-RDPBCGR] 2.2.8.1.1.1.2);
+// every share-data parse must reject a declaration that disagrees with the
+// bytes actually supplied.
+RTSC_TEST(share_data_pdus_reject_total_length_mismatch) {
+    const auto sync = FromHex(
+        "16 00 17 00 ef 03 ea 03 01 00 00 01 08 00 1f 00 00 00 01 00 ea 03");
+    SynchronizePdu sp;
+    CHECK(SynchronizePdu::parse(sync.data(), sync.size(), sp) == Status::Ok);
+    auto bad = sync;
+    bad[0] = 0x15;  // 21 instead of 22
+    CHECK(SynchronizePdu::parse(bad.data(), bad.size(), sp) ==
+          Status::InvalidLength);
+    bad[0] = 0x17;  // 23 instead of 22
+    CHECK(SynchronizePdu::parse(bad.data(), bad.size(), sp) ==
+          Status::InvalidLength);
+
+    {
+        ShareDataHeader h = MakeHeader(ShareDataPduType::kControl, 0x03EF);
+        ByteWriter w;
+        ControlPdu pdu;
+        pdu.action = ControlAction::kCooperate;
+        pdu.write(w, h);
+        auto bytes = w.take();
+        ControlPdu parsed;
+        CHECK(ControlPdu::parse(bytes.data(), bytes.size(), parsed) == Status::Ok);
+        bytes[0] = static_cast<uint8_t>(bytes.size() - 1);
+        CHECK(ControlPdu::parse(bytes.data(), bytes.size(), parsed) ==
+              Status::InvalidLength);
+    }
+    {
+        ShareDataHeader h = MakeHeader(ShareDataPduType::kFontList, 0x03EF);
+        ByteWriter w;
+        FontListPdu pdu;
+        pdu.write(w, h);
+        auto bytes = w.take();
+        FontListPdu parsed;
+        CHECK(FontListPdu::parse(bytes.data(), bytes.size(), parsed) == Status::Ok);
+        bytes[0] = static_cast<uint8_t>(bytes.size() - 1);
+        CHECK(FontListPdu::parse(bytes.data(), bytes.size(), parsed) ==
+              Status::InvalidLength);
+    }
+    {
+        ShareDataHeader h = MakeHeader(ShareDataPduType::kFontMap, 0x03EF);
+        ByteWriter w;
+        FontMapPdu pdu;
+        pdu.write(w, h);
+        auto bytes = w.take();
+        FontMapPdu parsed;
+        CHECK(FontMapPdu::parse(bytes.data(), bytes.size(), parsed) == Status::Ok);
+        bytes[0] = static_cast<uint8_t>(bytes.size() - 1);
+        CHECK(FontMapPdu::parse(bytes.data(), bytes.size(), parsed) ==
+              Status::InvalidLength);
+    }
 }
 
 int main() { return rtsc::test::run_all("rtsc_finalization_tests"); }

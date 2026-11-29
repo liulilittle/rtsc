@@ -199,15 +199,39 @@ class OpensslTransport final : public TlsTransport {
             return false;
         }
 
-        if (config_.min_version == 0x0304) {
-            SSL_CTX_set_min_proto_version(ctx_, TLS1_3_VERSION);
-        } else if (config_.min_version == 0x0303) {
-            SSL_CTX_set_min_proto_version(ctx_, TLS1_2_VERSION);
-        }
-        if (config_.max_version == 0x0303) {
-            SSL_CTX_set_max_proto_version(ctx_, TLS1_2_VERSION);
-        } else {
-            SSL_CTX_set_max_proto_version(ctx_, TLS1_3_VERSION);
+        // Every legal TLS wire version has an explicit floor/ceiling. The
+        // previous code only called set_min for 0x0303/0x0304 and set the
+        // ceiling to TLS1.3 in every other case, so max_version=0x0302 raised
+        // the ceiling instead of lowering it. allow_tls10 is honoured by the
+        // floor: without it TLS1.0/1.1 stay disabled, matching SChannel.
+        {
+            // allow_tls10=false keeps the floor at TLS1.1 or above, matching the
+            // SChannel backend's ProtocolMask (TLS1.0 is opt-in only).
+            uint16_t lo = config_.min_version;
+            if (!config_.allow_tls10 && lo != 0 && lo < 0x0302) lo = 0x0302;
+            if (lo == 0x0304) {
+                SSL_CTX_set_min_proto_version(ctx_, TLS1_3_VERSION);
+            } else if (lo == 0x0303) {
+                SSL_CTX_set_min_proto_version(ctx_, TLS1_2_VERSION);
+            } else if (lo == 0x0302) {
+                SSL_CTX_set_min_proto_version(ctx_, TLS1_1_VERSION);
+            } else if (lo == 0x0301) {
+                SSL_CTX_set_min_proto_version(ctx_, TLS1_VERSION);
+            } else if (lo == 0x0300) {
+                SSL_CTX_set_min_proto_version(ctx_, SSL3_VERSION);
+            }
+            const uint16_t hi = config_.max_version;
+            if (hi == 0x0303) {
+                SSL_CTX_set_max_proto_version(ctx_, TLS1_2_VERSION);
+            } else if (hi == 0x0302) {
+                SSL_CTX_set_max_proto_version(ctx_, TLS1_1_VERSION);
+            } else if (hi == 0x0301) {
+                SSL_CTX_set_max_proto_version(ctx_, TLS1_VERSION);
+            } else if (hi == 0x0300) {
+                SSL_CTX_set_max_proto_version(ctx_, SSL3_VERSION);
+            } else {
+                SSL_CTX_set_max_proto_version(ctx_, TLS1_3_VERSION);
+            }
         }
 
         if (server) {
@@ -655,9 +679,21 @@ class OpensslTransport final : public TlsTransport {
 
     // After a successful handshake: record the version, apply the TOFU pin.
     bool PostHandshakeChecks() {
+        // Map the negotiated version explicitly: treating anything that is not
+        // TLS1.3 as TLS1.2 hid TLS1.0/1.1 from the window check.
         const char* v = SSL_get_version(ssl_);
-        tls_version_ = (v != nullptr && std::strcmp(v, "TLSv1.3") == 0) ? 0x0304
-                                                                        : 0x0303;
+        if (v != nullptr && std::strcmp(v, "TLSv1.3") == 0) {
+            tls_version_ = 0x0304;
+        } else if (v != nullptr && std::strcmp(v, "TLSv1.2") == 0) {
+            tls_version_ = 0x0303;
+        } else if (v != nullptr && std::strcmp(v, "TLSv1.1") == 0) {
+            tls_version_ = 0x0302;
+        } else if (v != nullptr && std::strcmp(v, "TLSv1") == 0) {
+            tls_version_ = 0x0301;
+        } else {
+            Fail(Status::kProtocolError, "unknown negotiated TLS version");
+            return false;
+        }
         if (config_.min_version != 0 && tls_version_ < config_.min_version) {
             Fail(Status::kProtocolError, "negotiated version below the minimum");
             return false;

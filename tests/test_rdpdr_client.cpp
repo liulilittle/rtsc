@@ -12,6 +12,7 @@
 #include "rtsc/rdpdr/serial_win32.h"
 
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -257,7 +258,7 @@ class MockFs final : public IFileSystem {
             fail_open_once = false;
             return false;
         }
-        file_id = next_id_++;
+        file_id = reuse_ids && !free_ids.empty() ? TakeFreeId() : next_id_++;
         return true;
     }
 
@@ -284,6 +285,7 @@ class MockFs final : public IFileSystem {
     bool Close(uint32_t file_id) override {
         ++close_calls;
         last_close_id = file_id;
+        if (reuse_ids && close_result) free_ids.push_back(file_id);
         return close_result;
     }
 
@@ -301,7 +303,7 @@ class MockFs final : public IFileSystem {
     bool Stat(const std::string& local_path, bool& is_directory) override {
         ++stat_calls;
         last_stat_path = local_path;
-        is_directory = false;
+        is_directory = stat_is_directory;
         return stat_result;
     }
 
@@ -357,6 +359,16 @@ class MockFs final : public IFileSystem {
     unsigned delete_calls = 0;
     unsigned stat_calls = 0;
     bool fail_open_once = false;
+    // Mirrors HostFileSystem: [MS-RDPEFS] 2.2.1.5.1 lets a closed id be
+    // reused by the next Open, which is what makes a stale file_paths_ entry
+    // dangerous across a session reset.
+    bool reuse_ids = false;
+    std::vector<uint32_t> free_ids;
+    uint32_t TakeFreeId() {
+        const uint32_t id = free_ids.back();
+        free_ids.pop_back();
+        return id;
+    }
     bool read_result = true;
     bool write_result = true;
     bool close_result = true;
@@ -367,6 +379,7 @@ class MockFs final : public IFileSystem {
     bool rename_result = true;
     bool delete_result = true;
     bool stat_result = true;
+    bool stat_is_directory = false;
     std::string last_open_path;
     std::string last_stat_path;
     std::string last_rename_from;
@@ -668,6 +681,99 @@ RTSC_TEST(rdpdr_client_confirm_sends_capabilities_and_devices) {
     }
 }
 
+RTSC_TEST(rdpdr_client_repeated_announce_resets_sequence) {
+    // [MS-RDPEFS] 3.3.5.1.2 (Processing a Server Announce Request): "If this
+    // packet appears after a sequence of other packets, it is a signal that the
+    // server has reconnected to a new session and the whole sequence has been
+    // reset. The client MUST treat this packet as the beginning of a new
+    // sequence. The client MUST also cancel all outstanding requests and
+    // release previous references to all devices."
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    RdpdrClient client(&fs, {}, "HOST", [](const std::vector<uint8_t>&) {});
+
+    proto::RdpdrServerAnnounce first;
+    first.version_major = 1;
+    first.version_minor = 0x000C;
+    first.client_id = 4;
+    FeedMessage(client, first.encode());
+
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.version_major = 1;
+    confirm.version_minor = 0x000C;
+    confirm.client_id = 4;
+    FeedMessage(client, confirm.encode());
+    CHECK(client.phase() == RdpdrClient::Phase::kReady);
+
+    FeedBody(client, proto::kPakidCoreUserLoggedon, {});
+    CHECK(client.user_logged_on());
+    proto::RdpdrDeviceReply reply;
+    reply.device_id = kDeviceId;
+    reply.result_code = 0;
+    FeedMessage(client, reply.encode());
+    CHECK_EQ(client.device_reply_count(), static_cast<unsigned>(1));
+
+    // The real server (192.168.1.7) sends this twice with different ids in one
+    // session: the second announce is the reconnect signal.
+    proto::RdpdrServerAnnounce second;
+    second.version_major = 1;
+    second.version_minor = 0x000C;
+    second.client_id = 2;
+    FeedMessage(client, second.encode());
+
+    CHECK(client.phase() == RdpdrClient::Phase::kAwaitClientIdConfirm);
+    CHECK_EQ(client.server_announce_count(), static_cast<unsigned>(2));
+    CHECK(!client.user_logged_on());
+    CHECK_EQ(client.device_reply_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.client_capability_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.device_list_announce_count(), static_cast<unsigned>(0));
+}
+
+RTSC_TEST(rdpdr_client_repeated_announce_releases_device_handles) {
+    // [MS-RDPEFS] 3.3.5.1.2: the reset "MUST also cancel all outstanding
+    // requests and release previous references to all devices" -- open file
+    // handles belong to the old sequence, so they must be closed.
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    proto::RdpdrServerAnnounce first;
+    first.version_major = 1;
+    first.version_minor = 0x000C;
+    first.client_id = 700;
+    FeedMessage(client, first.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.version_major = 1;
+    confirm.version_minor = 0x000C;
+    confirm.client_id = 700;
+    FeedMessage(client, confirm.encode());
+
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(kDeviceId, 700, 0x00000001 /* FILE_OPEN */,
+                        "\\tsclient\\C\\h.bin"));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp == nullptr) return;
+    CHECK_EQ(U32At(*rsp, 20), static_cast<uint32_t>(proto::kStatusSuccess));
+    const uint32_t file_id = U32At(*rsp, 24);
+    CHECK(file_id != 0);
+    CHECK_EQ(client.open_file_count(), static_cast<size_t>(1));
+
+    proto::RdpdrServerAnnounce second;
+    second.version_major = 1;
+    second.version_minor = 0x000C;
+    second.client_id = 9;
+    FeedMessage(client, second.encode());
+
+    CHECK_EQ(client.open_file_count(), static_cast<size_t>(0));
+    CHECK_EQ(fs.close_calls, static_cast<unsigned>(1));
+    // The handle the reset closed must be the one that was opened: closing a
+    // different id would leak the real reference.
+    CHECK_EQ(fs.last_close_id, file_id);
+}
+
 // Regression guard for DR_CORE_SERVER_CLIENTID_CONFIRM ([MS-RDPEFS] 2.2.2.6): a
 // server that sends the historical 8-byte form (version fields omitted) is
 // rejected by the length check and the state machine must not advance; the
@@ -745,6 +851,41 @@ RTSC_TEST(rdpdr_client_device_reply_recorded) {
     CHECK_EQ(client.device_reply_count(), static_cast<unsigned>(1));
 }
 
+
+RTSC_TEST(rdpdr_client_device_reply_rejection_recorded) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    RdpdrClient client(&fs, {}, "HOST", [](const std::vector<uint8_t>&) {});
+
+    // [MS-RDPEFS] 2.2.2.1: a non-zero DR_CORE_DEVICE_ANNOUNCE_RSP result_code
+    // means the server refused the announcement (drive in use / unavailable).
+    // The client must surface it once via TakeRejectedDeviceReports so the GUI
+    // can tell the user which device never came up.
+    proto::RdpdrDeviceReply ok;
+    ok.device_id = kDeviceId;
+    ok.result_code = 0;  // STATUS_DEVICE_REDIRECTION_OK
+    FeedMessage(client, ok.encode());
+    CHECK_EQ(client.device_reply_count(), static_cast<unsigned>(1));
+    const auto none = client.TakeRejectedDeviceReports();
+    CHECK(none.empty());
+
+    proto::RdpdrDeviceReply bad;
+    bad.device_id = kDeviceId + 1;
+    bad.result_code = 0xC0000235;  // STATUS_DEVICE_REDIRECTION_DRIVE_IN_USE
+    FeedMessage(client, bad.encode());
+    CHECK_EQ(client.device_reply_count(), static_cast<unsigned>(2));
+    const auto rej = client.TakeRejectedDeviceReports();
+    CHECK_EQ(rej.size(), static_cast<size_t>(1));
+    if (!rej.empty()) {
+        CHECK_EQ(rej[0].first, kDeviceId + 1);
+        CHECK_EQ(rej[0].second, static_cast<uint32_t>(0xC0000235));
+    }
+    // Consumed: the second take reports nothing, so the GUI prints each
+    // refusal exactly once.
+    const auto again = client.TakeRejectedDeviceReports();
+    CHECK(again.empty());
+}
+
 RTSC_TEST(rdpdr_client_reassembles_chunked_announce) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -771,6 +912,29 @@ RTSC_TEST(rdpdr_client_ignores_short_and_garbage) {
     client.OnChannelData(nullptr, 0);
     const uint8_t tiny[3] = {1, 2, 3};
     client.OnChannelData(tiny, sizeof(tiny));
+    CHECK_EQ(client.server_announce_count(), static_cast<unsigned>(0));
+}
+
+// batch461: a chunk-stream framing error (a LAST whose payload sum does not
+// match the declared total) must be counted, not silently dropped -- otherwise
+// a desynchronised peer can suppress every rdpdr PDU with no diagnostic trace.
+RTSC_TEST(rdpdr_client_counts_reassembly_failure) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    RdpdrClient client(&fs, {}, "HOST", [](const std::vector<uint8_t>&) {});
+    proto::ChannelPduHeader header;
+    header.length = 4;
+    // FIRST | LAST with only 2 payload bytes: the declared total is never met.
+    header.flags = rtsc::proto::kChannelFirst | rtsc::proto::kChannelLast;
+    const uint8_t payload[2] = {0xAA, 0xBB};
+    const size_t size = rtsc::proto::ChannelPduHeader::kSize + sizeof(payload);
+    std::vector<uint8_t> chunk(size);
+    std::memcpy(chunk.data(), &header.length, sizeof(header.length));
+    std::memcpy(chunk.data() + 4, &header.flags, sizeof(header.flags));
+    std::memcpy(chunk.data() + rtsc::proto::ChannelPduHeader::kSize, payload,
+                sizeof(payload));
+    client.OnChannelData(chunk.data(), chunk.size());
+    CHECK_EQ(client.reassembly_fail_count(), static_cast<unsigned>(1));
     CHECK_EQ(client.server_announce_count(), static_cast<unsigned>(0));
 }
 
@@ -817,6 +981,150 @@ RTSC_TEST(rdpdr_client_create_maps_remote_path_and_opens) {
     }
 }
 
+// DR_CREATE_RSP.Information must report what actually happened ([MS-SMB2]
+// 2.2.13 FileCreateAction), which depends on prior existence:
+//   SUPERSEDE    -> SUPERSEDED / CREATED
+//   OPEN         -> OPENED
+//   CREATE       -> CREATED (collision when present)
+//   OPEN_IF      -> OPENED / CREATED
+//   OVERWRITE    -> OVERWRITTEN (fails when absent)
+//   OVERWRITE_IF -> OVERWRITTEN / CREATED
+// CreateOptions decide the file type: FILE_NON_DIRECTORY_FILE (0x40) must not
+// open a directory, FILE_DIRECTORY_FILE (0x01) must not open a regular file.
+// [MS-SMB2] 2.2.13 / [MS-FSCC] 2.1.7.
+RTSC_TEST(rdpdr_client_create_options_enforce_file_type) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    struct Case {
+        uint32_t create_options;
+        bool is_directory;
+        bool expect_open;
+        uint32_t expected_status;
+    };
+    const Case cases[] = {
+        {0x00000040 /* NON_DIRECTORY */, true, false,
+         proto::kStatusFileIsADirectory},
+        {0x00000001 /* DIRECTORY */, false, false,
+         proto::kStatusNotADirectory},
+        {0x00000040 /* NON_DIRECTORY */, false, true, proto::kStatusSuccess},
+        {0x00000001 /* DIRECTORY */, true, true, proto::kStatusSuccess},
+        {0x00000000, true, true, proto::kStatusSuccess},
+    };
+    for (const Case& c : cases) {
+        MockFs fs;
+        fs.stat_result = true;
+        fs.stat_is_directory = c.is_directory;
+        std::vector<std::vector<uint8_t>> sent;
+        RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                           [&](const std::vector<uint8_t>& m) {
+                               sent.push_back(m);
+                           });
+        proto::RdpdrServerAnnounce announce;
+        announce.version_major = 1;
+        announce.version_minor = 0x000C;
+        announce.client_id = 1;
+        FeedMessage(client, announce.encode());
+        proto::RdpdrServerClientIdConfirm confirm;
+        confirm.client_id = 1;
+        FeedMessage(client, confirm.encode());
+        proto::ByteWriter w;
+        const std::vector<uint8_t> req = IoRequestBody(
+            kDeviceId, 0, 9, proto::kIrpMjCreate, 0);
+        w.bytes(req.data(), req.size());
+        w.u32le(0xC0000000u);
+        w.u32le(0); w.u32le(0);
+        w.u32le(0x80);
+        w.u32le(0);
+        w.u32le(0x00000001 /* kFileOpen */);
+        w.u32le(c.create_options);
+        const std::vector<uint8_t> path_bytes =
+            proto::RdpdrEncodeUtf16("\\tsclient\\C\\probe");
+        w.u32le(static_cast<uint32_t>(path_bytes.size()));
+        w.bytes(path_bytes.data(), path_bytes.size());
+        FeedBody(client, proto::kPakidCoreDeviceIorequest, w.take());
+
+        const std::vector<uint8_t>* rsp =
+            FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+        CHECK(rsp != nullptr);
+        if (rsp != nullptr) {
+            CHECK_EQ(U32At(*rsp, 20), c.expected_status);
+        }
+        CHECK_EQ(fs.open_calls, static_cast<unsigned>(c.expect_open ? 1 : 0));
+    }
+}
+RTSC_TEST(rdpdr_client_create_information_matches_existence) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    struct Case {
+        uint32_t disposition;
+        bool exists;
+        proto::RdpdrInformation expected;
+    };
+    const Case cases[] = {
+        {0x00000000 /* SUPERSEDE */, true, proto::kFileSuperseded},
+        {0x00000000 /* SUPERSEDE */, false, proto::kFileCreated},
+        {0x00000001 /* OPEN */, true, proto::kFileOpened},
+        {0x00000003 /* OPEN_IF */, true, proto::kFileOpened},
+        {0x00000003 /* OPEN_IF */, false, proto::kFileCreated},
+        {0x00000004 /* OVERWRITE */, true, proto::kFileOverwritten},
+        {0x00000005 /* OVERWRITE_IF */, true, proto::kFileOverwritten},
+        {0x00000005 /* OVERWRITE_IF */, false, proto::kFileCreated},
+    };
+    for (const Case& c : cases) {
+        MockFs fs;
+        fs.stat_result = c.exists;
+        std::vector<std::vector<uint8_t>> sent;
+        RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                           [&](const std::vector<uint8_t>& m) {
+                               sent.push_back(m);
+                           });
+        proto::RdpdrServerAnnounce announce;
+        announce.version_major = 1;
+        announce.version_minor = 0x000C;
+        announce.client_id = 1;
+        FeedMessage(client, announce.encode());
+        proto::RdpdrServerClientIdConfirm confirm;
+        confirm.client_id = 1;
+        FeedMessage(client, confirm.encode());
+        FeedBody(client, proto::kPakidCoreDeviceIorequest,
+                 CreateBody(kDeviceId, 9, c.disposition,
+                            "\\tsclient\\C\\probe.txt"));
+        const std::vector<uint8_t>* rsp =
+            FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+        CHECK(rsp != nullptr);
+        if (rsp != nullptr) {
+            CHECK_EQ(U32At(*rsp, 20),
+                     static_cast<uint32_t>(proto::kStatusSuccess));
+            CHECK_EQ((*rsp)[28], static_cast<uint8_t>(c.expected));
+        }
+    }
+
+    // Read-only access still reports the action and must not open writable.
+    MockFs fs;
+    fs.stat_result = true;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(kDeviceId, 9, 0x00000001 /* OPEN */,
+                        "\\tsclient\\C\\ro.txt", 0x80000000u));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        CHECK_EQ(U32At(*rsp, 20), static_cast<uint32_t>(proto::kStatusSuccess));
+        CHECK_EQ((*rsp)[28], static_cast<uint8_t>(proto::kFileOpened));
+    }
+    CHECK_EQ(fs.last_for_write, false);
+}
 RTSC_TEST(rdpdr_client_create_openif_falls_back_to_create) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -1025,7 +1333,12 @@ RTSC_TEST(rdpdr_client_control_is_unsuccessful) {
     FeedBody(client, proto::kPakidCoreDeviceIorequest,
              ControlBody(kDeviceId, 0x100, 15, 0x1234, {9, 9}));
 
-    CHECK_EQ(client.control_count(), static_cast<unsigned>(1));
+CHECK_EQ(client.control_count(), static_cast<unsigned>(1));
+    // batch460: a drive device with no serial/printer handler is the "unknown"
+    // class -- it must be countable separately from the printer/serial paths.
+    CHECK_EQ(client.printer_control_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.serial_control_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.unknown_control_count(), static_cast<unsigned>(1));
     const std::vector<uint8_t>* rsp =
         FindSent(sent, proto::kPakidCoreDeviceIocompletion);
     CHECK(rsp != nullptr);
@@ -1454,6 +1767,36 @@ RTSC_TEST(rdpdr_client_create_openif_read_access_is_not_over_authorised) {
     CHECK_EQ(client.create_count(), static_cast<unsigned>(1));
 }
 
+// ReplaceIfExists only replaces a file. A directory target must not be removed
+// to free the name (that would destroy it), while a regular file is replaced.
+RTSC_TEST(rdpdr_host_rename_replace_does_not_consume_directories) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    const std::filesystem::path dir = MakeTempDir("s3_7p_rename");
+    const std::filesystem::path source = dir / "src.txt";
+    const std::filesystem::path dir_target = dir / "target";
+    const std::filesystem::path file_target = dir / "file.txt";
+    {
+        std::ofstream out(source, std::ios::binary);
+        out.write("SRC", 3);
+    }
+    {
+        std::ofstream out(file_target, std::ios::binary);
+        out.write("OLD", 3);
+    }
+    std::error_code ec;
+    std::filesystem::create_directory(dir_target, ec);
+
+    HostFileSystem fs;
+    CHECK(!fs.Rename(source.string(), dir_target.string(), true));
+    CHECK(std::filesystem::is_directory(dir_target, ec));
+    CHECK(std::filesystem::exists(source, ec));
+
+    CHECK(fs.Rename(source.string(), file_target.string(), true));
+    CHECK(!std::filesystem::exists(source, ec));
+    CHECK(ReadWholeFile(file_target) == std::vector<uint8_t>({'S', 'R', 'C'}));
+
+    std::filesystem::remove_all(dir, ec);
+}
 RTSC_TEST(rdpdr_client_write_to_read_only_handle_is_denied) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     const std::filesystem::path dir = MakeTempDir("s3_7p_ro");
@@ -2407,6 +2750,43 @@ RTSC_TEST(rdpdr_client_create_rejects_missing_local_root) {
     }
 }
 
+// S4: only a DRIVE device needs a filesystem root. A serial or printer device
+// is served by its own backend and carries an empty local_root, so the old
+// "empty root means invalid" rule counted every redirected COM port / printer as
+// a broken drive (observed as root_invalid=1 on a real session with printers
+// enabled). Such a device must be announced and counted zero.
+RTSC_TEST(rdpdr_client_serial_and_printer_need_no_local_root) {
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(
+        &fs,
+        {{kDeviceId + 0, "COM1", "", RdpdrClient::DeviceType::kSerial},
+         {kDeviceId + 1, "PRN1", "", RdpdrClient::DeviceType::kPrinter}},
+        "HOST",
+        [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+
+    CHECK_EQ(client.device_root_invalid_count(), static_cast<unsigned>(0));
+    // The device list must still advertise both; dropping them would silently
+    // disable redirection that the user asked for.
+    MakeReady(client);
+    const std::vector<uint8_t>* announce =
+        FindSent(sent, proto::kPakidCoreDevicelistAnnounce);
+    CHECK(announce != nullptr);
+}
+
+// A drive device with an empty root IS invalid and stays counted/disabled: the
+// per-type exemption above must not turn into "never validate".
+RTSC_TEST(rdpdr_client_drive_with_empty_root_is_still_invalid) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", ""}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    CHECK_EQ(client.device_root_invalid_count(), static_cast<unsigned>(1));
+}
+
 // The path guard itself is portable: with a POSIX root the redirected relative
 // path (which is always Windows-form, [MS-RDPEFS] 2.2.2.9) must stay inside the
 // root and the traversal/UNC/drive forms must still be rejected. This keeps the
@@ -2451,10 +2831,18 @@ RTSC_TEST(rdpdr_client_reset_returns_to_await_announce) {
                         "\\tsclient\\C\\dir\\file.txt"));
     CHECK_EQ(fs.open_calls, static_cast<unsigned>(1));
 
-    client.Reset();
+client.Reset();
     CHECK(client.phase() == RdpdrClient::Phase::kAwaitServerAnnounce);
     CHECK_EQ(client.client_id(), static_cast<uint32_t>(0));
     CHECK_EQ(fs.close_calls, static_cast<unsigned>(1));
+
+    // batch471: the per-operation counters are session diagnostics too; a
+    // reconnect starts a new session and they restart with it.
+    CHECK_EQ(client.create_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.close_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.read_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.write_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.device_reply_count(), static_cast<unsigned>(0));
 
     // The new session re-runs the same handshake.
     FeedMessage(client, announce.encode());
@@ -2804,6 +3192,57 @@ RTSC_TEST(rdpdr_client_query_information_unsupported_class_fails_closed) {
     CHECK_EQ(client.query_information_count(), static_cast<unsigned>(0));
 }
 
+// The completion Length must equal the buffer actually attached, for every
+// supported [MS-FSCC] 2.4 class (0x04/0x05/0x23) the client passes through.
+RTSC_TEST(rdpdr_client_query_information_length_matches_buffer) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    struct Case {
+        uint32_t info_class;
+        size_t size;
+    };
+    const Case cases[] = {
+        {0x04, 36},  // FileBasicInformation
+        {0x05, 22},  // FileStandardInformation
+        {0x23, 8},   // FileAttributeTagInformation
+    };
+    for (const Case& c : cases) {
+        MockFs fs;
+        fs.query_information_data.assign(c.size,
+                                         static_cast<uint8_t>(0xA5));
+        std::vector<std::vector<uint8_t>> sent;
+        RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                           [&](const std::vector<uint8_t>& m) {
+                               sent.push_back(m);
+                           });
+        proto::RdpdrServerAnnounce announce;
+        announce.version_major = 1;
+        announce.version_minor = 0x000C;
+        announce.client_id = 1;
+        FeedMessage(client, announce.encode());
+        proto::RdpdrServerClientIdConfirm confirm;
+        confirm.client_id = 1;
+        FeedMessage(client, confirm.encode());
+        const uint32_t file_id =
+            CreateFileForTest(client, sent, "\\tsclient\\C\\data.bin");
+        CHECK(file_id != 0);
+        sent.clear();
+
+        FeedBody(client, proto::kPakidCoreDeviceIorequest,
+                 QueryInformationBody(kDeviceId, file_id, 11, c.info_class));
+        const std::vector<uint8_t>* rsp =
+            FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+        CHECK(rsp != nullptr);
+        if (rsp != nullptr) {
+            CHECK_EQ(U32At(*rsp, 20),
+                     static_cast<uint32_t>(proto::kStatusSuccess));
+            CHECK_EQ(U32At(*rsp, 24), static_cast<uint32_t>(c.size));
+            CHECK_EQ(rsp->size(),
+                     proto::ChannelPduHeader::kSize +
+                         proto::RdpdrHeader::kSize + 12 + 4 + c.size);
+        }
+        CHECK_EQ(fs.last_query_information_class, c.info_class);
+    }
+}
 RTSC_TEST(rdpdr_client_query_information_unknown_handle_is_invalid) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -2882,6 +3321,139 @@ RTSC_TEST(rdpdr_client_set_information_delete_is_applied_on_close) {
     CHECK(fs.last_delete_path == "C:\\data.bin");
 }
 
+
+// [MS-RDPEFS] 3.3.5.1.2: a repeated Server Announce resets the whole sequence,
+// so a delete/rename intent recorded against the old session's handle must be
+// dropped with it. HostFileSystem recycles a closed id ([MS-RDPEFS]
+// 2.2.1.5.1), so a surviving intent would be applied to whatever new file
+// happens to get the same id -- deleting the wrong file.
+RTSC_TEST(rdpdr_client_repeated_announce_drops_pending_file_operations) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    fs.reuse_ids = true;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+
+    // Session 1 opens a file and asks for it to be deleted on close.
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(kDeviceId, 10, 0x00000001 /* FILE_OPEN */,
+                        "\\tsclient\\C\\old.bin"));
+    const std::vector<uint8_t>* crsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(crsp != nullptr);
+    uint32_t old_id = 0;
+    if (crsp != nullptr) old_id = U32At(*crsp, 24);
+    CHECK(old_id != 0);
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             SetInformationBody(kDeviceId, old_id, 11, 0x0D, {1}));
+    sent.clear();
+
+    // The server reconnected: the sequence restarts and every reference to the
+    // old session's handles is released.
+    proto::RdpdrServerAnnounce second;
+    second.version_major = 1;
+    second.version_minor = 0x000C;
+    second.client_id = 2;
+    FeedMessage(client, second.encode());
+    CHECK_EQ(client.open_file_count(), static_cast<size_t>(0));
+
+    // Session 2 runs to the device-list stage and opens a different file that
+    // the backend gives the very same id to.
+    proto::RdpdrServerClientIdConfirm confirm2;
+    confirm2.client_id = 2;
+    FeedMessage(client, confirm2.encode());
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(kDeviceId, 20, 0x00000001 /* FILE_OPEN */,
+                        "\\tsclient\\C\\new.bin"));
+    const std::vector<uint8_t>* crsp2 =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(crsp2 != nullptr);
+    uint32_t new_id = 0;
+    if (crsp2 != nullptr) new_id = U32At(*crsp2, 24);
+    CHECK_EQ(new_id, old_id);  // the backend recycled the id
+    sent.clear();
+
+    // Closing the new file must not inherit the old session's delete intent.
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, new_id, 21, proto::kIrpMjClose, 0));
+    CHECK_EQ(fs.close_calls, static_cast<unsigned>(2));
+    CHECK_EQ(fs.delete_calls, static_cast<unsigned>(0));
+}
+
+// Same reset contract for a rename: the pending target belongs to the old
+// session's handle and must not be applied to a recycled id.
+RTSC_TEST(rdpdr_client_repeated_announce_drops_pending_rename) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    fs.reuse_ids = true;
+    fs.stat_result = false;  // the rename target does not exist
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(kDeviceId, 10, 0x00000001 /* FILE_OPEN */,
+                        "\\tsclient\\C\\old.bin"));
+    const std::vector<uint8_t>* crsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(crsp != nullptr);
+    uint32_t old_id = 0;
+    if (crsp != nullptr) old_id = U32At(*crsp, 24);
+    CHECK(old_id != 0);
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             SetInformationBody(kDeviceId, old_id, 11, 0x0A,
+                                RenameBuffer(false, "\\tsclient\\C\\renamed.bin")));
+    sent.clear();
+
+    proto::RdpdrServerAnnounce second;
+    second.version_major = 1;
+    second.version_minor = 0x000C;
+    second.client_id = 2;
+    FeedMessage(client, second.encode());
+    CHECK_EQ(client.open_file_count(), static_cast<size_t>(0));
+
+    proto::RdpdrServerClientIdConfirm confirm2;
+    confirm2.client_id = 2;
+    FeedMessage(client, confirm2.encode());
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(kDeviceId, 20, 0x00000001 /* FILE_OPEN */,
+                        "\\tsclient\\C\\other.bin"));
+    const std::vector<uint8_t>* crsp2 =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(crsp2 != nullptr);
+    uint32_t new_id = 0;
+    if (crsp2 != nullptr) new_id = U32At(*crsp2, 24);
+    CHECK_EQ(new_id, old_id);
+    sent.clear();
+
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, new_id, 21, proto::kIrpMjClose, 0));
+    CHECK_EQ(fs.close_calls, static_cast<unsigned>(2));
+    CHECK_EQ(fs.rename_calls, static_cast<unsigned>(0));
+}
 RTSC_TEST(rdpdr_client_set_information_delete_can_be_cancelled) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -3019,6 +3591,113 @@ RTSC_TEST(rdpdr_client_set_information_rename_collision_is_rejected) {
     CHECK_EQ(fs.rename_calls, static_cast<unsigned>(0));
 }
 
+// An embedded NUL would silently shorten the target name (the decoder stops at
+// the first NUL). The rename request is malformed, so nothing may be queued.
+RTSC_TEST(rdpdr_client_set_information_rename_rejects_embedded_nul) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(kDeviceId, 10, 0x00000001 /* FILE_OPEN */,
+                        "\\tsclient\\C\\old.bin"));
+    const std::vector<uint8_t>* crsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(crsp != nullptr);
+    uint32_t file_id = 0;
+    if (crsp != nullptr) file_id = U32At(*crsp, 24);
+    CHECK(file_id != 0);
+    sent.clear();
+
+    std::string embedded = "\\tsclient\\C\\new.bin";
+    embedded.push_back('\0');
+    embedded.append("evil.bin");
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             SetInformationBody(kDeviceId, file_id, 11, 0x0A,
+                                RenameBuffer(false, embedded)));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        CHECK_EQ(U32At(*rsp, 20),
+                 static_cast<uint32_t>(proto::kStatusInvalidParameter));
+    }
+    CHECK_EQ(client.set_information_count(), static_cast<unsigned>(0));
+    sent.clear();
+
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, file_id, 12, proto::kIrpMjClose, 0));
+    CHECK_EQ(fs.rename_calls, static_cast<unsigned>(0));
+}
+// Rename/delete are applied at close, so a failure there must surface in the
+// close completion instead of being reported as success.
+RTSC_TEST(rdpdr_client_close_reports_failed_pending_operation) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    fs.stat_result = false;   // rename target does not exist
+    fs.rename_result = false; // host rename fails
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+    const uint32_t file_id =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\old.bin");
+    CHECK(file_id != 0);
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             SetInformationBody(kDeviceId, file_id, 11, 0x0A,
+                                RenameBuffer(false, "\\tsclient\\C\\new.bin")));
+    CHECK_EQ(client.set_information_count(), static_cast<unsigned>(1));
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, file_id, 12, proto::kIrpMjClose, 0));
+    CHECK_EQ(fs.rename_calls, static_cast<unsigned>(1));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        CHECK_EQ(U32At(*rsp, 20),
+                 static_cast<uint32_t>(proto::kStatusUnsuccessful));
+    }
+
+    sent.clear();
+    fs.delete_result = false;
+    const uint32_t del_id =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\gone.bin");
+    CHECK(del_id != 0);
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             SetInformationBody(kDeviceId, del_id, 13, 0x0D, {1}));
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, del_id, 14, proto::kIrpMjClose, 0));
+    CHECK_EQ(fs.delete_calls, static_cast<unsigned>(1));
+    const std::vector<uint8_t>* drsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(drsp != nullptr);
+    if (drsp != nullptr) {
+        CHECK_EQ(U32At(*drsp, 20),
+                 static_cast<uint32_t>(proto::kStatusUnsuccessful));
+    }
+}
 RTSC_TEST(rdpdr_client_set_information_rename_to_same_name_is_noop) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -3319,6 +3998,105 @@ RTSC_TEST(rdpdr_client_lock_control_succeeds) {
     CHECK_EQ(client.lock_control_count(), static_cast<unsigned>(1));
 }
 
+// Closing must release every per-handle record: the handle id stops working,
+// its byte-range locks are gone (a new handle can take the same range), and a
+// failed pending delete is dropped so a second close cannot replay it.
+RTSC_TEST(rdpdr_client_close_releases_handle_state) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+
+    const uint32_t first =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\data.bin");
+    CHECK(first != 0);
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             LockBody(kDeviceId, first, 11, proto::kRdpLowioOpExclusiveLock,
+                      {{10, 0}}));
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, first, 12, proto::kIrpMjClose, 0));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        CHECK_EQ(U32At(*rsp, 20), static_cast<uint32_t>(proto::kStatusSuccess));
+    }
+    CHECK_EQ(fs.close_calls, static_cast<unsigned>(1));
+
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, first, 13, proto::kIrpMjClose, 0));
+    const std::vector<uint8_t>* again =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(again != nullptr);
+    if (again != nullptr) {
+        CHECK_EQ(U32At(*again, 20),
+                 static_cast<uint32_t>(0xC0000008));
+    }
+    CHECK_EQ(fs.close_calls, static_cast<unsigned>(1));
+
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             ReadBody(kDeviceId, first, 14, 4, 0));
+    const std::vector<uint8_t>* read_rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(read_rsp != nullptr);
+    if (read_rsp != nullptr) {
+        CHECK_EQ(U32At(*read_rsp, 20),
+                 static_cast<uint32_t>(0xC0000008));
+    }
+
+    sent.clear();
+    const uint32_t second =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\data.bin");
+    CHECK(second != 0);
+    CHECK(second != first);
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             LockBody(kDeviceId, second, 15, proto::kRdpLowioOpExclusiveLock,
+                      {{10, 0}}));
+    const std::vector<uint8_t>* lock_rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(lock_rsp != nullptr);
+    if (lock_rsp != nullptr) {
+        CHECK_EQ(U32At(*lock_rsp, 20),
+                 static_cast<uint32_t>(proto::kStatusSuccess));
+    }
+
+    sent.clear();
+    fs.delete_result = false;
+    const uint32_t doomed =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\gone.bin");
+    CHECK(doomed != 0);
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             SetInformationBody(kDeviceId, doomed, 16, 0x0D, {1}));
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, doomed, 17, proto::kIrpMjClose, 0));
+    CHECK_EQ(fs.delete_calls, static_cast<unsigned>(1));
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             IoRequestBody(kDeviceId, doomed, 18, proto::kIrpMjClose, 0));
+    CHECK_EQ(fs.delete_calls, static_cast<unsigned>(1));
+    const std::vector<uint8_t>* replay =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(replay != nullptr);
+    if (replay != nullptr) {
+        CHECK_EQ(U32At(*replay, 20),
+                 static_cast<uint32_t>(0xC0000008));
+    }
+}
 RTSC_TEST(rdpdr_client_lock_control_conflict_is_not_granted) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -3476,6 +4254,7 @@ RTSC_TEST(rdpdr_client_close_releases_locks) {
              IoRequestBody(kDeviceId, first, 12, proto::kIrpMjClose, 0));
     sent.clear();
 
+    sent.clear();
     const uint32_t second =
         CreateFileForTest(client, sent, "\\tsclient\\C\\data.bin");
     CHECK(second != 0);
@@ -3490,6 +4269,178 @@ RTSC_TEST(rdpdr_client_close_releases_locks) {
     }
 }
 
+// kMaxReadLength is an inclusive cap for both directions, and the append
+// sentinel (UINT64_MAX) must be the only "huge" offset that succeeds: any
+// other value that cannot be represented as a stream offset must fail instead
+// of silently writing somewhere else.
+// Handle validity is authorization and must be answered before the request-size
+// cap: an unknown handle with an oversized write reports InvalidHandle, exactly
+// like an oversized read does.
+// A successful write completion reports the number of bytes the host accepted;
+// the value must equal the requested size (all-or-nothing contract).
+RTSC_TEST(rdpdr_client_write_success_reports_full_length) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+    const uint32_t file_id =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\data.bin");
+    CHECK(file_id != 0);
+
+    const std::vector<uint8_t> payload = {'a', 'b', 'c', 'd', 'e'};
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             WriteBody(kDeviceId, file_id, 12, 0, payload));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        CHECK_EQ(U32At(*rsp, 20), static_cast<uint32_t>(proto::kStatusSuccess));
+        CHECK_EQ(U32At(*rsp, 24), static_cast<uint32_t>(payload.size()));
+    }
+    CHECK(fs.last_write_data == payload);
+}
+RTSC_TEST(rdpdr_client_write_handle_check_precedes_length_cap) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             WriteBody(kDeviceId, 999, 11, 0,
+                       std::vector<uint8_t>(rtsc::rdpdr::kMaxReadLength + 1,
+                                            0x41)));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        CHECK_EQ(U32At(*rsp, 20), static_cast<uint32_t>(0xC0000008));
+    }
+    CHECK_EQ(fs.write_calls, static_cast<unsigned>(0));
+}
+RTSC_TEST(rdpdr_client_io_length_cap_and_huge_offsets) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    const uint32_t kCap = rtsc::rdpdr::kMaxReadLength;
+    MockFs fs;
+    fs.read_data.assign(kCap, 0x41);
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+    const uint32_t file_id =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\data.bin");
+    CHECK(file_id != 0);
+
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             ReadBody(kDeviceId, file_id, 11, kCap, 0));
+    const std::vector<uint8_t>* exact =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(exact != nullptr);
+    if (exact != nullptr) {
+        CHECK_EQ(U32At(*exact, 20), static_cast<uint32_t>(proto::kStatusSuccess));
+        CHECK_EQ(U32At(*exact, 24), kCap);
+    }
+
+    const unsigned reads_before = fs.read_calls;
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             ReadBody(kDeviceId, file_id, 12, kCap + 1, 0));
+    const std::vector<uint8_t>* over =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(over != nullptr);
+    if (over != nullptr) {
+        CHECK_EQ(U32At(*over, 20),
+                 static_cast<uint32_t>(proto::kStatusInvalidParameter));
+    }
+    CHECK_EQ(fs.read_calls, reads_before);
+
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             WriteBody(kDeviceId, file_id, 13, 0, std::vector<uint8_t>(kCap, 0x42)));
+    const std::vector<uint8_t>* wexact =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(wexact != nullptr);
+    if (wexact != nullptr) {
+        CHECK_EQ(U32At(*wexact, 20), static_cast<uint32_t>(proto::kStatusSuccess));
+        CHECK_EQ(U32At(*wexact, 24), kCap);
+    }
+
+    const unsigned writes_before = fs.write_calls;
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             WriteBody(kDeviceId, file_id, 14, 0,
+                       std::vector<uint8_t>(kCap + 1, 0x43)));
+    const std::vector<uint8_t>* wover =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(wover != nullptr);
+    if (wover != nullptr) {
+        CHECK_EQ(U32At(*wover, 20),
+                 static_cast<uint32_t>(proto::kStatusInvalidParameter));
+    }
+    // The cap is checked first, so the fake never sees the oversized write.
+    CHECK_EQ(fs.write_calls, writes_before);
+
+    // Host-level offset handling.
+    const std::filesystem::path dir = MakeTempDir("s3_7p_offsets");
+    const std::filesystem::path file = dir / "data.bin";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write("ABCDEF", 6);
+    }
+    HostFileSystem host;
+    uint32_t host_id = 0;
+    CHECK(host.Open(file.string(), true, false, false, host_id));
+    CHECK(host_id != 0);
+    uint32_t written = 0;
+    CHECK(host.Write(host_id, 0xFFFFFFFFFFFFFFFFull,
+                     std::vector<uint8_t>({'!', '?'}), written));
+    CHECK_EQ(written, static_cast<uint32_t>(2));
+    host.Close(host_id);
+    CHECK(ReadWholeFile(file) ==
+          std::vector<uint8_t>({'A', 'B', 'C', 'D', 'E', 'F', '!', '?'}));
+
+    uint32_t huge_id = 0;
+    CHECK(host.Open(file.string(), true, false, false, huge_id));
+    CHECK(huge_id != 0);
+    written = 0;
+    CHECK(!host.Write(huge_id, 0xFFFFFFFFFFFFFFFEull,
+                      std::vector<uint8_t>({'X'}), written));
+    host.Close(huge_id);
+    CHECK(ReadWholeFile(file) ==
+          std::vector<uint8_t>({'A', 'B', 'C', 'D', 'E', 'F', '!', '?'}));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
 RTSC_TEST(rdpdr_lock_table_shared_and_exclusive_conflicts) {
     rtsc::rdpdr::LockTable table;
     CHECK(table.Lock(1, {0, 10}, false) ==
@@ -3598,6 +4549,63 @@ RTSC_TEST(rdpdr_client_set_volume_information_sets_label) {
     CHECK_EQ(client.set_volume_count(), static_cast<unsigned>(1));
 }
 
+// The label is a length-prefixed UTF-16 string: an embedded NUL would be
+// silently truncated by the decoder, so it must be rejected outright.
+RTSC_TEST(rdpdr_client_set_volume_information_rejects_embedded_nul) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{kDeviceId, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+    const uint32_t file_id =
+        CreateFileForTest(client, sent, "\\tsclient\\C\\data.bin");
+    CHECK(file_id != 0);
+    sent.clear();
+
+    std::u16string label = u"OK";
+    label.push_back(u'\0');
+    label.append(u"EVIL");
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             SetVolumeBody(kDeviceId, file_id, 11, 0x02, label));
+    CHECK_EQ(fs.set_volume_label_calls, static_cast<unsigned>(0));
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        CHECK_EQ(U32At(*rsp, 20),
+                 static_cast<uint32_t>(proto::kStatusInvalidParameter));
+    }
+    // An odd byte count cannot be a whole UTF-16 string.
+    proto::ByteWriter raw;
+    const std::vector<uint8_t> head = IoRequestBody(
+        kDeviceId, file_id, 12, proto::kIrpMjSetVolumeInformation, 0);
+    raw.bytes(head.data(), head.size());
+    raw.u32le(0x02);
+    raw.u32le(4 + 3);
+    for (int i = 0; i < 24; ++i) raw.u8(0);
+    raw.u32le(3);
+    raw.u8('A'); raw.u8(0); raw.u8('B');
+    sent.clear();
+    FeedBody(client, proto::kPakidCoreDeviceIorequest, raw.take());
+    CHECK_EQ(fs.set_volume_label_calls, static_cast<unsigned>(0));
+    const std::vector<uint8_t>* odd_rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(odd_rsp != nullptr);
+    if (odd_rsp != nullptr) {
+        CHECK_EQ(U32At(*odd_rsp, 20),
+                 static_cast<uint32_t>(proto::kStatusInvalidParameter));
+    }
+}
 RTSC_TEST(rdpdr_client_set_volume_information_unsupported_class) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -4033,6 +5041,46 @@ RTSC_TEST(rdpdr_printer_device_is_announced) {
     }
 }
 
+// A printer driver name outside the BMP (U+1F600) must be announced as a
+// UTF-16 surrogate pair; treating each UTF-8 byte as one unit corrupts it.
+RTSC_TEST(rdpdr_printer_announce_encodes_non_bmp_name) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    MockFs fs;
+    FakePrinter printer;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(
+        &fs,
+        {{2, "PRN1", "", RdpdrClient::DeviceType::kPrinter, "P",
+          "A\xF0\x9F\x98\x80"}},
+        "HOST", [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    client.EnablePrinter(&printer);
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 1;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 1;
+    FeedMessage(client, confirm.encode());
+
+    const std::vector<uint8_t>* list =
+        FindSent(sent, proto::kPakidCoreDevicelistAnnounce);
+    CHECK(list != nullptr);
+    if (list != nullptr) {
+        // One device: announce at 16, printer data at 36. DriverNameLen is at
+        // 36 + 12; the strings start at 36 + 24.
+        CHECK_EQ(U32At(*list, 48), 8u);  // 'A' + surrogate pair + NUL
+        CHECK_EQ((*list)[60], static_cast<uint8_t>('A'));
+        CHECK_EQ((*list)[61], static_cast<uint8_t>(0x00));
+        CHECK_EQ((*list)[62], static_cast<uint8_t>(0x3D));  // D83D LE
+        CHECK_EQ((*list)[63], static_cast<uint8_t>(0xD8));
+        CHECK_EQ((*list)[64], static_cast<uint8_t>(0x00));  // DE00 LE
+        CHECK_EQ((*list)[65], static_cast<uint8_t>(0xDE));
+        CHECK_EQ((*list)[66], static_cast<uint8_t>(0x00));
+        CHECK_EQ((*list)[67], static_cast<uint8_t>(0x00));
+    }
+}
+
 RTSC_TEST(rdpdr_printer_create_write_close) {
     if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
     MockFs fs;
@@ -4201,9 +5249,19 @@ RTSC_TEST(rdpdr_printer_control_fails_closed) {
         FindSent(sent, proto::kPakidCoreDeviceIocompletion);
     CHECK(rsp != nullptr);
     if (rsp != nullptr) {
+        // [MS-RDPEPC] 3.2.5.1: a printer device control is answered with an
+        // empty OutputBuffer and STATUS_SUCCESS, matching FreeRDP's
+        // printer_process_irp_device_control.
         CHECK_EQ(U32At(*rsp, 20),
-                 static_cast<uint32_t>(proto::kStatusNotSupported));
+                 static_cast<uint32_t>(proto::kStatusSuccess));
+        CHECK_EQ(U32At(*rsp, 24), static_cast<uint32_t>(0));  // empty output
     }
+    // batch460: the printer IOCTL must be counted as a printer control, not left
+    // inside the unclassified control_count_.
+    CHECK_EQ(client.control_count(), static_cast<unsigned>(1));
+    CHECK_EQ(client.printer_control_count(), static_cast<unsigned>(1));
+    CHECK_EQ(client.serial_control_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.unknown_control_count(), static_cast<unsigned>(0));
 }
 
 RTSC_TEST(rdpdr_win32_printer_backend_rejects_unknown_jobs) {
@@ -4450,6 +5508,40 @@ RTSC_TEST(rdpdr_file_information_encodes_attribute_tag_information) {
     CHECK_EQ(U32At(out, 4), 0xA000000Cu);
 }
 
+// A read at (or beyond) the end of the 64-bit offset space must never alias a
+// small offset: no wrap-around may surface file content, and the buffer must
+// stay empty.
+RTSC_TEST(rdpdr_host_read_huge_offset_never_aliases_start) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    const std::filesystem::path dir = MakeTempDir("s3_7p_wrap");
+    const std::filesystem::path file = dir / "data.bin";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write("ABCDEF", 6);
+    }
+    HostFileSystem host;
+    uint32_t file_id = 0;
+    CHECK(host.Open(file.string(), false, false, false, file_id));
+    CHECK(file_id != 0);
+
+    for (const uint64_t offset :
+         {0x8000000000000000ULL, 0xFFFFFFFFFFFFFFFEULL,
+          0xFFFFFFFFFFFFFFFFULL}) {
+        std::vector<uint8_t> out = {0x7F, 0x7F};
+        const bool ok = host.Read(file_id, offset, 4, out);
+        CHECK(out.empty());
+        if (!ok) continue;  // a hard failure is acceptable, aliasing is not
+    }
+
+    // Sanity: a real offset still reads the expected bytes.
+    std::vector<uint8_t> out;
+    CHECK(host.Read(file_id, 2, 4, out));
+    CHECK(out == std::vector<uint8_t>({'C', 'D', 'E', 'F'}));
+
+    host.Close(file_id);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
 RTSC_TEST(rdpdr_file_information_rejects_unknown_class) {
     rtsc::rdpdr::FileInfo info;
     std::vector<uint8_t> out = {9, 9};
@@ -4458,3 +5550,131 @@ RTSC_TEST(rdpdr_file_information_rejects_unknown_class) {
 }
 
 }  // namespace
+
+// A read offset is a 64-bit wire value ([MS-RDPEFS] 2.2.3.3.5) that the peer
+// need not bound, but HostFileSystem::Read narrows it to std::streamoff
+// (signed 64-bit). An offset above INT64_MAX becomes negative, the seek fails,
+// read() stores nothing, gcount() is 0 -- and the function returns TRUE with an
+// empty buffer, so the caller answers kStatusSuccess with length 0: a
+// fabricated end-of-file instead of an error.
+RTSC_TEST(rdpdr_filesystem_read_rejects_unusable_offset) {
+    if (!RTSC_RDPDR_DRIVE_TESTS) return;  // Windows path semantics
+    const std::filesystem::path dir = MakeTempDir("readoff");
+    const std::filesystem::path file = dir / "small.txt";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write("hello", 5);
+    }
+
+    HostFileSystem fs;
+    uint32_t id = 0;
+    CHECK(fs.Open(file.string(), false, false, false, id));
+
+    const uint64_t probes[] = {0x8000000000000000ULL, 0xFFFFFFFFFFFFFFFFULL};
+    for (const uint64_t offset : probes) {
+        std::vector<uint8_t> data(1, 0xAA);
+        const bool ok = fs.Read(id, offset, 5, data);
+        if (ok) {
+            std::printf("  accepted read offset 0x%llx (returned %zu bytes)\n",
+                        static_cast<unsigned long long>(offset), data.size());
+        }
+        CHECK(!ok);
+        CHECK(data.empty());
+    }
+
+    // A zero-length read at end of file stays a successful empty read: the
+    // guard must reject impossible offsets, not legitimate EOF.
+    std::vector<uint8_t> tail;
+    CHECK(fs.Read(id, 5, 0, tail));
+    CHECK(tail.empty());
+
+    fs.Close(id);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
+// batch798: an announced audio input device must reach the server as DTYP
+// 0x10 with no device-specific data. Without this the server never opens the
+// AUDIO_INPUT channel, and a client microphone is invisible to the session.
+RTSC_TEST(rdpdr_client_announces_an_audio_input_device) {
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient::Device mic;
+    mic.device_id = 0x4001;
+    mic.dos_name = "MIC1";
+    mic.type = RdpdrClient::DeviceType::kAudioInput;
+    RdpdrClient client(&fs, {mic}, "HOST1",
+                       [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 0x1234;
+    FeedMessage(client, announce.encode());
+
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 0x55;
+    FeedMessage(client, confirm.encode());
+    CHECK(client.phase() == RdpdrClient::Phase::kReady);
+
+    const std::vector<uint8_t>* list =
+        FindSent(sent, proto::kPakidCoreDevicelistAnnounce);
+    CHECK(list != nullptr);
+    if (list == nullptr) return;
+    proto::RdpdrDeviceListAnnounce parsed;
+    CHECK(proto::RdpdrDeviceListAnnounce::parse(Sub(*list), parsed) ==
+          proto::Status::Ok);
+    CHECK_EQ(parsed.device_count, static_cast<uint32_t>(1));
+    CHECK_EQ(parsed.devices.size(), static_cast<size_t>(1));
+    CHECK_EQ(parsed.devices[0].device_type,
+             static_cast<uint32_t>(proto::kRdpdrDtypAudioInput));
+    CHECK_EQ(parsed.devices[0].device_data_length, static_cast<uint32_t>(0));
+    CHECK(parsed.devices[0].dos_name() == "MIC1");
+}
+// batch798 C9: an audio input device is not a filesystem. A CREATE aimed at it
+// must be refused, never answered as a file open -- otherwise a server that
+// opens the microphone path would receive SUCCESS and a file id.
+RTSC_TEST(rdpdr_client_create_on_audio_input_device_is_not_supported) {
+    MockFs fs;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient::Device mic;
+    mic.device_id = 0x4002;
+    mic.dos_name = "MIC2";
+    mic.type = RdpdrClient::DeviceType::kAudioInput;
+    mic.local_root = "C:\\";  // even a resolvable root must not be used
+    RdpdrClient client(&fs, {mic}, "HOST1",
+                       [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+
+
+    proto::RdpdrServerAnnounce announce;
+    announce.version_major = 1;
+    announce.version_minor = 0x000C;
+    announce.client_id = 0x1234;
+    FeedMessage(client, announce.encode());
+    proto::RdpdrServerClientIdConfirm confirm;
+    confirm.client_id = 0x55;
+    FeedMessage(client, confirm.encode());
+    CHECK(client.phase() == RdpdrClient::Phase::kReady);
+
+    FeedBody(client, proto::kPakidCoreDeviceIorequest,
+             CreateBody(mic.device_id, 10, 0x00000001 /* FILE_OPEN */,
+                        "\\tsclient\\MIC2\\x.wav"));
+
+    // The completion must carry NOT_SUPPORTED and allocate no handle.
+    const std::vector<uint8_t>* rsp =
+        FindSent(sent, proto::kPakidCoreDeviceIocompletion);
+    CHECK(rsp != nullptr);
+    if (rsp != nullptr) {
+        proto::RdpdrPdu pdu;
+        CHECK(proto::RdpdrPdu::parse(
+                  rsp->data() + proto::ChannelPduHeader::kSize,
+                  rsp->size() - proto::ChannelPduHeader::kSize,
+                  pdu) == proto::Status::Ok);
+        proto::RdpdrDeviceIoCompletion parsed;
+        CHECK(proto::RdpdrDeviceIoCompletion::parse(pdu.data, parsed) ==
+              proto::Status::Ok);
+        CHECK_EQ(parsed.io_status,
+                 static_cast<uint32_t>(proto::kStatusNotSupported));
+    }
+    CHECK_EQ(client.open_file_count(), static_cast<size_t>(0));
+}

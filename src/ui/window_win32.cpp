@@ -1,9 +1,10 @@
 // Win32 window backend for rtsc::ui::Window.
 //
-// Compiled only on Windows. It owns a top-level window and a 32-bit DIB section
-// that mirrors the RGBA Surface: Present() converts RGBA to the BGRA the DIB
-// wants and BitBlt's it. Native messages are translated into the normalised
-// InputEvent shape so the protocol layer never sees a Win32 type.
+// Compiled only on Windows. It owns a top-level window and two 32-bit DIB
+// sections that mirror the RGBA Surface: Present() converts RGBA to the BGRA
+// the DIBs want into the back one, swaps front and back, and WM_PAINT BitBlt's
+// the front. Native messages are translated into the normalised InputEvent
+// shape so the protocol layer never sees a Win32 type.
 //
 // The window carries the mstsc-style view menu (13 zoom presets, fullscreen,
 // smart sizing, connection information, smart card redirection). The same
@@ -16,6 +17,11 @@
 
 #include "rtsc/ui/window.h"
 #include "rtsc/ui/connection_bar.h"
+#include "rtsc/proto/input.h"
+#include "rtsc/clipboard/clipboard.h"
+#include "rtsc/clipboard/drop_files.h"
+#include "window_win32_d2d.h"
+#include "win32_frame_theme.h"
 
 #if defined(_WIN32)
 
@@ -24,15 +30,64 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <shellapi.h>
 
+#include <dwmapi.h>
+
+#include <cstring>
+#include <climits>
+#include <cstdint>
 #include <deque>
+#include <memory>
 #include <string>
 #include <utility>
+#include <vector>
+
+// Attributes and payload values that the Windows 10 SDK before 22000 does not
+// define. The numeric contracts are the documented ones; every
+// DwmSetWindowAttribute result is ignored, so an older build keeps the
+// default frame instead of failing to start.
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWCP_ROUND
+#define DWMWCP_ROUND 2
+#endif
+#ifndef DWMWCP_DONOTROUND
+#define DWMWCP_DONOTROUND 1
+#endif
 
 namespace rtsc::ui {
 namespace {
 
 constexpr const wchar_t* kClassName = L"RtscWindowClass";
+
+// Upper bound for a single 32-bpp DIB frame (and for the temporary copy made
+// when a resize carries the published frame over). 1 GiB keeps the size_t
+// arithmetic well inside range while still covering any realistic surface.
+constexpr size_t kMaxDibBytes = 1024u * 1024u * 1024u;
+
+// The main window shares the connection dialog's dark palette (connect_dialog_win32.cpp
+// kRgbBackground / kRgbField). 0x1E1F24 is RRGGBB, so the COLORREF form is the
+// swapped 0x00BBGGRR and the GDI form passes the components in (r, g, b) order.
+constexpr uint32_t kRgbBackground = 0x1E1F24;
+constexpr COLORREF kCaptionColor =
+    RGB((kRgbBackground >> 16) & 0xFF, (kRgbBackground >> 8) & 0xFF,
+        kRgbBackground & 0xFF);
+constexpr COLORREF kCaptionTextColor = RGB(0xF5, 0xF5, 0xF5);
+constexpr COLORREF kBorderColor = RGB(0x2A, 0x2A, 0x2A);
 
 // Per-window pointer, set with SetWindowLongPtr in WM_NCCREATE.
 constexpr const char* kProp = "rtsc_window";
@@ -48,6 +103,16 @@ enum : UINT {
     kMenuHelp = 1105,
     kMenuSaveScreenshot = 1106,
     kMenuSaveConnectionFile = 1107,
+    kMenuWinKey = 1108,
+    kMenuDisconnect = 1109,
+};
+
+// Labels for the Windows-key routing cycle (mstsc's "Apply Windows key
+// combinations" has the same three choices). Index == WinKeyMode value.
+const char* const kWinKeyLabels[] = {
+    "Windows 键应用到: 本地 (L)",
+    "Windows 键应用到: 远程 (R)",
+    "Windows 键应用到: 仅全屏 (F)",
 };
 
 // UTF-8 (the codebase's string encoding) to UTF-16.
@@ -122,9 +187,21 @@ bool IsInherentExtendedVirtualKey(uint32_t vk) {
     }
 }
 
+// The connection bar's design dimensions are scaled to physical pixels so the
+// strip and its buttons stay a usable size; the remote picture itself is NEVER
+// scaled (it must remain 1:1). Defined outside the anonymous namespace (below,
+// next to ScaleForDpi) so the test suite can assert the scaling directly.
+
+// Per-window DPI with a safe 96 fallback for hosts/SDKs without GetDpiForWindow.
+int WindowDpi(HWND hwnd) {
+    const UINT dpi = ::GetDpiForWindow(hwnd);
+    return dpi > 0 ? static_cast<int>(dpi) : 96;
+}
+
 class Win32Window final : public Window {
  public:
-    Win32Window(uint16_t width, uint16_t height) : surface_(width, height) {}
+    Win32Window(uint16_t width, uint16_t height)
+        : surface_(width, height), bar_(DpiScaledBarConfig(96)) {}
     ~Win32Window() override { Destroy(); }
 
     bool Start(std::string& why) {
@@ -147,6 +224,12 @@ class Win32Window final : public Window {
         // accounts for it in the client size.
         BuildMenus();
 
+        // The client rect is the remote surface and MUST stay 1:1 physical
+        // pixels: scaling it would resample the exact remote picture. So the
+        // initial width/height are NOT passed through ScaleForDpi. Windows
+        // sizes the non-client frame (caption/borders/menu) at the window DPI
+        // automatically now that the process is per-monitor aware; only our
+        // own chrome (the connection bar) is DPI-scaled explicitly.
         RECT r{0, 0, surface_.width(), surface_.height()};
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, menu_ != nullptr);
         hwnd_ = CreateWindowExW(0, kClassName, L"RTSC", WS_OVERLAPPEDWINDOW,
@@ -156,11 +239,20 @@ class Win32Window final : public Window {
             why = "CreateWindowEx failed";
             return false;
         }
+        // The window now exists: adopt the monitor DPI for our own chrome (the
+        // connection bar). The remote surface keeps its 1:1 pixel contract.
+        bar_ = ConnectionBar(DpiScaledBarConfig(WindowDpi(hwnd_)));
         ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
+        // The dark title bar, caption text and border match the connection
+        // dialog. Every attribute call is best-effort: Windows 10 builds that
+        // do not know an attribute keep the default frame.
+        ApplyDarkFrame();
         // Observe local clipboard changes (WM_CLIPBOARDUPDATE) so the CLIPRDR
         // channel can push the new clipboard formats to the server.
         AddClipboardFormatListener(hwnd_);
+        // Accept dropped files so WM_DROPFILES reaches this window.
+        DragAcceptFiles(hwnd_, TRUE);
 
         // The title-bar system menu is the real one, extended with our items.
         BuildSystemMenu();
@@ -173,10 +265,25 @@ class Win32Window final : public Window {
             return false;
         }
         RecreateBitmap();
-        if (bitmap_ == nullptr || bits_ == nullptr) {
+        if (front_bitmap_ == nullptr || back_bitmap_ == nullptr ||
+            front_bits_ == nullptr || back_bits_ == nullptr) {
             why = "CreateDIBSection failed";
             return false;
         }
+        // RTSC_RENDER selects the presenter: "d2d" opts into the Direct2D
+        // presenter, everything else keeps the GDI DIB. A presenter that
+        // cannot start leaves the GDI path in place.
+        renderer_ = win32::RendererFromEnvironment();
+        if (renderer_ == win32::Renderer::kD2d) {
+            auto presenter = std::make_unique<win32::D2dPresenter>();
+            if (presenter->Initialize(hwnd_, surface_.width(),
+                                      surface_.height())) {
+                presenter_ = std::move(presenter);
+            } else {
+                renderer_ = win32::Renderer::kGdi;
+            }
+        }
+        if (presenter_ != nullptr) CreateConnectionBarDib();
         return true;
     }
 
@@ -184,9 +291,21 @@ class Win32Window final : public Window {
 
     void Resize(uint16_t width, uint16_t height) override {
         if (width == 0 || height == 0) return;
+        // Surface clamps at kMaxSurfacePixels (8192x8192 pixels); accepting a
+        // larger frame here would make Surface silently collapse to 0x0 while
+        // this window carried on with zero-sized DIBs and painted nothing.
+        const uint64_t pixels = static_cast<uint64_t>(width) * height;
+        if (pixels == 0 || pixels > kMaxSurfacePixels) return;
         if (width == surface_.width() && height == surface_.height()) return;
         surface_ = Surface(width, height);
+        // Surface refuses out-of-range dimensions by returning an empty buffer;
+        // never hand the presenter a frame the surface did not adopt.
+        if (surface_.width() == 0 || surface_.height() == 0) return;
         RecreateBitmap();
+        if (presenter_ != nullptr) {
+            presenter_->Resize(width, height);
+            CreateConnectionBarDib();
+        }
     }
 
     void SetTitle(const std::string& title) override {
@@ -202,6 +321,10 @@ class Win32Window final : public Window {
 
     void SetClipboardChangeCallback(std::function<void()> callback) override {
         clipboard_callback_ = std::move(callback);
+    }
+
+    void SetClipboard(rtsc::clipboard::Clipboard* clipboard) override {
+        clipboard_ = clipboard;
     }
 
     void SetFullscreen(bool on) override {
@@ -238,9 +361,36 @@ class Win32Window final : public Window {
         }
         fullscreen_ = on;
         bar_.SetFullscreen(on, ConnectionBar::Clock::now());
+        // The style swap crosses the windowed/fullscreen corner boundary.
+        ApplyDarkFrame();
     }
 
     bool fullscreen() const override { return fullscreen_; }
+
+    // Requests the dark title bar, the dialog's caption and border colours and
+    // Windows 11 rounded corners (square while maximized or fullscreen). Every
+    // DwmSetWindowAttribute result is ignored on purpose: a build that predates
+    // an attribute keeps its default frame, exactly like the connection
+    // dialog's ApplyDarkGlass().
+    void ApplyDarkFrame() {
+        if (hwnd_ == nullptr) return;
+        BOOL dark = TRUE;
+        DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
+                              sizeof(dark));
+        DwmSetWindowAttribute(hwnd_, DWMWA_CAPTION_COLOR, &kCaptionColor,
+                              sizeof(kCaptionColor));
+        DwmSetWindowAttribute(hwnd_, DWMWA_TEXT_COLOR, &kCaptionTextColor,
+                              sizeof(kCaptionTextColor));
+        DwmSetWindowAttribute(hwnd_, DWMWA_BORDER_COLOR, &kBorderColor,
+                              sizeof(kBorderColor));
+        // IsZoomed is the maximized state; fullscreen_ is the borderless
+        // fullscreen the View menu toggles. Either one owns the monitor edge.
+        const int corner = UseRoundedCorners(IsZoomed(hwnd_) != 0, fullscreen_)
+                               ? DWMWCP_ROUND
+                               : DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner,
+                              sizeof(corner));
+    }
 
     bool connection_bar_visible() const override { return bar_.visible(); }
 
@@ -256,38 +406,69 @@ class Win32Window final : public Window {
     }
 
     void PresentRect(int x, int y, int w, int h) override {
-        if (hwnd_ == nullptr || bits_ == nullptr) return;
-        // Clip to the surface; an empty result means nothing changed.
+        if (hwnd_ == nullptr || back_bits_ == nullptr) return;
+        // Clip to the DIB, not to the surface. RecreateBitmap() can fail
+        // (huge size, allocation failure) and returns without publishing a new
+        // bitmap, while Resize() has already assigned the larger surface_.
+        // Clipping against surface_ would then write past the end of the old,
+        // smaller back buffer.
+        const int dib_w = static_cast<int>(dib_width_);
+        const int dib_h = static_cast<int>(dib_height_);
         const int x0 = x > 0 ? x : 0;
         const int y0 = y > 0 ? y : 0;
-        const int x1 = (x + w) < surface_.width() ? (x + w)
-                                                 : surface_.width();
-        const int y1 = (y + h) < surface_.height() ? (y + h)
-                                                   : surface_.height();
+        const int x1 = (x + w) < dib_w ? (x + w) : dib_w;
+        const int y1 = (y + h) < dib_h ? (y + h) : dib_h;
         if (x0 >= x1 || y0 >= y1) return;
 
-        // Surface is RGBA; the DIB wants BGRA. RgbaToBgra runs the per-pixel
-        // byte swap vectorised (two pixels per 64-bit word) so a full-screen
-        // 1280x1024 Present measures ~0.35-0.45 ms instead of ~0.9-1.2 ms for
-        // the old per-byte loop.
-        // Convert and invalidate only the changed rows: the DIB is top-down, so
-        // row `y` starts at y * width. A full-screen frame converts and blits
-        // the whole surface (x0 == 0 and y0 == 0 with the full extent).
-        const size_t row_bytes = static_cast<size_t>(surface_.width()) * 4;
+        if (presenter_ != nullptr) {
+            // The Direct2D presenter uploads the dirty span into its persistent
+            // bitmap and presents immediately. A failure (including an
+            // unrecoverable device loss) drops the presenter for the rest of
+            // the session; this frame is then finished by the GDI DIB below.
+            if (presenter_->Present(surface_, x0, y0, x1 - x0, y1 - y0)) {
+                ++present_count_;
+                return;
+            }
+            presenter_.reset();
+        }
+
+        // Surface is RGBA; the DIB wants BGRA. RgbaToBgra swaps bytes 0 and 2
+        // of each pixel (SSSE3 pshufb where the CPU has it, a 64-bit
+        // mask-and-shift pair otherwise) so a full-screen 1280x1024 conversion
+        // measures ~0.13-0.15 ms on the SSSE3 path and ~0.35 ms on the
+        // fallback, against ~0.9-1.2 ms for the old per-byte loop.
+        // Convert into the back buffer only the changed rows: the DIB is
+        // top-down, so row `y` starts at y * width. A full-screen frame
+        // converts the whole surface (x0 == 0 and y0 == 0 with the full
+        // extent). The front buffer is never touched here; publishing happens
+        // through the swap below.
+        const size_t row_bytes = static_cast<size_t>(dib_w) * 4;
         for (int row = y0; row < y1; ++row) {
             const size_t offset = static_cast<size_t>(row) * row_bytes;
-            RgbaToBgra(static_cast<uint8_t*>(bits_) + offset +
+            RgbaToBgra(static_cast<uint8_t*>(back_bits_) + offset +
                            static_cast<size_t>(x0) * 4,
                        surface_.data() + offset + static_cast<size_t>(x0) * 4,
                        static_cast<size_t>(x1 - x0));
         }
+        // Publish the freshly converted frame: what was just written becomes the
+        // front buffer that WM_PAINT blits, and the previous front becomes the
+        // next back buffer (its content survives for the following partial
+        // update). Swapping the bits pointers with the handles keeps every
+        // allocation paired with its own pointer.
+        std::swap(front_bitmap_, back_bitmap_);
+        std::swap(front_bits_, back_bits_);
         RECT r{};
         r.left = x0;
         r.top = y0;
         r.right = x1;
         r.bottom = y1;
+        // The DC must hold the freshly published front bitmap before the paint
+        // it is about to request reads it.
+        SelectObject(mem_dc_, front_bitmap_);
         InvalidateRect(hwnd_, &r, FALSE);
-        UpdateWindow(hwnd_);
+        // No UpdateWindow here: it sends WM_PAINT synchronously and waits for
+        // it, which blocks the render loop on every frame (D20). The window's
+        // own message pump paints the invalidated region on the next iteration.
         ++present_count_;
     }
 
@@ -334,6 +515,11 @@ class Win32Window final : public Window {
                 ReleaseHeldKeys();
                 ReleaseHeldButtons();
                 closed_ = true;
+                // DefWindowProc below destroys the window; drop the handle now
+                // so the destructor's Destroy() does not re-issue
+                // RemoveClipboardFormatListener/DestroyWindow on the destroyed
+                // HWND (the WndProc continues with its own `hwnd` parameter).
+                hwnd_ = nullptr;
                 PostQuitMessage(0);
                 return false;  // DefWindowProc destroys the window
             case WM_KILLFOCUS:
@@ -350,11 +536,70 @@ class Win32Window final : public Window {
                     ReleaseHeldButtons();
                 }
                 return false;
+            case WM_DPICHANGED: {
+                // The window moved to a monitor with a different DPI. Rescale
+                // only our own chrome (connection bar); the remote picture
+                // stays 1:1. The suggested rect is Windows' own resized window
+                // box, which keeps the frame legible at the new DPI.
+                const int new_dpi = LOWORD(wp);
+                const bool was_fullscreen = fullscreen_;
+                const bool was_pinned = bar_.pinned();
+                bar_ = ConnectionBar(DpiScaledBarConfig(new_dpi));
+                // Reassemble the state the new object lost: the DPI change must
+                // not drop the pin preference or leave the bar unaware that the
+                // window is still fullscreen (else the top-edge reveal never
+                // fires again).
+                if (was_pinned) {
+                    bar_.SetPinned(true, ConnectionBar::Clock::now());
+                }
+                if (was_fullscreen) {
+                    bar_.SetFullscreen(true, ConnectionBar::Clock::now());
+                }
+                const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+                if (suggested != nullptr) {
+                    SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
+                                 suggested->right - suggested->left,
+                                 suggested->bottom - suggested->top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                if (presenter_ != nullptr) CreateConnectionBarDib();
+                InvalidateBar();
+                return false;
+            }
             case WM_SIZE: {
                 const int w = LOWORD(lp);
                 const int h = HIWORD(lp);
                 if (w > 0 && h > 0) {
                     Resize(static_cast<uint16_t>(w), static_cast<uint16_t>(h));
+                }
+                // A maximize/restore can keep the client size, so WM_SIZE alone
+                // is not enough; this covers the common transition and
+                // WM_WINDOWPOSCHANGED covers the rest.
+                ApplyDarkFrame();
+                return false;
+            }
+            case WM_WINDOWPOSCHANGED: {
+                // Fires for every maximize/restore/fullscreen transition,
+                // including the ones that leave WM_SIZE without a size change.
+                ApplyDarkFrame();
+                return false;
+            }
+            case WM_SETCURSOR: {
+                // The remote pointer is part of the composited surface, so the
+                // system arrow would draw a second pointer over it. Over the
+                // remote picture the cursor is cleared; the non-client frame
+                // and our own connection-bar strip keep the class arrow.
+                POINT pt{};
+                bool over_bar = false;
+                if (bar_.visible() && GetCursorPos(&pt) &&
+                    ScreenToClient(hwnd_, &pt)) {
+                    const int w = surface_.width();
+                    over_bar = pt.x >= 0 && pt.x < w && pt.y >= 0 &&
+                               pt.y < bar_.height();
+                }
+                if (HideLocalCursorForHit(LOWORD(lp), over_bar)) {
+                    SetCursor(nullptr);
+                    return true;
                 }
                 return false;
             }
@@ -418,6 +663,16 @@ class Win32Window final : public Window {
                     }
                     return true;
                 }
+                // ESC while fullscreen returns to windowed. The menu is
+                // removed in fullscreen, so the connection-bar restore button
+                // and this key are the only exit paths. The key is consumed
+                // locally: the remote never sees the ESC that ended our own
+                // fullscreen transition.
+                if (vk == VK_ESCAPE && fullscreen_ &&
+                    (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)) {
+                    PushCommand(kCmdToggleFullscreen);
+                    return true;
+                }
                 // Alt+Tab (and Alt+Shift+Tab) follows the same policy as the
                 // Windows key: kLocal and windowed kFullscreenOnly leave the
                 // chord to the local shell (returning false lets DefWindowProc
@@ -427,6 +682,21 @@ class Win32Window final : public Window {
                     vk == VK_TAB && ((lp & (1LL << 29)) != 0);
                 if (alt_tab && !ForwardWinKey(win_key_mode_, fullscreen_)) {
                     return false;
+                }
+                // Toggle keys change the keyboard LED state on key-down only.
+                // The server must be told the new state with a sync event so
+                // its own NumLock/CapsLock tracking matches the client's.
+                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+                    uint8_t toggle = 0;
+                    if (vk == VK_NUMLOCK) toggle |= proto::kSyncNumLock;
+                    if (vk == VK_CAPITAL) toggle |= proto::kSyncCapsLock;
+                    if (vk == VK_SCROLL) toggle |= proto::kSyncScrollLock;
+                    if (toggle != 0) {
+                        InputEvent e;
+                        e.kind = InputEvent::Kind::kSync;
+                        e.sync_flags = toggle;
+                        events_.push_back(e);
+                    }
                 }
                 // kLocal keeps the Windows key for the local shell. Return
                 // false so DefWindowProc still sees the message; it is never
@@ -513,6 +783,18 @@ class Win32Window final : public Window {
                             case ConnectionBarButton::kPin:
                                 bar_.SetPinned(!bar_.pinned(),
                                                ConnectionBar::Clock::now());
+                                // The pin icon (◎/○) is drawn from
+                                // bar_.pinned(); without a repaint the button
+                                // keeps showing the pre-click state until the
+                                // next frame or pointer move.
+                                InvalidateBar();
+                                break;
+                            case ConnectionBarButton::kRestore:
+                                // Return to windowed: the connection bar owns
+                                // the only exit path while fullscreen (the menu
+                                // is hidden), so the restore button re-raises
+                                // the same command the menu item would.
+                                PushCommand(kCmdToggleFullscreen);
                                 break;
                             case ConnectionBarButton::kMinimize:
                                 ShowWindow(hwnd_, SW_MINIMIZE);
@@ -617,16 +899,74 @@ class Win32Window final : public Window {
                 if (clipboard_callback_) clipboard_callback_();
                 return true;
             }
+            case WM_DROPFILES: {
+                // A local drag-and-drop arrived: serialize the dropped file list
+                // as CF_HDROP bytes, publish them to the local clipboard, then
+                // raise the clipboard-change callback so cliprdr advertises the
+                // file-list format to the remote session. The CF_HDROP handle is
+                // owned by the clipboard once SetClipboardData succeeds; we must
+                // not GlobalFree it. DragFinish releases the HDROP itself.
+                const HDROP drop = reinterpret_cast<HDROP>(wp);
+                const UINT count =
+                    DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+                std::vector<std::u16string> paths;
+                paths.reserve(static_cast<size_t>(count));
+                for (UINT i = 0; i < count; ++i) {
+                    const int n = DragQueryFileW(drop, i, nullptr, 0);
+                    if (n <= 0) continue;
+                    std::wstring wide(static_cast<size_t>(n), L'\0');
+                    const int got =
+                        DragQueryFileW(drop, i, &wide[0],
+                                       static_cast<UINT>(wide.size() + 1));
+                    if (got <= 0) continue;
+                    wide.resize(static_cast<size_t>(got));
+                    paths.emplace_back(wide.begin(), wide.end());
+                }
+                const std::vector<uint8_t> hdrop = rtsc::clipboard::MakeHdropBytes(paths);
+                bool wrote = false;
+                if (!hdrop.empty()) {
+                    if (clipboard_ != nullptr) {
+                        wrote = clipboard_->write(rtsc::clipboard::kCfHdrop, hdrop);
+                    }
+                    if (wrote) {
+                        if (clipboard_callback_) clipboard_callback_();
+                    } else {
+                        // Another process can hold the clipboard open, and
+                        // GlobalAlloc/SetClipboardData can both fail. Nothing
+                        // was published, so the remote side will never see the
+                        // drop; without this box the drag looked like it worked.
+                        MessageBoxW(
+                            hwnd_,
+                            L"RTSC: the dropped files could not be shared with "
+                            L"the session. Another application may be holding "
+                            L"the clipboard open, or the clipboard rejected the "
+                            L"write. Try the drag again.",
+                            L"RTSC: file drop not shared",
+                            MB_OK | MB_ICONWARNING);
+                    }
+                }
+                DragFinish(drop);
+                return true;
+            }
             case WM_PAINT: {
                 PAINTSTRUCT ps;
                 HDC dc = BeginPaint(hwnd_, &ps);
-                if (mem_dc_ != nullptr) {
+                if (presenter_ != nullptr) {
+                    // The presenter owns the client area: it redraws the whole
+                    // surface from its persistent bitmap, then composites the
+                    // connection bar it was handed by the bar's repaint. A
+                    // failure drops it so the GDI DIB takes the next frame.
+                    if (!presenter_->Repaint(surface_)) {
+                        presenter_.reset();
+                    }
+                } else if (mem_dc_ != nullptr) {
                     // Paint only the update region Windows computed for this
-                    // message. The DIB already acts as a full-surface back
-                    // buffer, so the remaining flicker came from blitting all
-                    // of it for a caret-sized invalidation. An empty update
-                    // region (some messages carry one) falls back to the whole
-                    // surface.
+                    // message. The front DIB is a complete frame that no
+                    // conversion is writing into, so a partial invalidation can
+                    // be answered with a matching sub-rectangle of it; blitting
+                    // all of it for a caret-sized update was the remaining
+                    // flicker source. An empty update region (some messages
+                    // carry one) falls back to the whole surface.
                     RECT rc = ps.rcPaint;
                     if (rc.right <= rc.left || rc.bottom <= rc.top) {
                         rc.left = 0;
@@ -634,11 +974,18 @@ class Win32Window final : public Window {
                         rc.right = surface_.width();
                         rc.bottom = surface_.height();
                     }
+                    // The DC may still hold whichever bitmap the last swap left
+                    // out; re-select the live front buffer before reading it.
+                    SelectObject(mem_dc_, front_bitmap_);
                     BitBlt(dc, rc.left, rc.top, rc.right - rc.left,
                            rc.bottom - rc.top, mem_dc_, rc.left, rc.top,
                            SRCCOPY);
                 }
-                PaintConnectionBar(dc);
+                if (presenter_ != nullptr) {
+                    PaintConnectionBarToDib();
+                } else {
+                    PaintConnectionBar(dc);
+                }
                 EndPaint(hwnd_, &ps);
                 return false;
             }
@@ -681,9 +1028,8 @@ class Win32Window final : public Window {
     // Appends the zoom popup and the view commands to `menu`.
     void AppendViewCommands(HMENU menu, HMENU zoom) {
         if (menu == nullptr) return;
-        const int current = ZoomPresetIndex(view_state_.zoom);
-        const std::string label = std::string("缩放(Z)(") +
-                                  ZoomPresetLabel(current < 0 ? 2 : current) + ")";
+        const std::string label =
+            std::string("缩放(Z)(") + ZoomMenuText(view_state_.zoom, view_state_.fit) + ")";
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(zoom),
                     ToWide(label).c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -694,19 +1040,64 @@ class Win32Window final : public Window {
         AppendMenuW(menu, MF_STRING, kMenuSaveConnectionFile,
                     L"保存连接文件(C)...");
         AppendMenuW(menu, MF_STRING, kMenuSmartCard, L"重定向智能卡(D)");
+        AppendMenuW(menu, MF_STRING, kMenuWinKey,
+                    ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)])
+                        .c_str());
     }
 
     void BuildMenus() {
         HMENU menu = CreateMenu();
+        HMENU connection = CreatePopupMenu();
         HMENU view = CreatePopupMenu();
         HMENU zoom = BuildZoomPopup();
-        if (menu == nullptr || view == nullptr || zoom == nullptr) return;
+        if (menu == nullptr || connection == nullptr || view == nullptr ||
+            zoom == nullptr)
+            return;
+        // 连接(&C)：置于查看(&V)之前，mstsc 风格的三项。
+        AppendMenuW(connection, MF_STRING, kMenuConnInfo, L"连接信息(&I)...");
+        AppendMenuW(connection, MF_STRING, kMenuSaveConnectionFile,
+                    L"保存连接文件(&S)...");
+        AppendMenuW(connection, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(connection, MF_STRING, kMenuDisconnect, L"断开(&D)");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(connection),
+                    L"连接(&C)");
         AppendViewCommands(view, zoom);
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view),
                     L"查看(&V)");
+        // 帮助(&H)顶级菜单（系统菜单里的帮助项保留，不冲突）。
+        HMENU help = CreatePopupMenu();
+        if (help != nullptr) {
+            AppendMenuW(help, MF_STRING, kMenuHelp, L"关于(&A)...");
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help),
+                        L"帮助(&H)");
+        }
         menu_ = menu;
         view_menu_ = view;
+        connection_menu_ = connection;
+        help_menu_ = help;
         zoom_menu_top_ = zoom;
+        ApplyMenuTheme(menu);
+        ApplyMenuTheme(connection);
+        ApplyMenuTheme(view);
+        ApplyMenuTheme(zoom);
+        if (help != nullptr) ApplyMenuTheme(help);
+    }
+
+    // Tints the menu bar and every popup with the dark strip colour. The
+    // background applies to the popped-up item list (MIM_APPLYTOSUBMENUS
+    // propagates it); the menu bar itself and the item text stay drawn by the
+    // system, so on a light theme the bar keeps its system colours.
+    void ApplyMenuTheme(HMENU menu) {
+        if (menu == nullptr) return;
+        if (menu_background_ == nullptr) {
+            menu_background_ = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
+            if (menu_background_ == nullptr) return;
+        }
+        MENUINFO mi{};
+        mi.cbSize = sizeof(mi);
+        mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+        mi.hbrBack = menu_background_;
+        SetMenuInfo(menu, &mi);
     }
 
     void BuildSystemMenu() {
@@ -725,14 +1116,15 @@ class Win32Window final : public Window {
             AppendMenuW(sys, MF_STRING, SC_CLOSE, L"关闭(C)");
         }
         sys_menu_ = sys;
+        ApplyMenuTheme(sys);
         UpdateMenuState();
     }
 
     // Retitles the "缩放(Z)(N%)" entries and re-ticks the checkable items.
     void UpdateMenuState() {
         const int current = ZoomPresetIndex(view_state_.zoom);
-        const std::string label = std::string("缩放(Z)(") +
-                                  ZoomPresetLabel(current < 0 ? 2 : current) + ")";
+        const std::string label =
+            std::string("缩放(Z)(") + ZoomMenuText(view_state_.zoom, view_state_.fit) + ")";
         std::wstring wide = ToWide(label);
         const bool tick_zoom = !view_state_.fit;
         const UINT fit_check =
@@ -764,6 +1156,15 @@ class Win32Window final : public Window {
             CheckMenuItem(m, kMenuSmartSizing, MF_BYCOMMAND | fit_check);
             CheckMenuItem(m, kMenuFullscreen, MF_BYCOMMAND | fs_check);
             CheckMenuItem(m, kMenuSmartCard, MF_BYCOMMAND | sc_check);
+            // The Windows-key item is a cycle, so its label is the only
+            // observable state: retitle it in every menu copy (view + system).
+            const std::wstring wk_label =
+                ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)]);
+            MENUITEMINFOW wk{};
+            wk.cbSize = sizeof(wk);
+            wk.fMask = MIIM_STRING;
+            wk.dwTypeData = const_cast<wchar_t*>(wk_label.data());
+            SetMenuItemInfoW(m, kMenuWinKey, MF_BYCOMMAND, &wk);
         }
     }
 
@@ -793,8 +1194,20 @@ class Win32Window final : public Window {
             case kMenuSmartCard:
                 PushCommand(kCmdToggleSmartCard);
                 return true;
+            case kMenuWinKey:
+                // Cycle local -> remote -> fullscreen-only. The item is a
+                // state cycle, not a toggle, so the command carries the new
+                // mode; main.cpp applies it to the window.
+                PushCommand(kCmdCycleWinKey);
+                return true;
             case kMenuHelp:
                 PushCommand(kCmdHelp);
+                return true;
+            case kMenuDisconnect:
+                // 断开=结束会话：把命令交给前端，由前端关闭本会话的全部
+                // 窗口（多屏下点任一窗口的"断开"应关掉所有监视器窗口，而
+                // 不是只关当前这一扇）。
+                PushCommand(kCmdDisconnect);
                 return true;
             default:
                 return false;
@@ -847,10 +1260,28 @@ class Win32Window final : public Window {
     }
 
     void Destroy() {
-        if (bitmap_ != nullptr) {
-            DeleteObject(bitmap_);
-            bitmap_ = nullptr;
-            bits_ = nullptr;
+        if (presenter_ != nullptr) {
+            presenter_->Shutdown();
+            presenter_.reset();
+        }
+        if (bar_bitmap_ != nullptr) {
+            DeleteObject(bar_bitmap_);
+            bar_bitmap_ = nullptr;
+            bar_bits_ = nullptr;
+        }
+        if (bar_dc_ != nullptr) {
+            DeleteDC(bar_dc_);
+            bar_dc_ = nullptr;
+        }
+        if (front_bitmap_ != nullptr) {
+            DeleteObject(front_bitmap_);
+            front_bitmap_ = nullptr;
+            front_bits_ = nullptr;
+        }
+        if (back_bitmap_ != nullptr) {
+            DeleteObject(back_bitmap_);
+            back_bitmap_ = nullptr;
+            back_bits_ = nullptr;
         }
         if (mem_dc_ != nullptr) {
             DeleteDC(mem_dc_);
@@ -864,6 +1295,10 @@ class Win32Window final : public Window {
         if (menu_ != nullptr) {
             DestroyMenu(menu_);
             menu_ = nullptr;
+        }
+        if (menu_background_ != nullptr) {
+            DeleteObject(menu_background_);
+            menu_background_ = nullptr;
         }
     }
 
@@ -886,7 +1321,9 @@ class Win32Window final : public Window {
         const int w = surface_.width();
         const int h = bar_.height();
         if (w <= 0 || h <= 0) return;
-        HBRUSH background = CreateSolidBrush(RGB(32, 32, 32));
+        // RGB(0x1E, 0x1F, 0x24) is the dialog's kRgbBackground (0x1E1F24 as
+        // 0xRRGGBB, so the components are r=0x1E, g=0x1F, b=0x24).
+        HBRUSH background = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
         RECT strip{0, 0, w, h};
         FillRect(dc, &strip, background);
         DeleteObject(background);
@@ -897,7 +1334,8 @@ class Win32Window final : public Window {
                 bar_.ButtonRectFor(button, w);
             if (r.w <= 0 || r.h <= 0) return;
             RECT br{r.x, r.y, r.x + r.w, r.y + r.h};
-            HBRUSH fill = CreateSolidBrush(RGB(64, 64, 64));
+            // The dialog's kRgbField (0x2A2A2A), the control fill tone.
+            HBRUSH fill = CreateSolidBrush(RGB(0x2A, 0x2A, 0x2A));
             FillRect(dc, &br, fill);
             DeleteObject(fill);
             SetBkMode(dc, TRANSPARENT);
@@ -907,18 +1345,23 @@ class Win32Window final : public Window {
         // Pinned shows a filled pin, unpinned an outline.
         paint_button(ConnectionBarButton::kPin,
                      bar_.pinned() ? L"\u25C9" : L"\u25CB");
+        paint_button(ConnectionBarButton::kRestore, L"\u21F1");
         paint_button(ConnectionBarButton::kMinimize, L"\u2013");
         paint_button(ConnectionBarButton::kClose, L"\u2715");
     }
 
-    // Recreates the 32-bit top-down DIB at the current surface size. Called at
-    // startup and on every Resize so the DIB always matches the client area.
+    // Recreates the two 32-bit top-down DIB sections (front and back) at the
+    // current surface size. Called at startup and on every Resize so both DIBs
+    // always match the client area.
+    //
+    // The old front frame is carried into both new buffers, so a resize never
+    // publishes an uninitialised frame. Order matters: the old geometry is
+    // captured first, the new DIBs are allocated while the old ones are still
+    // alive, and only then are the old handles deleted and the bytes copied.
     void RecreateBitmap() {
-        if (bitmap_ != nullptr) {
-            DeleteObject(bitmap_);
-            bitmap_ = nullptr;
-            bits_ = nullptr;
-        }
+        const bool had_front = front_bitmap_ != nullptr && front_bits_ != nullptr;
+        const int old_width = static_cast<int>(dib_width_);
+        const int old_height = static_cast<int>(dib_height_);
         if (mem_dc_ == nullptr) return;
 
         BITMAPINFO bi{};
@@ -929,28 +1372,171 @@ class Win32Window final : public Window {
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB;
 
-        bitmap_ =
-            CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &bits_, nullptr, 0);
-        if (bitmap_ != nullptr) SelectObject(mem_dc_, bitmap_);
+        void* new_back_bits = nullptr;
+        void* new_front_bits = nullptr;
+        HBITMAP new_back =
+            CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_back_bits, nullptr, 0);
+        HBITMAP new_front =
+            CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_front_bits, nullptr, 0);
+        if (new_back == nullptr || new_front == nullptr ||
+            new_back_bits == nullptr || new_front_bits == nullptr) {
+            if (new_back != nullptr) DeleteObject(new_back);
+            if (new_front != nullptr) DeleteObject(new_front);
+            return;
+        }
+
+        // Deselect the old bitmaps before deleting them; a bitmap still selected
+        // into a DC cannot be deleted.
+        SelectObject(mem_dc_, nullptr);
+        if (front_bitmap_ != nullptr) DeleteObject(front_bitmap_);
+        if (back_bitmap_ != nullptr) DeleteObject(back_bitmap_);
+
+        dib_width_ = surface_.width();
+        dib_height_ = surface_.height();
+
+        if (had_front) {
+            // Row by row: the old and new buffers generally have different
+            // strides, so one contiguous copy would read past the source and
+            // pack rows wrongly. The copied extent is the smaller of the two
+            // geometries, and both new buffers receive identical bytes so the
+            // next partial update does not repaint garbage.
+            const int copy_w =
+                old_width < surface_.width() ? old_width : surface_.width();
+            const int copy_h =
+                old_height < surface_.height() ? old_height : surface_.height();
+            const size_t src_row = static_cast<size_t>(old_width) * 4u;
+            const size_t dst_row = static_cast<size_t>(surface_.width()) * 4u;
+            const size_t copy_row =
+                (copy_w > 0) ? static_cast<size_t>(copy_w) * 4u : 0u;
+            const uint8_t* src = static_cast<const uint8_t*>(front_bits_);
+            const bool copy_ok =
+                old_width > 0 && old_height > 0 && copy_row > 0 && copy_h > 0 &&
+                src_row <= kMaxDibBytes && dst_row <= kMaxDibBytes &&
+                src_row * static_cast<size_t>(old_height) <= kMaxDibBytes &&
+                dst_row * static_cast<size_t>(copy_h) <= dst_row *
+                    static_cast<size_t>(surface_.height());
+            if (copy_ok) {
+                for (int y = 0; y < copy_h; ++y) {
+                    const size_t dst = static_cast<size_t>(y) * dst_row;
+                    const size_t s = static_cast<size_t>(y) * src_row;
+                    std::memcpy(static_cast<uint8_t*>(new_front_bits) + dst,
+                                src + s, copy_row);
+                    std::memcpy(static_cast<uint8_t*>(new_back_bits) + dst,
+                                src + s, copy_row);
+                }
+            }
+        } else {
+            // No prior content: start from two identical empty frames rather
+            // than leaving one of them uninitialised.
+            const size_t bytes = static_cast<size_t>(surface_.width()) *
+                                 static_cast<size_t>(surface_.height()) * 4u;
+            if (bytes > 0 && bytes <= kMaxDibBytes) {
+                std::memset(new_back_bits, 0, bytes);
+                std::memcpy(new_front_bits, new_back_bits, bytes);
+            }
+        }
+
+        front_bitmap_ = new_front;
+        back_bitmap_ = new_back;
+        front_bits_ = new_front_bits;
+        back_bits_ = new_back_bits;
+        SelectObject(mem_dc_, front_bitmap_);
+    }
+
+    // Recreates the overlay DIB the Direct2D presenter composites over the
+    // remote picture. It is exactly the connection bar's strip, so the bar is
+    // still drawn by the GDI code in PaintConnectionBar; only the destination
+    // changes from the window DC to this DIB.
+    void CreateConnectionBarDib() {
+        if (bar_bitmap_ != nullptr) {
+            DeleteObject(bar_bitmap_);
+            bar_bitmap_ = nullptr;
+            bar_bits_ = nullptr;
+        }
+        if (bar_dc_ == nullptr) {
+            bar_dc_ = CreateCompatibleDC(nullptr);
+            if (bar_dc_ == nullptr) return;
+        }
+        const int w = surface_.width();
+        const int h = bar_.height();
+        if (w <= 0 || h <= 0) return;
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;  // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        bar_bitmap_ = CreateDIBSection(bar_dc_, &bi, DIB_RGB_COLORS, &bar_bits_,
+                                       nullptr, 0);
+        if (bar_bitmap_ != nullptr) SelectObject(bar_dc_, bar_bitmap_);
+    }
+
+    // Paints the bar strip into the overlay DIB and hands it to the presenter.
+    // Hiding the bar clears the overlay instead, so the remote picture shows
+    // through the strip again.
+    void PaintConnectionBarToDib() {
+        if (presenter_ == nullptr) return;
+        if (!bar_.visible() || bar_bits_ == nullptr) {
+            if (bar_overlay_visible_) {
+                presenter_->Compose(nullptr, 0, 0);
+                bar_overlay_visible_ = false;
+            }
+            return;
+        }
+        const int w = surface_.width();
+        const int h = bar_.height();
+        if (w <= 0 || h <= 0) return;
+        // Clear first so the whole strip starts from the same colour the direct
+        // GDI path paints (RGB(0x1E, 0x1F, 0x24)), not BLACK_BRUSH: the two
+        // paint paths must produce identical pixels for the same bar state.
+        RECT strip{0, 0, w, h};
+        HBRUSH clear = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
+        FillRect(bar_dc_, &strip, clear);
+        DeleteObject(clear);
+        PaintConnectionBar(bar_dc_);
+        GdiFlush();
+        if (presenter_->Compose(static_cast<const uint8_t*>(bar_bits_), w, h)) {
+            bar_overlay_visible_ = true;
+        }
     }
 
     Surface surface_;
     HWND hwnd_ = nullptr;
     HDC mem_dc_ = nullptr;
-    HBITMAP bitmap_ = nullptr;
-    void* bits_ = nullptr;
+    // Double buffering: PresentRect converts into the back DIB and swaps, so
+    // WM_PAINT always blits the front DIB that no conversion is writing into.
+    HBITMAP front_bitmap_ = nullptr;
+    HBITMAP back_bitmap_ = nullptr;
+    void* front_bits_ = nullptr;
+    void* back_bits_ = nullptr;
+    // Geometry the two DIBs were actually created with. The surface can already
+    // have been replaced by the time RecreateBitmap carries a frame over, so the
+    // old extent must be remembered rather than re-read from the surface.
+    int dib_width_ = 0;
+    int dib_height_ = 0;
+    win32::Renderer renderer_ = win32::Renderer::kGdi;
+    std::unique_ptr<win32::D2dPresenter> presenter_;
+    HDC bar_dc_ = nullptr;
+    HBITMAP bar_bitmap_ = nullptr;
+    void* bar_bits_ = nullptr;
+    bool bar_overlay_visible_ = false;
     std::deque<InputEvent> events_;
     bool closed_ = false;
     size_t present_count_ = 0;
 
     HMENU menu_ = nullptr;         // top menu bar
     HMENU view_menu_ = nullptr;    // the "查看" popup
+    HMENU connection_menu_ = nullptr;  // the "连接(&C)" popup
+    HMENU help_menu_ = nullptr;    // the "帮助(&H)" popup
     HMENU zoom_menu_top_ = nullptr;
     HMENU zoom_menu_sys_ = nullptr;
     HMENU sys_menu_ = nullptr;     // the real system menu, extended
+    HBRUSH menu_background_ = nullptr;  // dark tint shared by every menu
     ViewMenuState view_state_;
     std::function<void()> clipboard_callback_;
-    WinKeyMode win_key_mode_ = WinKeyMode::kRemote;
+    rtsc::clipboard::Clipboard* clipboard_ = nullptr;
+    WinKeyMode win_key_mode_ = WinKeyMode::kFullscreenOnly;
     Win32KeyState key_state_;
     // Which mouse buttons are currently held (bit N == button N, 1..5). The
     // capture lifetime is derived from it: the first press installs SetCapture
@@ -1141,6 +1727,47 @@ std::unique_ptr<Window> CreateWin32Window(uint16_t width, uint16_t height,
     auto w = std::make_unique<Win32Window>(width, height);
     if (!w->Start(why)) return nullptr;
     return w;
+}
+
+bool UseRoundedCorners(bool maximized, bool fullscreen) {
+    // Only a restored, windowed frame has corners to round: a maximized or
+    // borderless-fullscreen window owns the whole monitor edge.
+    return !maximized && !fullscreen;
+}
+
+bool HideLocalCursorForHit(int hit_code, bool over_connection_bar) {
+    // HTCLIENT == 1; spelled literally because win32_frame_theme.h stays
+    // windows.h-free. The connection bar is our own chrome drawn inside the
+    // client rect, so it keeps the system arrow like the non-client frame.
+    constexpr int kHtClient = 1;
+    return hit_code == kHtClient && !over_connection_bar;
+}
+
+int ScaleForDpi(int value, int dpi) {
+    if (value <= 0) return value;
+    if (dpi <= 0) dpi = 96;
+    // Round-half-up: add half the divisor before truncating. The 64-bit
+    // intermediate prevents value*dpi from overflowing int near INT_MAX.
+    const int64_t scaled =
+        (static_cast<int64_t>(value) * dpi + 96 / 2) / 96;
+    return scaled > INT_MAX ? INT_MAX : static_cast<int>(scaled);
+}
+
+ConnectionBarConfig DpiScaledBarConfig(int window_dpi) {
+    ConnectionBarConfig cfg;
+    cfg.height = ScaleForDpi(cfg.height, window_dpi);
+    cfg.reveal_zone = ScaleForDpi(cfg.reveal_zone, window_dpi);
+    cfg.button_size = ScaleForDpi(cfg.button_size, window_dpi);
+    cfg.button_margin = ScaleForDpi(cfg.button_margin, window_dpi);
+    return cfg;
+}
+
+int UnscaleForDpi(int value, int dpi) {    if (value <= 0) return value;
+    if (dpi <= 0) dpi = 96;
+    // Inverse of ScaleForDpi with the same guards: (value*96 + dpi/2)/dpi.
+    const int64_t unscaled =
+        (static_cast<int64_t>(value) * 96 + dpi / 2) / dpi;
+    return unscaled > INT_MAX ? INT_MAX : static_cast<int>(unscaled);
 }
 
 }  // namespace rtsc::ui

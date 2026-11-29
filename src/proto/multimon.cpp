@@ -3,6 +3,7 @@
 
 #include "rtsc/proto/multimon.h"
 
+#include "rtsc/proto/bitmap.h"
 #include "rtsc/proto/finalization.h"
 
 namespace rtsc::proto {
@@ -24,6 +25,44 @@ bool MonitorDef::read(ByteReader& r) {
     right = static_cast<int32_t>(rr);
     bottom = static_cast<int32_t>(b);
     return true;
+}
+
+bool MonitorLayoutRepresentable(const std::vector<MonitorDef>& monitors) {
+    if (monitors.empty() || monitors.size() > MonitorDef::kMaxMonitors) {
+        return false;
+    }
+    int64_t min_l = 0, min_t = 0, max_r = 0, max_b = 0;
+    bool first = true;
+    for (const MonitorDef& m : monitors) {
+        const int64_t l = m.left;
+        const int64_t t = m.top;
+        const int64_t r = m.right;
+        const int64_t b = m.bottom;
+        if (r < l || b < t) return false;
+        if (first) {
+            min_l = l;
+            min_t = t;
+            max_r = r;
+            max_b = b;
+            first = false;
+        } else {
+            if (l < min_l) min_l = l;
+            if (t < min_t) min_t = t;
+            if (r > max_r) max_r = r;
+            if (b > max_b) max_b = b;
+        }
+    }
+    const int64_t width = max_r - min_l + 1;
+    const int64_t height = max_b - min_t + 1;
+    if (width <= 0 || width > 65535 || height <= 0 || height > 65535) {
+        return false;
+    }
+    // The union has to be allocatable, not merely expressible in 16 bits: the
+    // virtual desktop surface is bounded by the same pixel budget the pipeline
+    // enforces, and a layout this predicate accepts but the pipeline drops
+    // would leave the window sized for a desktop that is never created.
+    return static_cast<uint64_t>(width) * static_cast<uint64_t>(height) <=\
+           kMaxBitmapPixels;
 }
 
 std::vector<uint8_t> ClientMonitorData::encode() const {
@@ -108,6 +147,8 @@ Status MonitorLayoutPdu::parse(const uint8_t* data, size_t size,
     const Status s = ShareDataHeader::parse(data, size, hdr);
     if (s != Status::Ok) return s;
     if (hdr.pdu_type2 != kPduType2) return Status::InvalidType;
+    // totalLength is the authoritative PDU size ([MS-RDPBCGR] 2.2.12.1).
+    if (hdr.control.total_length != size) return Status::InvalidLength;
     if (size < ShareDataHeader::kSize) return Status::NeedMoreData;
     return parse_body(data + ShareDataHeader::kSize,
                       size - ShareDataHeader::kSize, out);

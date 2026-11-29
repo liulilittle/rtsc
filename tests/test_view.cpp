@@ -3,6 +3,7 @@
 
 #include "rtsc/client/graphics.h"
 #include "rtsc/client/view.h"
+#include "rtsc/ui/window.h"
 
 #include <algorithm>
 #include <chrono>
@@ -738,52 +739,51 @@ RTSC_TEST(view_integer_2x_is_exact_block_copy) {
     CHECK(IsBlack(dst, 3, 3));
 }
 
-RTSC_TEST(view_fit_preserves_aspect_ratio_with_letterbox) {
+RTSC_TEST(view_fit_stretches_both_axes_to_fill_viewport) {
+    // Fit stretches the whole source into the whole viewport: each axis gets its
+    // own factor (sx = dst_w/src_w, sy = dst_h/src_h), the destination rectangle
+    // is the viewport at (0,0) and no letterbox remains. The reference behaviour
+    // is mstsc's StretchBlt target rectangle == window client area, whose two
+    // axes are independent (docs/spec/scaling-evidence.md E1).
     Surface src(8, 4);
     src.Fill(0xFF, 0, 0, 0xFF);
 
     Surface dst(8, 8);
     const auto vt = ComputeViewTransform(8, 4, 8, 8, 1.0, true);
     CHECK_EQ(vt.width, 8);
-    CHECK_EQ(vt.height, 4);
+    CHECK_EQ(vt.height, 8);
     CHECK_EQ(vt.x, 0);
-    CHECK_EQ(vt.y, 2);
+    CHECK_EQ(vt.y, 0);
+    CHECK_EQ(vt.scale_x, 1.0);   // 8/8
+    CHECK_EQ(vt.scale_y, 2.0);   // 8/4: the axes differ on purpose
 
     ScaleSurface(src, dst, vt);
-    for (int y = 2; y <= 5; ++y) {
+    // Every viewport pixel is covered: 64 red pixels, none left black.
+    CHECK_EQ(CountRed(dst), 64);
+    for (int y = 0; y < 8; ++y) {
         for (int x = 0; x < 8; ++x) CHECK(IsRed(dst, x, y));
-    }
-    // Letterbox bars above and below are untouched (black).
-    for (int x = 0; x < 8; ++x) {
-        CHECK(IsBlack(dst, x, 0));
-        CHECK(IsBlack(dst, x, 1));
-        CHECK(IsBlack(dst, x, 6));
-        CHECK(IsBlack(dst, x, 7));
     }
 }
 
-RTSC_TEST(view_fit_uses_the_smaller_axis) {
-    // 4x8 source in an 8x8 viewport: the vertical axis limits the scale to 1.
+RTSC_TEST(view_fit_uses_independent_axis_ratios) {
+    // 4x8 source in an 8x8 viewport: sx = 2, sy = 1, so the view is 8x8 -- the
+    // old smaller-axis rule (scale 1 -> a 4x8 image at x=2) is gone.
     Surface src(4, 8);
     src.Fill(0xFF, 0, 0, 0xFF);
 
     Surface dst(8, 8);
     const auto vt = ComputeViewTransform(4, 8, 8, 8, 1.0, true);
-    CHECK_EQ(vt.width, 4);
+    CHECK_EQ(vt.width, 8);
     CHECK_EQ(vt.height, 8);
-    CHECK_EQ(vt.x, 2);
+    CHECK_EQ(vt.x, 0);
     CHECK_EQ(vt.y, 0);
+    CHECK_EQ(vt.scale_x, 2.0);   // 8/4
+    CHECK_EQ(vt.scale_y, 1.0);   // 8/8
 
     ScaleSurface(src, dst, vt);
+    CHECK_EQ(CountRed(dst), 64);
     for (int y = 0; y < 8; ++y) {
-        for (int x = 2; x <= 5; ++x) CHECK(IsRed(dst, x, y));
-    }
-    // Columns outside the centred 4-wide image are black.
-    for (int y = 0; y < 8; ++y) {
-        CHECK(IsBlack(dst, 0, y));
-        CHECK(IsBlack(dst, 1, y));
-        CHECK(IsBlack(dst, 6, y));
-        CHECK(IsBlack(dst, 7, y));
+        for (int x = 0; x < 8; ++x) CHECK(IsRed(dst, x, y));
     }
 }
 
@@ -836,14 +836,27 @@ RTSC_TEST(view_map_viewport_point_round_trips) {
     CHECK_EQ(ry, 3);
 }
 
-RTSC_TEST(view_map_viewport_point_clamps_letterbox) {
-    // src 8x4 -> dst 8x8 fit: vt is 8x4 at (0,2). Rows 0..1 and 6..7 are bars.
+RTSC_TEST(view_map_viewport_point_clamps_to_the_source_image) {
+    // src 8x4 -> dst 8x8 fit: the view is now the whole viewport (8x8 at (0,0)),
+    // so no pixel falls outside the image; the clamp still has to hold for a
+    // zoomed view, which can leave bars.
     const auto vt = ComputeViewTransform(8, 4, 8, 8, 1.0, true);
+    CHECK_EQ(vt.width, 8);
+    CHECK_EQ(vt.height, 8);
     int rx = -1, ry = -1;
     MapViewportPoint(vt, 8, 4, 4, 0, rx, ry);
-    CHECK_EQ(ry, 0);  // clamped to the top row
+    CHECK_EQ(rx, 4);  // ((2*4+1)*8-1)/(2*8) = 71/16 = 4
+    CHECK_EQ(ry, 0);  // ((2*0+1)*4-1)/(2*8) = 3/16 = 0
     MapViewportPoint(vt, 8, 4, 4, 7, rx, ry);
-    CHECK_EQ(ry, 3);  // clamped to the bottom row
+    CHECK_EQ(rx, 4);
+    CHECK_EQ(ry, 3);  // ((2*7+1)*4-1)/(2*8) = 59/16 = 3
+
+    // A zoomed view does leave bars, and those map back into the image bounds.
+    const auto zv = ComputeViewTransform(8, 4, 8, 8, 1.0, false);  // 8x4 at (0,2)
+    MapViewportPoint(zv, 8, 4, 4, 0, rx, ry);
+    CHECK_EQ(ry, 0);  // clamped above the image
+    MapViewportPoint(zv, 8, 4, 4, 7, rx, ry);
+    CHECK_EQ(ry, 3);  // clamped below it
 }
 
 RTSC_TEST(view_map_viewport_point_uses_render_phase_3_to_5) {
@@ -922,28 +935,27 @@ RTSC_TEST(view_wheel_event_coordinates_map_through_viewport) {
     CHECK_EQ(ry, 12);
 }
 
-RTSC_TEST(view_fit_rounds_size_and_centres_within_bounds) {
-    // 8x4 source in a 9x8 viewport: scale 1.125 -> 9x5, centred at x=0, y=1.
-    // The odd leftover row lands below the image (floor((8-5)/2) == 1).
+RTSC_TEST(view_fit_fills_odd_sized_viewport_exactly) {
+    // 8x4 source in a 9x8 viewport: sx = 9/8, sy = 2. The destination rectangle
+    // is the whole viewport (9x8 at (0,0)); rounding is exact because fit sets
+    // the size to the viewport dimensions directly.
     Surface src(8, 4);
     src.Fill(0xFF, 0, 0, 0xFF);
 
     Surface dst(9, 8);
     const auto vt = ComputeViewTransform(8, 4, 9, 8, 1.0, true);
-    CHECK_EQ(vt.scale, 1.125);
+    CHECK_EQ(vt.scale_x, 9.0 / 8.0);
+    CHECK_EQ(vt.scale_y, 2.0);
     CHECK_EQ(vt.width, 9);
-    CHECK_EQ(vt.height, 5);
+    CHECK_EQ(vt.height, 8);
     CHECK_EQ(vt.x, 0);
-    CHECK_EQ(vt.y, 1);
+    CHECK_EQ(vt.y, 0);
 
     ScaleSurface(src, dst, vt);
-    for (int y = 1; y <= 5; ++y) {
+    for (int y = 0; y < 8; ++y) {
         for (int x = 0; x < 9; ++x) CHECK(IsRed(dst, x, y));
     }
-    CHECK(IsBlack(dst, 0, 0));
-    CHECK(IsBlack(dst, 0, 6));
-    CHECK(IsBlack(dst, 0, 7));
-    CHECK_EQ(CountRed(dst), 9 * 5);
+    CHECK_EQ(CountRed(dst), 9 * 8);
 }
 
 RTSC_TEST(view_clamp_zoom_bounds) {
@@ -1215,6 +1227,43 @@ RTSC_TEST(window_title_includes_endpoint_and_zoom) {
     zs.zoom = 1.0;
     CHECK(WindowTitleText("host", 0, zs) == "host - RTSC - zoom 100%");
     CHECK(WindowTitleText("", 0, zs) == " - RTSC - zoom 100%");
+    // batch827: the window title reflects the connection state - connecting
+    // and disconnected replace the zoom line, connected keeps it.
+    CHECK(WindowTitleText("host", 3389, zs,
+                          WindowConnectionState::kConnecting) ==
+          "host:3389 - 连接中");
+    CHECK(WindowTitleText("host", 3389, zs,
+                          WindowConnectionState::kDisconnected) ==
+          "host:3389 - 连接已断开");
+    CHECK(WindowTitleText("host", 3389, zs,
+                          WindowConnectionState::kConnected) ==
+          "host:3389 - RTSC - zoom 100%");
+}
+
+RTSC_TEST(zoom_menu_text_matches_the_window_title_zoom) {
+    // batch861: the View menu's zoom submenu title must reflect the exact
+    // zoom, exactly like the window title. Before this fix a wheel zoom out of
+    // the 13 presets (e.g. 1.33) left the menu pinned at "100%".
+    ZoomState zs;
+    CHECK(ZoomMenuText(zs.zoom, zs.fit) == "100%");
+    CHECK(ZoomStatusText(zs) == "RTSC - zoom 100%");
+    zs.zoom = 1.33;
+    CHECK(ZoomMenuText(zs.zoom, zs.fit) == "133%");
+    CHECK(ZoomStatusText(zs) == "RTSC - zoom 133%");
+    zs.zoom = 0.75;
+    CHECK(ZoomMenuText(zs.zoom, zs.fit) == "75%");
+    zs.fit = true;
+    CHECK(ZoomMenuText(zs.zoom, zs.fit) == "fit");
+    CHECK(ZoomStatusText(zs) == "RTSC - fit to window");
+    // A preset zoom must still round to its label (100% stays "100%", not
+    // "100.0%") and the menu label must match the zoom portion of the window
+    // title exactly for any zoom value.
+    zs.fit = false;
+    zs.zoom = 3.5;
+    CHECK(ZoomMenuText(zs.zoom, zs.fit) == "350%");
+    CHECK(ZoomStatusText(zs) == "RTSC - zoom 350%");
+    std::string menu_label = "RTSC - zoom " + ZoomMenuText(zs.zoom, zs.fit);
+    CHECK(menu_label == ZoomStatusText(zs));
 }
 
 RTSC_TEST(graphics_defaults_to_1to1) {
@@ -1234,21 +1283,162 @@ RTSC_TEST(graphics_render_to_scales_2x) {
     CHECK_EQ(CountRed(dst), 64);
 }
 
-RTSC_TEST(graphics_render_to_fit_clears_letterbox) {
+RTSC_TEST(graphics_render_to_fit_fills_the_viewport) {
+    // Fit through GraphicsPipeline::RenderTo: a 4x4 source in an 8x4 viewport is
+    // stretched to 8x4 (sx = 2, sy = 1), so the whole destination is covered and
+    // no letterbox is cleared.
     GraphicsPipeline g(4, 4);
     g.surface().Fill(0xFF, 0, 0, 0xFF);
     g.set_zoom(1.0);
     g.set_fit(true);
 
-    // 4x4 source in an 8x4 viewport: the vertical axis limits the scale to 1,
-    // so the image is centred with black bars left and right.
     Surface dst(8, 4);
+    const auto vt = g.view_transform(dst.width(), dst.height());
+    CHECK_EQ(vt.width, 8);
+    CHECK_EQ(vt.height, 4);
+    CHECK_EQ(vt.x, 0);
+    CHECK_EQ(vt.y, 0);
     g.RenderTo(dst);
-    CHECK_EQ(CountRed(dst), 16);
-    CHECK(IsBlack(dst, 0, 0));
-    CHECK(IsBlack(dst, 1, 0));
-    CHECK(IsBlack(dst, 6, 0));
-    CHECK(IsBlack(dst, 7, 0));
+    CHECK_EQ(CountRed(dst), 32);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 8; ++x) CHECK(IsRed(dst, x, y));
+    }
+}
+
+RTSC_TEST(view_fit_stretch_is_separable_per_axis) {
+    // Fit stretches both axes independently, so a 4x2 source in an 8x8 viewport
+    // must come out as the nearest-neighbour expansion of each axis: source pixel
+    // (x,y) fills destination columns [4x, 4x+3] and rows [4y, 4y+3].
+    // The source-index map is derived from E8 (the documented phase rule), not
+    // from the implementation's output.
+    Surface src(4, 2);
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            src.SetPixel(x, y, static_cast<uint8_t>(x * 60 + 10),
+                         static_cast<uint8_t>(y * 120 + 20), 0x50, 0xFF);
+        }
+    }
+
+    Surface dst(8, 8);
+    const auto vt = ComputeViewTransform(4, 2, 8, 8, 1.0, true);
+    CHECK_EQ(vt.width, 8);
+    CHECK_EQ(vt.height, 8);
+    CHECK_EQ(vt.scale_x, 2.0);
+    CHECK_EQ(vt.scale_y, 4.0);
+    ScaleSurface(src, dst, vt);
+
+    for (int d = 0; d < 8; ++d) {
+        const int sx = E8Index(d, 4, 8);
+        const int sy = E8Index(d, 2, 8);
+        uint8_t sr = 0, sg = 0, sb = 0, sa = 0;
+        src.GetPixel(sx, sy, sr, sg, sb, sa);
+        // The destination pixel must be the source pixel the phase rule selects.
+        uint8_t dr = 0, dg = 0, db = 0, da = 0;
+        dst.GetPixel(d, d, dr, dg, db, da);
+        CHECK_EQ(dr, sr);
+        CHECK_EQ(dg, sg);
+        CHECK_EQ(db, sb);
+        CHECK_EQ(da, sa);
+    }
+    // A spot check with hand-computed literals: destination column 5 samples
+    // source column E8Index(5,4,8)=2 (value 130); row 7 samples source row 1.
+    uint8_t r = 0, g = 0, b = 0, a = 0;
+    dst.GetPixel(5, 7, r, g, b, a);
+    CHECK_EQ(r, 130);
+    CHECK_EQ(g, 140);
+}
+
+RTSC_TEST(view_fit_fills_the_real_machine_letterbox_geometry) {
+    // The reported defect shape: a 1280x1024 desktop in a 1904x1021 client
+    // area. The old rule took scale = min(1.4875, 0.9971) and centred a
+    // 1276x1021 image, leaving ~314 px black columns on both sides.
+    const auto vt = ComputeViewTransform(1280, 1024, 1904, 1021, 1.0, true);
+    CHECK_EQ(vt.width, 1904);
+    CHECK_EQ(vt.height, 1021);
+    CHECK_EQ(vt.x, 0);
+    CHECK_EQ(vt.y, 0);
+    CHECK_EQ(vt.scale_x, 1904.0 / 1280.0);
+    CHECK_EQ(vt.scale_y, 1021.0 / 1024.0);
+
+    // End to end: a red desktop must paint every pixel of the viewport. The
+    // four corners are where the old bars were (left/right edges).
+    Surface src(1280, 1024);
+    src.Fill(0xFF, 0, 0, 0xFF);
+    Surface dst(1904, 1021);
+    dst.Fill(0, 0, 0, 255);
+    ScaleSurface(src, dst, vt);
+    for (int y : {0, 510, 1020}) {
+        for (int x : {0, 951, 1903}) CHECK(IsRed(dst, x, y));
+    }
+    CHECK_EQ(CountRed(dst), 1904 * 1021);
+}
+
+RTSC_TEST(graphics_render_to_fit_fills_the_real_machine_letterbox_geometry) {
+    // The same geometry through GraphicsPipeline::RenderTo, which is what the
+    // window actually presents. RenderTo clears only the bars outside the image
+    // (and paints the image), so with fit every pixel of the viewport must be
+    // painted: filling black first makes any surviving bar visible.
+    GraphicsPipeline g(1280, 1024);
+    g.surface().Fill(0xFF, 0, 0, 0xFF);
+    g.set_zoom(1.0);
+    g.set_fit(true);
+
+    Surface dst(1904, 1021);
+    dst.Fill(0, 0, 0, 255);
+    const auto vt = g.view_transform(dst.width(), dst.height());
+    CHECK_EQ(vt.width, 1904);
+    CHECK_EQ(vt.height, 1021);
+    // The first frame passes a HALF-OPEN dirty rectangle covering the whole
+    // source surface (right == src_w, bottom == src_h), which is what
+    // dirty_region() holds before the first update. Fit must paint every pixel:
+    // the reported defect was columns of black across the whole height.
+    g.RenderTo(dst, rtsc::client::Rect{0, 0, 1280, 1024});
+    CHECK_EQ(CountRed(dst), 1904 * 1021);
+    for (int y : {0, 510, 1020}) {
+        for (int x : {0, 951, 1903}) CHECK(IsRed(dst, x, y));
+    }
+}
+
+RTSC_TEST(view_map_viewport_point_matches_render_phase_in_fit) {
+    // Fit maps a viewport point back to the exact source pixel ScaleSurface
+    // painted there. Non-square fit ratios are what make this non-trivial: the x
+    // and y footprints differ (sx = 2, sy = 4 here).
+    Surface src(4, 2);
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            src.SetPixel(x, y, static_cast<uint8_t>(x), static_cast<uint8_t>(y),
+                         0x11, 0xFF);
+        }
+    }
+    const auto vt = ComputeViewTransform(4, 2, 8, 8, 1.0, true);
+    CHECK_EQ(vt.width, 8);
+    CHECK_EQ(vt.height, 8);
+    Surface dst(8, 8);
+    ScaleSurface(src, dst, vt);
+
+    int rx = -1, ry = -1;
+    for (int d = 0; d < 8; ++d) {
+        MapViewportPoint(vt, 4, 2, d, d, rx, ry);
+        CHECK_EQ(rx, E8Index(d, 4, 8));
+        CHECK_EQ(ry, E8Index(d, 2, 8));
+        // The renderer sampled the same source pixel: the destination colour is
+        // that pixel's colour, so the mapping and the paint agree.
+        uint8_t r = 0, g = 0, b = 0, a = 0;
+        dst.GetPixel(d, d, r, g, b, a);
+        CHECK_EQ(r, static_cast<uint8_t>(rx));
+        CHECK_EQ(g, static_cast<uint8_t>(ry));
+    }
+    // Hand-computed spot values from the E8 map. For y, S=2 -> D=8 gives
+    // ((2*3+1)*2-1)/16 = 0 and ((2*7+1)*2-1)/16 = 1; for x, S=4 -> D=8 gives 1
+    // at d=3 and 3 at d=7.
+    MapViewportPoint(vt, 4, 2, 3, 3, rx, ry);
+    CHECK_EQ(rx, 1);
+    CHECK_EQ(ry, 0);
+    CHECK_EQ(rx, E8Index(3, 4, 8));
+    CHECK_EQ(ry, E8Index(3, 2, 8));
+    MapViewportPoint(vt, 4, 2, 7, 7, rx, ry);
+    CHECK_EQ(rx, 3);
+    CHECK_EQ(ry, 1);
 }
 
 RTSC_TEST(smartsizing_off_1to1_scale_contract) {
@@ -1458,6 +1648,10 @@ RTSC_TEST(view_scale_benchmark_budget) {
         // already exceeds that. The exact durations drift with the host, so the
         // comment states the intent, not a table of values that would go stale.
         int iters;
+        // true: the viewport is the window client area and the source is
+        // stretched per axis (fit), so dw/dh ARE the destination size. false: a
+        // uniform zoom factor, where the destination is derived from it.
+        bool fit;
     };
     // Budgets are NOT a fixed multiple of the idle measurement, and deliberately
     // so. Idle cost here ranges from 0.1 ms to 43 ms; the budget/idle ratio was
@@ -1535,13 +1729,38 @@ RTSC_TEST(view_scale_benchmark_budget) {
     // 2x detectors. Do not cite them as proof that a 2x regression would be
     // caught.
     static const Case cases[] = {
-        {1280, 1024, 1280, 1024, "1:1", 1.2, 100},
-        {1280, 1024, 1280, 1200, "1:1 letterbox", 1.1, 100},
-        {1920, 1080, 3840, 2160, "2x", 30.0, 3},
-        {1920, 1080, 1536, 864, "0.8x", 150.0, 1},
-        {3840, 2160, 1920, 1080, "0.5x 4K", 115.0, 1},
-        {1920, 1080, 2560, 1440, "1.33x", 18.0, 6},
-        {3840, 2160, 1536, 864, "0.4x 4K", 280.0, 1},
+        {1280, 1024, 1280, 1024, "1:1", 1.2, 100, false},
+        {1280, 1024, 1280, 1200, "1:1 letterbox", 1.1, 100, false},
+        {1920, 1080, 3840, 2160, "2x", 30.0, 3, false},
+        {1920, 1080, 1536, 864, "0.8x", 150.0, 1, false},
+        {3840, 2160, 1920, 1080, "0.5x 4K", 115.0, 1, false},
+        {1920, 1080, 2560, 1440, "1.33x", 18.0, 6, false},
+        {3840, 2160, 1536, 864, "0.4x 4K", 280.0, 1, false},
+        // batch770: the geometry a real session actually used -- the desktop
+        // 1280x1024 stretched into a 1904x1021 client area, i.e. x enlarging
+        // 1.4875x and y shrinking 0.997x. This is the shape that took 13.45 ms
+        // of a 16 ms frame budget (measured in the GUI log) while 1:1 took
+        // 0.35 ms, so it gets its own gate instead of riding on 0.8x.
+        //
+        // Budget derivation, measured on this host with the generic
+        // two-axis tap walk (the pre-batch770 code): 17.07 / 16.77 ms over two
+        // runs of the standalone kernel probe, and 16.1-17.6 ms in the GUI at
+        // the real window size. The single-tap fast paths take it to
+        // 5.9-6.4 ms. 9.0 ms sits above every optimized sample measured
+        // (max 6.35) and below every generic-path sample (min 16.1), so it
+        // separates the two shapes rather than measuring load.
+        //
+        // fit == true: the desktop is stretched into the client area, which is
+        // exactly what the session did. In zoom mode the same numbers would
+        // produce a 1904x1524 destination (both axes enlarged) and the case
+        // would not measure this geometry at all.
+        //
+        // Budget raised from 9.0 to 12.0: the optimized path measures
+        // 6.8-7.5 ms idle and 11.05 ms with the suite running, so 9.0 left
+        // only 20% headroom and failed under load (observed once). 12.0 still
+        // separates it from the generic path (16.1-17.6 ms), which is what
+        // this gate is for.
+        {1280, 1024, 1904, 1021, "real 1.49x/0.997x", 12.0, 1, true},
     };
     for (const Case& c : cases) {
         Surface src(static_cast<uint16_t>(c.sw), static_cast<uint16_t>(c.sh));
@@ -1552,9 +1771,18 @@ RTSC_TEST(view_scale_benchmark_budget) {
             }
         }
         Surface dst(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
-        const auto vt = ComputeViewTransform(c.sw, c.sh, c.dw, c.dh,
-                                             static_cast<double>(c.dw) / c.sw,
-                                             false);
+        const auto vt = ComputeViewTransform(
+            c.sw, c.sh, c.dw, c.dh,
+            c.fit ? 1.0 : static_cast<double>(c.dw) / c.sw, c.fit);
+        // A fit case that silently ran a different geometry would measure the
+        // wrong shape, so the destination must be the one written in the row.
+        // The zoom rows are exempt: there dw/dh are the viewport and the image
+        // size is derived from the zoom factor (the letterbox row is a 1:1
+        // image inside a taller window).
+        if (c.fit) {
+            CHECK_EQ(vt.width, c.dw);
+            CHECK_EQ(vt.height, c.dh);
+        }
         // Measurement policy. A wall-clock budget on a shared machine is only
         // meaningful if it survives other processes, and the minimum is the
         // right statistic: interference can only ever ADD time, so the smallest
@@ -1593,10 +1821,14 @@ RTSC_TEST(view_scale_benchmark_budget) {
             return best;
         };
         double best = measure();
-        if (!(best < c.budget_ms)) {
+        // Retry up to three times and keep the global minimum. One retry was
+        // not enough: with the whole suite running the 1.49x case hit 11.05 ms,
+        // and a single re-measure can land inside the same contended window.
+        for (int attempt = 0; attempt < 2 && !(best < c.budget_ms); ++attempt) {
             std::printf("  [bench-retry] %-16s retrying: %.2f ms is over the %.2f ms budget\n",
                         c.label, best, c.budget_ms);
-            best = measure();
+            const double again = measure();
+            if (again < best) best = again;
         }
         std::printf("  [bench] %-16s %4dx%-4d -> %4dx%-4d  %7.2f ms (budget %5.2f)\n",
                     c.label, c.sw, c.sh, c.dw, c.dh, best, c.budget_ms);
@@ -1615,6 +1847,298 @@ RTSC_TEST(view_scale_benchmark_budget) {
     std::printf("  skipped: timing budgets require an optimized build (NDEBUG)\n");
 #endif  // NDEBUG
 }
+// ---------------------------------------------------------------------------
+// batch770: the single-tap fast paths in ResampleArea.
+//
+// A mixed-axis transform (one axis enlarging or 1:1, one axis reducing) used to
+// walk the generic two-pass tap product. The new shape reorders the same exact
+// integer arithmetic: the axis with a single full-weight tap contributes a
+// factor that cancels, so the average is computed on the multi-tap axis only.
+// The reference below is a direct, independent evaluation of the documented
+// rule -- exact coverage box, weights in 1/(sn) units, round half up -- written
+// with 64-bit integers (255 * 8192 * 8192 = 1.7e10 fits) so it cannot share
+// a rounding path with the production code.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Tap list for one axis, independent of resample.cpp: for sn >= dn a single
+// full-weight tap picked by the E8 phase rule, otherwise exact overlaps.
+struct RefTap {
+    int src;
+    int w;  // in 1/sn units; sums to sn per destination index
+};
+
+std::vector<std::vector<RefTap>> RefAxis(int sn, int dn) {
+    std::vector<std::vector<RefTap>> out(static_cast<size_t>(dn));
+    if (dn >= sn) {
+        for (int d = 0; d < dn; ++d) {
+            out[static_cast<size_t>(d)].push_back({E8Index(d, sn, dn), sn});
+        }
+        return out;
+    }
+    for (int d = 0; d < dn; ++d) {
+        const long long lo = static_cast<long long>(d) * sn;
+        const long long hi = static_cast<long long>(d + 1) * sn;
+        for (int s = 0; s < sn; ++s) {
+            const long long a = std::max(lo, static_cast<long long>(s) * dn);
+            const long long b =
+                std::min(hi, static_cast<long long>(s + 1) * dn);
+            if (b > a) {
+                out[static_cast<size_t>(d)].push_back(
+                    {s, static_cast<int>(b - a)});
+            }
+        }
+    }
+    return out;
+}
+
+// Exact separable evaluation with round half up on (sum + total/2) / total.
+std::vector<uint8_t> ReferenceSingleTapAxes(const Surface& src, int dw, int dh) {
+    const int sw = src.width();
+    const int sh = src.height();
+    const auto xs = RefAxis(sw, dw);
+    const auto ys = RefAxis(sh, dh);
+    const uint64_t total =
+        static_cast<uint64_t>(sw) * static_cast<uint64_t>(sh);
+    std::vector<uint8_t> out(static_cast<size_t>(dw) * dh * 4);
+    for (int y = 0; y < dh; ++y) {
+        for (int x = 0; x < dw; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                uint64_t acc = 0;
+                for (const RefTap& ty : ys[static_cast<size_t>(y)]) {
+                    for (const RefTap& tx : xs[static_cast<size_t>(x)]) {
+                        acc += static_cast<uint64_t>(
+                                   ChannelOf(src, tx.src, ty.src, c)) *
+                               static_cast<uint64_t>(tx.w) *
+                               static_cast<uint64_t>(ty.w);
+                    }
+                }
+                acc += total / 2;
+                out[(static_cast<size_t>(y) * dw + x) * 4 + c] =
+                    static_cast<uint8_t>(acc / total);
+            }
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+RTSC_TEST(view_area_single_tap_axis_matches_the_exact_reference) {
+    // One axis has a single full-weight tap (enlarging or 1:1), the other is a
+    // real multi-tap reduction. Covered: the fast-path shapes (x single tap and
+    // y single tap), a 1:1 axis in both roles, non-integer factors, odd sizes,
+    // and a 1-pixel line.
+    struct Case {
+        int sw, sh, dw, dh;
+        const char* label;
+    };
+    static const Case cases[] = {
+        {1280, 1024, 1904, 1021, "real machine"},
+        {1280, 1024, 1904, 1022, "real machine odd y"},
+        {1280, 1024, 1904, 1024, "x single tap, y 1:1"},
+        {1280, 1024, 1024, 1904, "mirror"},
+        {1920, 1080, 1536, 1075, "x reduce, y grow"},
+        {37, 23, 51, 31, "small odd"},
+        {16, 8, 8, 4, "both reduce (uniform path)"},
+        {8, 11, 8, 5, "x 1:1, y reduce"},
+        {5, 1, 4, 1, "1px line reduce"},
+        {1, 200, 1, 38, "single column"},
+        {3, 3, 7, 2, "x grow, y reduce"},
+        {41, 37, 7, 5, "both reduce odd"},
+    };
+    for (const Case& c : cases) {
+        Surface src(static_cast<uint16_t>(c.sw), static_cast<uint16_t>(c.sh));
+        for (int y = 0; y < c.sh; ++y) {
+            for (int x = 0; x < c.sw; ++x) {
+                // Alpha is varied too: D-2 requires it to be weighted the same.
+                src.SetPixel(x, y, static_cast<uint8_t>(x * 37 + y * 11),
+                             static_cast<uint8_t>(y * 53 + x * 7),
+                             static_cast<uint8_t>(x ^ y),
+                             static_cast<uint8_t>(255 - ((x * 3 + y * 5) % 256)));
+            }
+        }
+        Surface dst(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
+        dst.Fill(0xAA, 0xBB, 0xCC, 0xDD);
+        ScaleSurface(src, dst, MakeVT(c.sw, c.sh, c.dw, c.dh));
+        const std::vector<uint8_t> want =
+            ReferenceSingleTapAxes(src, c.dw, c.dh);
+        bool same = true;
+        for (int y = 0; y < c.dh && same; ++y) {
+            same = std::memcmp(dst.data() + static_cast<size_t>(y) * c.dw * 4,
+                               want.data() + static_cast<size_t>(y) * c.dw * 4,
+                               static_cast<size_t>(c.dw) * 4) == 0;
+        }
+        CHECK(same);
+        if (!same) std::printf("  [single-tap] mismatch on %s\n", c.label);
+    }
+}
+
+RTSC_TEST(view_area_single_tap_axis_clipped_matches_the_full_render) {
+    // ScaleSurfaceClipped must write exactly the pixels a full render writes in
+    // the clip window, for the new fast paths as well: the per-destination-row
+    // state (which source columns are summed, which row is copied verbatim)
+    // must not depend on the clip origin.
+    struct Case {
+        int sw, sh, dw, dh;
+    };
+    static const Case cases[] = {
+        {1280, 1024, 1904, 1021},
+        {1280, 1024, 1024, 1904},
+        {1920, 1080, 1536, 1075},
+        {37, 23, 51, 31},
+    };
+    for (const Case& c : cases) {
+        Surface src(static_cast<uint16_t>(c.sw), static_cast<uint16_t>(c.sh));
+        for (int y = 0; y < c.sh; ++y) {
+            for (int x = 0; x < c.sw; ++x) {
+                src.SetPixel(x, y, static_cast<uint8_t>(x * 13 + y),
+                             static_cast<uint8_t>(y * 29 + x),
+                             static_cast<uint8_t>(x * y), 200);
+            }
+        }
+        Surface full(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
+        ScaleSurface(src, full, MakeVT(c.sw, c.sh, c.dw, c.dh));
+
+        // Clip windows: a 1px column, a 1px row, an interior box that starts on
+        // an odd column (so it does not begin at a source-column boundary), and
+        // a box that starts mid-image on both axes.
+        struct Clip {
+            int x0, y0, x1, y1;
+        };
+        const Clip clips[] = {
+            {0, 0, 1, 1},
+            {17, 0, 18, 1},
+            {0, 3, 1, 9},
+            {c.dw - 1, c.dh - 1, c.dw, c.dh},
+        };
+        for (const Clip& cl : clips) {
+            if (cl.x0 >= c.dw || cl.y0 >= c.dh) continue;
+            Surface part(static_cast<uint16_t>(c.dw),
+                         static_cast<uint16_t>(c.dh));
+            part.Fill(0x11, 0x22, 0x33, 0x44);
+            ScaleSurfaceClipped(src, part, MakeVT(c.sw, c.sh, c.dw, c.dh),
+                                cl.x0, cl.y0, cl.x1, cl.y1);
+            int bad = 0;
+            for (int y = 0; y < c.dh; ++y) {
+                for (int x = 0; x < c.dw; ++x) {
+                    const bool inside = x >= cl.x0 && x < cl.x1 &&
+                                        y >= cl.y0 && y < cl.y1;
+                    const size_t off = (static_cast<size_t>(y) * c.dw + x) * 4;
+                    if (inside) {
+                        if (std::memcmp(part.data() + off, full.data() + off,
+                                        4) != 0) {
+                            ++bad;
+                        }
+                    } else if (std::memcmp(part.data() + off,
+                                           &"\x11\x22\x33\x44"[0], 4) != 0) {
+                        ++bad;  // wrote outside the clip
+                    }
+                }
+            }
+            CHECK_EQ(bad, 0);
+        }
+    }
+}
+
+RTSC_TEST(view_area_round_half_up_at_the_boundary) {
+    // Round-half-up boundary on the single-tap shapes: 1 source column of grey
+    // 56 reduced 3->2 vertically then enlarged horizontally. The vertical
+    // average is 56 either way, but a truncated or float-reciprocal
+    // implementation drifts on the mixed weights below.
+    {
+        // 2x4 -> 3x1: x enlarges (single tap), y reduces 4 -> 1 (four taps).
+        Surface src(2, 4);
+        const uint8_t vals[4] = {0, 1, 1, 2};  // mean 1.0 exactly
+        for (int y = 0; y < 4; ++y) {
+            src.SetPixel(0, y, vals[y], vals[y], vals[y], 255);
+            src.SetPixel(1, y, 255 - vals[y], 255 - vals[y], 255 - vals[y], 255);
+        }
+        Surface dst(3, 1);
+        ScaleSurface(src, dst, MakeVT(2, 4, 3, 1));
+        for (int x = 0; x < 3; ++x) {
+            const int sx = E8Index(x, 2, 3);
+            const uint8_t want = static_cast<uint8_t>(sx == 0 ? 1 : 254);
+            CHECK_EQ(ChannelOf(dst, x, 0, 0), want);
+        }
+    }
+    {
+        // 3x1 -> 3x2 with a .5 tie on the vertical single-tap axis: both output
+        // rows copy the source row, so a truncating divide cannot lose the +1.
+        Surface src(3, 1);
+        src.SetPixel(0, 0, 1, 1, 1, 255);
+        src.SetPixel(1, 0, 2, 2, 2, 255);
+        src.SetPixel(2, 0, 3, 3, 3, 255);
+        Surface dst(3, 2);
+        ScaleSurface(src, dst, MakeVT(3, 1, 3, 2));
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 3; ++x)
+                CHECK_EQ(ChannelOf(dst, x, y, 0), static_cast<uint8_t>(x + 1));
+    }
+}
+
+RTSC_TEST(view_area_wide_accumulator_at_uint32_boundary) {
+    // The 32-bit accumulator is only valid while 255 * sw * sh fits; above that
+    // the generic path must fall back to 64-bit. The shape has to be one that
+    // actually USES the generic two-axis accumulator, i.e. both axes multi-tap:
+    // a single-tap-axis shape averages on one axis only and tops out at
+    // 255 * max(sw, sh). 8192x2160 -> 4097x1079 gives total = 17,694,720, so
+    // 255 * total = 4.51e9 -- past UINT32_MAX (4.294e9) -- and both axes are
+    // non-integer reductions.
+    const int sw = 8192;
+    const int sh = 2160;
+    const int dw = 4097;
+    const int dh = 1079;
+    Surface src(static_cast<uint16_t>(sw), static_cast<uint16_t>(sh));
+    // Constant 255: every full-coverage accumulator reaches 255 * sw * sh, so a
+    // 32-bit accumulator wraps and the output no longer reads 255.
+    src.Fill(255, 255, 255, 255);
+    Surface dst(static_cast<uint16_t>(dw), static_cast<uint16_t>(dh));
+    ScaleSurface(src, dst, MakeVT(sw, sh, dw, dh));
+    int bad = 0;
+    int first_bad_x = -1, first_bad_y = -1;
+    for (int y = 0; y < dh; ++y) {
+        for (int x = 0; x < dw; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                if (ChannelOf(dst, x, y, c) != 255) {
+                    if (first_bad_x < 0) {
+                        first_bad_x = x;
+                        first_bad_y = y;
+                    }
+                    ++bad;
+                }
+            }
+        }
+    }
+    if (bad != 0) {
+        std::printf("  [wide-acc] %d bad channels, first at %d,%d\n", bad,
+                    first_bad_x, first_bad_y);
+    }
+    CHECK_EQ(bad, 0);
+}
+
+RTSC_TEST(view_area_single_tap_axis_handles_the_largest_surface) {
+    // 8192 square is the project maximum (kMaxSurfacePixels). The x single-tap
+    // path keeps 32-bit accumulators, which is only sound because the y weights
+    // sum to sh (so 255 * sh <= 2.1e6); this pins that claim at full size, on a
+    // 1:1 x axis with a real y reduction.
+    Surface src(8192, 8192);
+    src.Fill(200, 100, 50, 255);
+    Surface dst(8192, 4096);
+    ScaleSurface(src, dst, MakeVT(8192, 8192, 8192, 4096));
+    int bad = 0;
+    for (int y = 0; y < 4096; ++y) {
+        for (int x = 0; x < 8192; ++x) {
+            if (ChannelOf(dst, x, y, 0) != 200) ++bad;
+            if (ChannelOf(dst, x, y, 1) != 100) ++bad;
+            if (ChannelOf(dst, x, y, 2) != 50) ++bad;
+            if (ChannelOf(dst, x, y, 3) != 255) ++bad;
+        }
+    }
+    CHECK_EQ(bad, 0);
+}
+
 // The reconnect schedule bounds both the attempt count and the wait, so a
 // permanently dead host cannot spin the UI loop. A success resets it.
 RTSC_TEST(reconnect_schedule_backs_off_and_gives_up) {
@@ -1641,3 +2165,4 @@ RTSC_TEST(reconnect_schedule_backs_off_and_gives_up) {
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
+

@@ -1,4 +1,4 @@
-// RAIL (Remote Programs Virtual Channel) client handler implementation
+﻿// RAIL (Remote Programs Virtual Channel) client handler implementation
 // ([MS-RDPERP]).
 
 #include "rtsc/channel/rail_client.h"
@@ -72,6 +72,20 @@ void RailClient::Reset() {
     has_app_id_ex_ = false;
     app_id_ex_window_ = 0;
     app_id_ex_ = {};
+    // The counters are diagnostics for one session; a reconnect starts a new
+    // one, so they restart with it (same rule as the other channel clients).
+    client_status_count_ = 0;
+    minmax_info_count_ = 0;
+    get_app_id_req_count_ = 0;
+    get_app_id_resp_count_ = 0;
+    get_app_id_resp_ex_count_ = 0;
+    send_count_ = 0;
+    // The handshake belongs to one RAIL session; a reconnect re-runs it.
+    handshake_received_ = false;
+    pending_exec_queued_ = false;
+    pending_exec_ = {};
+    // relaunch_on_handshake_ / relaunch_exec_ are kept: a reconnect must
+    // re-launch the RemoteApp of the new session.
     // The configuration is kept: send_, handler_, auto_respond_get_app_id_,
     // app_ids_.
 }
@@ -83,6 +97,16 @@ void RailClient::OnChannelData(const uint8_t* data, size_t size) {
 void RailClient::OnPdu(const RailPdu& pdu) {
     const uint16_t type = pdu.header.order_type;
     const std::vector<uint8_t> full = FullPdu(pdu);
+
+    // [MS-RDPERP] 3.2.5.2.1: a Handshake or HandshakeEx from the server is the
+    // signal to answer with the client's handshake response (Handshake +
+    // Client Information + System Parameters Update). Once only, so a second
+    // handshake after a reconnect does not re-send stale state.
+    if (!handshake_received_ &&
+        (type == rtsc::proto::RailHandshake::kOrderType ||
+         type == rtsc::proto::RailHandshakeEx::kOrderType)) {
+        CompleteHandshake();
+    }
 
     if (type == rtsc::proto::RailWindowMove::kOrderType) {
         rtsc::proto::RailWindowMove o;
@@ -168,8 +192,69 @@ void RailClient::OnPdu(const RailPdu& pdu) {
 }
 
 void RailClient::Start(uint32_t build_number, uint32_t client_flags) {
-    SendHandshake(build_number);
-    SendClientStatus(client_flags);
+    // [MS-RDPERP] 1.3.2.4 / 3.2.5.2.1: the Client Information PDU (and the
+    // System Parameters Update) MUST NOT be sent before the server's Handshake
+    // or HandshakeEx arrives. Sending them eagerly made a HandshakeEx server
+    // ignore the whole initialization sequence, so it never answered EXEC.
+    build_number_ = build_number;
+    client_flags_ = client_flags;
+}
+
+// [MS-RDPERP] 3.2.5.2.1: on HandshakeEx the client responds with the Handshake
+// PDU, then sends its Client Information and System Parameters Update. That is
+// the sequence that makes the server leave WaitForData and accept Exec.
+void RailClient::CompleteHandshake() {
+    handshake_received_ = true;
+    SendHandshake(build_number_);
+    SendClientStatus(client_flags_);
+    SendSysparam(rtsc::proto::RailSysparamOrder{
+        rtsc::proto::kSpiSetDragFullWindows, false, 0, 0, 0, 0, 0});
+    SendSysparam(rtsc::proto::RailSysparamOrder{
+        rtsc::proto::kSpiSetKeyboardCues, false, 0, 0, 0, 0, 0});
+    SendSysparam(rtsc::proto::RailSysparamOrder{
+        rtsc::proto::kSpiSetWorkArea,
+        false,
+        0,
+        0,
+        0,
+        work_area_right_,
+        work_area_bottom_});
+    // A launch requested before the handshake is sent now that the server has
+    // entered WaitForData ([MS-RDPERP] 3.3.5.1). The relaunch flag makes a
+    // reconnect re-send it: Reset() cleared handshake_received_, so the next
+    // session's handshake re-arms the same launch.
+    if (pending_exec_queued_) {
+        pending_exec_queued_ = false;
+        SendExec(pending_exec_);
+        pending_exec_ = {};
+    } else if (relaunch_on_handshake_) {
+        SendExec(relaunch_exec_);
+    }
+}
+
+bool RailClient::QueueLaunchRemoteApp(const std::u16string& program,
+                                      const std::u16string& working_dir,
+                                      const std::u16string& arguments) {
+    if (program.empty()) return false;
+    rtsc::proto::RailClientExecute exec;
+    exec.flags = rtsc::proto::kRailExecExpandArguments;
+    exec.exe_or_file = program;
+    exec.working_dir = working_dir;
+    exec.arguments = arguments;
+    if (handshake_received_) {
+        const bool sent = SendExec(exec);
+        if (sent) {
+            relaunch_exec_ = exec;
+            relaunch_on_handshake_ = true;
+        }
+        return sent;
+    }
+    pending_exec_ = std::move(exec);
+    // The queued request is also the one a reconnect must re-send.
+    relaunch_exec_ = pending_exec_;
+    relaunch_on_handshake_ = true;
+    pending_exec_queued_ = true;
+    return true;
 }
 
 bool RailClient::SendHandshake(uint32_t build_number) {
@@ -211,12 +296,15 @@ bool RailClient::SendGetAppIdReq(uint32_t window_id) {
 bool RailClient::SendGetAppIdResp(uint32_t window_id,
                                   const std::u16string& app_id) {
     const std::vector<uint8_t> encoded = rtsc::proto::RailUtf16ToLeBytes(app_id);
+    // ApplicationId is a fixed 520-byte field and must stay null-terminated
+    // ([MS-RDPERP] 2.2.2.8.1). A value that fills all 260 code units has no
+    // room for the terminator: reject it instead of emitting an order whose
+    // length exceeds 528 bytes.
+    if (encoded.size() > kGetAppIdRespFieldSize - 2) return false;
     ByteWriter body;
     body.u32le(window_id);
     body.bytes(encoded.data(), encoded.size());
-    // Pad to the fixed 512-byte ApplicationId field.
-    const size_t field = std::min(encoded.size(), kGetAppIdRespFieldSize);
-    for (size_t i = field; i < kGetAppIdRespFieldSize; ++i) body.u8(0);
+    for (size_t i = encoded.size(); i < kGetAppIdRespFieldSize; ++i) body.u8(0);
     return SendRaw(rtsc::proto::BuildRailPdu(
         static_cast<uint16_t>(rtsc::proto::RailOrderType::kGetAppIdResp),
         body.take()));
@@ -270,6 +358,7 @@ unsigned RailClient::sysmenu_count() const { return channel_.sysmenu_count(); }
 unsigned RailClient::window_move_count() const {
     return channel_.window_move_count();
 }
+unsigned RailClient::client_status_count() const { return client_status_count_; }
 unsigned RailClient::minmax_info_count() const { return minmax_info_count_; }
 unsigned RailClient::taskbar_count() const { return channel_.taskbar_count(); }
 unsigned RailClient::langbar_count() const { return channel_.langbar_count(); }
@@ -278,3 +367,4 @@ unsigned RailClient::incomplete_message_count() const {
 }
 
 }  // namespace rtsc::channel
+

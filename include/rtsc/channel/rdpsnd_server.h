@@ -59,6 +59,7 @@ class RdpsndServer {
 
     RdpsndServer(std::unique_ptr<rtsc::audio::AudioCaptureSource> source,
                  SendFn send,
+                 // 0 disables the negotiation deadline (cliprdr convention).
                  std::chrono::milliseconds negotiation_timeout =
                      std::chrono::milliseconds(5000));
     ~RdpsndServer();
@@ -122,8 +123,15 @@ class RdpsndServer {
     unsigned dropped_blocks() const { return dropped_blocks_; }
     size_t in_flight() const { return in_flight_.size(); }
     size_t bytes_sent() const { return bytes_sent_; }
+    // batch797: capture-source health (start refusal / device loss / rejects).
+    // Read from the source when it is polled, so a source that never produced
+    // data still reports why.
+    unsigned capture_start_failed() const { return capture_start_failed_; }
+    unsigned capture_device_lost() const { return capture_device_lost_; }
+    unsigned capture_rejected() const { return capture_rejected_; }
 
  private:
+    bool DeadlineExpired(std::chrono::steady_clock::time_point now) const;
     void OnMessage(const std::vector<uint8_t>& message);
     void OnPdu(const rtsc::proto::SndProlog& prolog,
                const std::vector<uint8_t>& body);
@@ -142,9 +150,11 @@ class RdpsndServer {
                    std::chrono::steady_clock::time_point now);
     static rtsc::proto::SndAudioFormat FormatFromSource(
         const rtsc::audio::PcmFormat& format);
-    // True when the client's format list is usable: non-empty and every
-    // entry is 16-bit PCM with 1..2 channels matching the advertised format.
-    bool AcceptableFormats(const rtsc::proto::SndServerFormats& formats) const;
+    // True when the client's format list contains a usable entry (16-bit PCM,
+    // 1..2 channels, matching the advertised format); `format_no` receives
+    // that entry's index in the client's list (Wave2.wFormatNo).
+    bool AcceptableFormats(const rtsc::proto::SndServerFormats& formats,
+                          uint16_t& format_no) const;
 
     std::unique_ptr<rtsc::audio::AudioCaptureSource> source_;
     SendFn send_;
@@ -159,6 +169,11 @@ class RdpsndServer {
     // The single format this server advertised; the client's answer must be a
     // subset of it.
     rtsc::proto::SndAudioFormat advertised_format_;
+    // Index in the client's Client Audio Formats PDU of the entry that matches
+    // advertised_format_; Wave2.wFormatNo must carry this index ([MS-RDPEA]
+    // 2.2.3.10), not a hardcoded 0 (the client list may start with formats the
+    // server cannot produce).
+    uint16_t client_format_no_ = 0;
 
     // The block number assigned to the next Wave2, starting at 1 and wrapping
     // through 255 to 0 (design 7.2). With a window of 8 blocks the wrap can
@@ -178,6 +193,10 @@ class RdpsndServer {
     unsigned quality_mode_timeout_count_ = 0;
     unsigned training_sent_count_ = 0;
     unsigned training_confirm_count_ = 0;
+    // Fields of the Training PDU awaiting its confirm; the echo must match
+    // ([MS-RDPEA] 3.3.5.1.1.5).
+    uint16_t training_time_stamp_ = 0;
+    uint16_t training_pack_size_ = 0;
     unsigned wave2_count_ = 0;
     unsigned wave_confirm_count_ = 0;
     unsigned close_sent_count_ = 0;
@@ -185,6 +204,10 @@ class RdpsndServer {
     unsigned out_of_order_count_ = 0;
     unsigned dropped_blocks_ = 0;
     size_t bytes_sent_ = 0;
+    // batch797: capture-source health, last snapshot taken in Start()/Poll().
+    unsigned capture_start_failed_ = 0;
+    unsigned capture_device_lost_ = 0;
+    unsigned capture_rejected_ = 0;
 };
 
 }  // namespace rtsc::channel

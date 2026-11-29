@@ -53,7 +53,7 @@ class RdpdrClient {
     // DEVICE_ANNOUNCE (e.g. "C:" for a drive, "COM1" for a serial port);
     // `local_root` is the local directory a drive maps to (e.g. "C:\\") and is
     // unused for serial devices.
-    enum class DeviceType { kDrive = 0, kSerial = 1, kPrinter = 2 };
+    enum class DeviceType { kDrive = 0, kSerial = 1, kPrinter = 2, kAudioInput = 3 };
     struct Device {
         uint32_t device_id = 0;
         std::string dos_name;
@@ -76,13 +76,20 @@ class RdpdrClient {
     ~RdpdrClient();
 
     // Enables smart card redirection ([MS-RDPESC] 3.1.4). `backend` must
-    // outlive this handler (rtsc_gui owns it for the whole session). Passing
-    // nullptr disables the feature and the SCARD device is not announced.
+    // outlive this handler (rtsc_gui owns it for the whole session).
     //
-    // Must be called before the first inbound message: the device list is sent
-    // when the server confirms the client id, and [MS-RDPEFS] 2.2.2.9 has no
-    // "add device later" form for a device that was never announced.
+    // Before the handshake reaches the device list the SCARD device rides the
+    // regular DEVICE_LIST_ANNOUNCE. After the session is ready the switch takes
+    // effect immediately: the SCARD device is announced on its own
+    // ([MS-RDPEFS] 2.2.3.1 DEVICE_ANNOUNCE), so the View-menu toggle really
+    // turns redirection on instead of only changing a check mark.
     void EnableSmartCard(::rtsc::smartcard::ISmartCardBackend* backend);
+    // Stops smart card redirection. When the SCARD device was already
+    // announced it is removed from the server's view in the same call, so the
+    // remote session stops seeing a device that no longer answers.
+    void DisableSmartCard();
+    // True while a smart card backend is installed.
+    bool smartcard_enabled() const { return scard_ != nullptr; }
 
     // Enables serial port redirection. Serial devices configured in `devices`
     // are announced with RDPDR_DTYP_SERIAL and their I/O is routed to
@@ -155,6 +162,9 @@ class RdpdrClient {
     }
     unsigned device_reply_count() const { return device_reply_count_; }
     unsigned device_remove_count() const { return device_remove_count_; }
+    // SCARD devices announced after the session was already up (the View-menu
+    // toggle path), as opposed to the ones in the initial DEVICE_LIST_ANNOUNCE.
+    unsigned device_announce_count() const { return device_announce_count_; }
     unsigned create_count() const { return create_count_; }
     unsigned read_count() const { return read_count_; }
     unsigned write_count() const { return write_count_; }
@@ -170,11 +180,29 @@ class RdpdrClient {
     unsigned serial_io_count() const { return serial_io_count_; }
     // Handles currently open on serial devices.
     size_t open_serial_count() const { return serial_handles_.size(); }
+    // File handles currently open on drive devices. [MS-RDPEFS] 3.3.5.1.2:
+    // a repeated Server Announce means the sequence was reset and every such
+    // reference must be released, so this count is the observable proof that
+    // the reset closed them.
+    size_t open_file_count() const { return open_files_.size(); }
     // Printer WRITE operations served through the printer backend.
     unsigned printer_io_count() const { return printer_io_count_; }
     // Print jobs currently open.
     size_t open_printer_count() const { return printer_handles_.size(); }
     unsigned control_count() const { return control_count_; }
+    // batch460: IRP_MJ_DEVICE_CONTROL triage. control_count_ alone mixes printer,
+    // serial and unknown-device IOCTLs, so a session where every printer control
+    // got an empty SUCCESS (the normal XPS capability probe) looks identical to
+    // one where the same request was answered NOT_SUPPORTED. These counters
+    // separate the three outcomes per device class.
+    unsigned printer_control_count() const { return printer_control_count_; }
+    unsigned serial_control_count() const { return serial_control_count_; }
+    unsigned unknown_control_count() const { return unknown_control_count_; }
+    // batch461: static-channel reassembly framing errors (a second FIRST while a
+    // message is open, a changed declared length, a LAST whose payload sum does
+    // not match). The failure path used to return silently, so a peer that
+    // desynchronised the chunk stream dropped every rdpdr PDU with no trace.
+    unsigned reassembly_fail_count() const { return reassembly_fail_count_; }
     // SCARD_IOCTL_* requests answered through the smart card backend.
     unsigned smartcard_count() const { return smartcard_count_; }
     // Requests whose decoded packet or IOCTL was rejected (fail closed).
@@ -188,6 +216,17 @@ class RdpdrClient {
     // Such devices are recorded here and never served an I/O request.
     unsigned device_root_invalid_count() const {
         return device_root_invalid_count_;
+    }
+
+    // Device announcements the server refused, one (device_id, result_code)
+    // entry per rejected device. [MS-RDPEFS] 2.2.2.1: result_code is 0 on
+    // success (STATUS_DEVICE_REDIRECTION_OK) and a Windows NTSTATUS style
+    // error otherwise (e.g. the drive is already in use). Consuming the list
+    // clears it, so the GUI can report each refusal exactly once.
+    std::vector<std::pair<uint32_t, uint32_t>> TakeRejectedDeviceReports() {
+        std::vector<std::pair<uint32_t, uint32_t>> out;
+        out.swap(rejected_device_reports_);
+        return out;
     }
 
  private:
@@ -249,7 +288,7 @@ class RdpdrClient {
                               uint32_t device_id) const;
     // Applies a deferred rename/delete recorded by OnSetInformation and drops
     // the handle's path entry. Must run after the file itself is closed.
-    void ApplyPendingFileOperation(uint32_t file_id);
+    bool ApplyPendingFileOperation(uint32_t file_id);
 
     void SendRaw(const std::vector<uint8_t>& pdu);
     void SendIoCompletion(const proto::RdpdrDeviceIoRequest& request,
@@ -290,6 +329,9 @@ class RdpdrClient {
 
     bool user_logged_on_ = false;
     std::map<uint32_t, uint32_t> device_replies_;
+    // Announcements the server refused (result_code != 0), drained once by
+    // TakeRejectedDeviceReports().
+    std::vector<std::pair<uint32_t, uint32_t>> rejected_device_reports_;
     std::map<uint32_t, uint32_t> open_files_;
     // Per-handle write permission derived from DR_CREATE_REQ.DesiredAccess.
     std::map<uint32_t, bool> file_writable_;
@@ -331,6 +373,7 @@ class RdpdrClient {
     unsigned device_list_announce_count_ = 0;
     unsigned device_reply_count_ = 0;
     unsigned device_remove_count_ = 0;
+    unsigned device_announce_count_ = 0;
     unsigned create_count_ = 0;
     unsigned read_count_ = 0;
     unsigned write_count_ = 0;
@@ -345,6 +388,12 @@ class RdpdrClient {
     unsigned serial_io_count_ = 0;
     unsigned printer_io_count_ = 0;
     unsigned control_count_ = 0;
+    // batch460: per-device-class IRP_MJ_DEVICE_CONTROL triage (see the
+    // accessors above). Monotonic, accumulated in OnControl.
+    unsigned printer_control_count_ = 0;
+    unsigned serial_control_count_ = 0;
+    unsigned unknown_control_count_ = 0;
+    unsigned reassembly_fail_count_ = 0;
     unsigned smartcard_count_ = 0;
     unsigned smartcard_reject_count_ = 0;
     std::string last_scard_ioctl_name_;

@@ -1,4 +1,4 @@
-﻿#include "rtsc/proto/connect_machine.h"
+#include "rtsc/proto/connect_machine.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -27,11 +27,46 @@ constexpr uint16_t kScMcsMsgChannel = 0x0C04;
 // understands the Monitor Layout PDU (2.2.12.1).
 constexpr uint16_t kRnsUdCsSupportMonitorLayoutPdu = 0x0040;
 
+// RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL ([MS-RDPBCGR] 2.2.1.3.2 / [MS-RDPEGFX]
+// 1.5.1): the client supports the RDPGFX dynamic virtual channel. Without it
+// the server sends no RDPGFX traffic at all.
+constexpr uint16_t kRnsUdCsSupportDynvcGfxProtocol = 0x0100;
+
+// RNS_UD_CS_VALID_CONNECTION_TYPE ([MS-RDPBCGR] 2.2.1.3.2): without this flag
+// the connectionType field is not valid data, so the server ignores it. Set it
+// together with a connection type so the server tunes its performance flags to
+// the actual link (a LAN hint lets the server keep animations and full window
+// drag instead of forcing the low-bandwidth set).
+constexpr uint16_t kRnsUdCsValidConnectionType = 0x0020;
+
+// CONNECTION_TYPE_LAN ([MS-RDPBCGR] 2.2.1.3.2): 10 Mbps or higher. The
+// performanceFlags in the Extended Info Packet are already the full-quality
+// set; the LAN hint stops the server from re-deriving a reduced set when it
+// believes the link is slow.
+constexpr uint8_t kConnectionTypeLan = 0x06;
+
 constexpr uint16_t kSasSequenceDel = 0xAA03;
 constexpr uint16_t kPostBeta2ColorDepth = 0xCA01;
 
 // CHANNEL_OPTION_INITIALIZED | ENCRYPT_RDP | COMPRESS_RDP | SHOW_PROTOCOL
 constexpr uint32_t kDefaultChannelOptions = 0xC0A00000;
+
+// RDP_NEG_RSP.selectedProtocol is one of the identifiers in
+// [MS-RDPBCGR] 2.2.1.2.1 (a single flag, never a combination), and the server
+// may only pick a value the client advertised. PROTOCOL_RDP (0) is advertised
+// by sending requestedProtocols == 0, so a non-zero request excludes it:
+// accepting it would silently downgrade to Standard RDP Security.
+bool SelectableProtocol(uint32_t selected, uint32_t requested) {
+    switch (selected) {
+        case kProtocolRdp: return requested == 0;
+        case kProtocolSsl: return (requested & kProtocolSsl) != 0;
+        case kProtocolHybrid: return (requested & kProtocolHybrid) != 0;
+        case kProtocolRdstls: return (requested & kProtocolRdstls) != 0;
+        case kProtocolHybridEx: return (requested & kProtocolHybridEx) != 0;
+        case kProtocolRdsaad: return (requested & kProtocolRdsaad) != 0;
+        default: return false;
+    }
+}
 
 void WriteFixedUtf16(ByteWriter& w, const std::string& utf8, size_t units) {
     size_t written = 0;
@@ -77,7 +112,14 @@ std::vector<uint8_t> BuildClientCoreData(const ConnectMachine::Config& c,
         static_cast<uint16_t>(c.early_capability_flags |
                               (c.support_monitor_layout_pdu
                                    ? kRnsUdCsSupportMonitorLayoutPdu
-                                   : 0));
+                                   : 0) |
+                              (c.support_dynvc_gfx_protocol
+                                   ? kRnsUdCsSupportDynvcGfxProtocol
+                                   : 0) |
+                              // The connectionType field below is only valid
+                              // with this flag ([MS-RDPBCGR] 2.2.1.3.2); the
+                              // server otherwise ignores it entirely.
+                              kRnsUdCsValidConnectionType);
 
     ByteWriter body;
     body.u32le(0x00080004);  // version: RDP 5.0
@@ -99,7 +141,13 @@ std::vector<uint8_t> BuildClientCoreData(const ConnectMachine::Config& c,
     body.u16le(c.supported_color_depths);
     body.u16le(early_capability_flags);
     WriteFixedUtf16(body, std::string(), 32);  // clientDigProductId, 64 bytes
-    body.u8(static_cast<uint8_t>(c.connection_type));
+    // connectionType is only meaningful with RNS_UD_CS_VALID_CONNECTION_TYPE
+    // (set above). Prefer the caller's value when valid; otherwise report LAN,
+    // which matches the full-quality performanceFlags sent in the Extended
+    // Info Packet (a slow-link hint would fight them).
+    body.u8(c.connection_type != 0
+                ? static_cast<uint8_t>(c.connection_type)
+                : kConnectionTypeLan);
     body.u8(0);  // pad1octet
     body.u32le(selected_protocol);
 
@@ -198,6 +246,16 @@ ConnectStep ConnectMachine::Step(ConnectPhase next) {
 }
 
 ConnectStep ConnectMachine::Start() {
+    // [MS-RDPBCGR] 2.2.1.2.1 defines the requestedProtocols identifiers. Unknown
+    // bits are a local configuration error: never put them on the wire.
+    constexpr uint32_t kKnownProtocolFlags =
+        kProtocolSsl | kProtocolHybrid | kProtocolRdstls | kProtocolHybridEx |
+        kProtocolRdsaad;
+    if ((config_.requested_protocols & ~kKnownProtocolFlags) != 0) {
+        Fail("requested_protocols contains unknown protocol flags");
+        return ConnectStep{};
+    }
+
     X224ConnectionRequest crq;
     crq.cookie = config_.cookie;
     crq.include_neg_req = true;
@@ -239,12 +297,22 @@ ConnectStep ConnectMachine::SendChannelJoin() {
             // local timezone; wiring the real local timezone is future work.
             auto& ext = pdu.info.extended_info;
             ext.client_address_family = TsExtendedInfoPacket::kAfInet;
-            ext.has_time_zone = true;
+            // A zero TS_TIME_ZONE_PDU (the old default) places the session on
+            // UTC; a client that knows its own zone must report it, or every
+            // timestamp the server logs/derives is off by the local offset.
+            // PopulateFromLocal returns false when the platform cannot report
+            // the zone; then the field stays unset and the block simply omits
+            // it (the chain rule allows a missing optional field).
+            if (ext.time_zone.PopulateFromLocal()) {
+                ext.has_time_zone = true;
+            }
             ext.has_session_id = true;
             ext.session_id = 0;
             ext.has_performance_flags = true;
-            ext.performance_flags = perf::kEnableFontSmoothing |
-                                    perf::kEnableDesktopComposition;
+            ext.performance_flags = config_.performance_flags_override != 0
+                                       ? config_.performance_flags_override
+                                       : (perf::kEnableFontSmoothing |
+                                          perf::kEnableDesktopComposition);
             // Auto-reconnect ([MS-RDPBCGR] 2.2.1.11.1.1.1): the cookie comes
             // from the previous session's Save Session Info PDU. The extended
             // block is chained, so all earlier fields above are already set.
@@ -260,6 +328,10 @@ ConnectStep ConnectMachine::SendChannelJoin() {
         // "rail" static virtual channel in the Client Network Data.
         if (AdvertisesChannel(config_, kRailChannelName)) {
             pdu.info.flags |= info::kRail;
+            // [MS-RDPERP] 3.2.5.1.3: a RAIL client that supports Enhanced
+            // RemoteApp MUST set INFO_HIDEF_RAIL_SUPPORTED, otherwise the server
+            // MUST NOT enable that mode and never creates the RemoteApp window.
+            pdu.info.flags |= info::kHidefRailSupported;
         }
         if (credentials_.autologon) pdu.info.flags |= info::kAutoLogon;
         pdu.info.domain = credentials_.domain;
@@ -269,6 +341,12 @@ ConnectStep ConnectMachine::SendChannelJoin() {
         pdu.info.working_dir = credentials_.working_dir;
 
         const auto user_data = pdu.build();
+        if (user_data.empty()) {
+            // A credential field exceeded its u16 length; the PDU would be
+            // corrupt, so report the misconfiguration instead of sending it.
+            Fail("client info field exceeds the u16 wire length");
+            return ConnectStep{};
+        }
         s.output = McsSendData::build_request(state_.user_channel_id,
                                               state_.io_channel_id, user_data);
         s.needs_input = true;
@@ -304,9 +382,25 @@ ConnectStep ConnectMachine::OnData(const uint8_t* data, size_t size) {
                 return s;
             }
             if (ccf.neg_data.kind == RdpNegData::Kind::kResponse) {
-                state_.negotiated_protocol = ccf.neg_data.response.selected_protocol;
+                const uint32_t selected =
+                    ccf.neg_data.response.selected_protocol;
+                if (!SelectableProtocol(selected, config_.requested_protocols)) {
+                    Fail("server selected a security protocol the client did "
+                         "not request");
+                    s.needs_input = false;
+                    return s;
+                }
+                state_.negotiated_protocol = selected;
             } else {
-                // No rdpNegData at all: the server selected standard RDP security.
+                // No rdpNegData at all: the server selected standard RDP
+                // security. That is only valid when the client advertised it
+                // (requestedProtocols == 0); otherwise it is a downgrade.
+                if (config_.requested_protocols != kProtocolRdp) {
+                    Fail("server implicitly selected standard RDP security, "
+                         "which the client did not request");
+                    s.needs_input = false;
+                    return s;
+                }
                 state_.negotiated_protocol = kProtocolRdp;
             }
             if (state_.negotiated_protocol == kProtocolRdp) {
@@ -559,3 +653,6 @@ bool ApplyClientColorDepth(int bpp, uint16_t& high_color_depth,
 }
 
 }  // namespace rtsc::proto
+
+
+

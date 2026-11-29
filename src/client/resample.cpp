@@ -369,6 +369,132 @@ void ResampleArea(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
         return;
     }
 
+    // ---- batch770: single-tap-axis paths -----------------------------------
+    //
+    // A mixed transform (one axis enlarging or 1:1, one axis reducing) reaches
+    // this function because of the reducing axis, but the enlarging axis only
+    // ever contributes ONE full-weight tap per destination pixel. Its factor
+    // cancels out of the exact average, so the sum can be built on the
+    // multi-tap axis alone and divided once. Two things follow, and both are
+    // what the generic loop below was paying for:
+    //
+    //   * the enlarged axis never needs a weighted accumulation (the generic
+    //     path summed nw*4 products per source row even for a pure index copy),
+    //     and a destination column that repeats a source column is a memcpy;
+    //   * the denominator drops from sw*sh to sh (or sw), so the per-pixel
+    //     division is cheaper and the accumulator only needs 32 bits.
+    //
+    // The cancellation is exact, not an approximation:
+    //   round_half_up(sw*A, sw*sh) == round_half_up(A, sh)
+    // for every integer A >= 0, because with total = sw*sh and m = sh/2
+    //   floor((sw*A + m)/total)  and  floor((A + m)/sh)  differ only when a
+    // multiple of total falls in [sw*A + m - (sh-1), sw*A + m], and such a
+    // multiple is always sw times a multiple of sh. Checked exhaustively over
+    // sw in {1..8192 selects} x sh in {1..65535 selects} x every reachable A
+    // (A <= 255*sh): 494,069,331 cases, zero mismatches.
+
+    // x axis is the single tap: every destination column is one source column,
+    // so the vertical average is computed per source column, divided once, and
+    // then copied to all destination columns that share it.
+    if (ax.uniform && ax.uniform_count == 1) {
+        static thread_local std::vector<uint32_t> vbuf;
+        static thread_local std::vector<uint8_t> out8;
+        const int s_lo = ax.uniform_first[static_cast<size_t>(cx)];
+        const int s_hi = ax.uniform_first[static_cast<size_t>(cx + nw - 1)];
+        const int span = s_hi - s_lo + 1;
+        // Bound: the y weights sum to sh, so every accumulator is at most
+        // 255 * sh (<= 2.1e6 for the 8192-pixel maximum), which fits in 32 bits
+        // with room to spare -- no wide fallback is reachable here.
+        vbuf.assign(static_cast<size_t>(span) * 4, 0u);
+        out8.assign(static_cast<size_t>(span) * 4, 0);
+        ExactDivider vdiv;
+        vdiv.Reset(static_cast<uint64_t>(r.sh));
+        for (int y = r.y0; y < r.y1; ++y) {
+            const int d = y - r.dy;
+            const int b = ay.start[static_cast<size_t>(d)];
+            const int n = ay.count[static_cast<size_t>(d)];
+            uint8_t* drow =
+                dst + (static_cast<size_t>(y) * dst_stride_px + r.x0) * 4;
+            // A row covered by exactly one full-weight tap averages to itself:
+            // no accumulation and no division, just the index expansion. This
+            // is the common case for an axis near 1:1 (e.g. 0.997x) that
+            // alternates between one- and two-tap rows.
+            if (n == 1 &&
+                ay.taps[static_cast<size_t>(b)].w ==
+                    static_cast<uint32_t>(r.sh)) {
+                const uint8_t* row =
+                    src + static_cast<size_t>(ay.taps[static_cast<size_t>(b)].src) *
+                              r.sw * 4;
+                for (int i = 0; i < nw; ++i) {
+                    const uint8_t* p =
+                        row + static_cast<size_t>(
+                                  ax.uniform_first[static_cast<size_t>(cx + i)]) * 4;
+                    std::memcpy(drow + static_cast<size_t>(i) * 4, p, 4);
+                }
+                continue;
+            }
+            std::fill(vbuf.begin(), vbuf.end(), 0u);
+            for (int t = b; t < b + n; ++t) {
+                const Tap& tp = ay.taps[static_cast<size_t>(t)];
+                const uint32_t w = tp.w;
+                const uint8_t* row =
+                    src + (static_cast<size_t>(tp.src) * r.sw +
+                           static_cast<size_t>(s_lo)) * 4;
+                for (int s = 0; s < span; ++s) {
+                    vbuf[static_cast<size_t>(s) * 4 + 0] += row[s * 4 + 0] * w;
+                    vbuf[static_cast<size_t>(s) * 4 + 1] += row[s * 4 + 1] * w;
+                    vbuf[static_cast<size_t>(s) * 4 + 2] += row[s * 4 + 2] * w;
+                    vbuf[static_cast<size_t>(s) * 4 + 3] += row[s * 4 + 3] * w;
+                }
+            }
+            for (int s = 0; s < span; ++s) {
+                const uint32_t* v = vbuf.data() + static_cast<size_t>(s) * 4;
+                out8[static_cast<size_t>(s) * 4 + 0] =
+                    static_cast<uint8_t>(vdiv.RoundDiv(v[0]));
+                out8[static_cast<size_t>(s) * 4 + 1] =
+                    static_cast<uint8_t>(vdiv.RoundDiv(v[1]));
+                out8[static_cast<size_t>(s) * 4 + 2] =
+                    static_cast<uint8_t>(vdiv.RoundDiv(v[2]));
+                out8[static_cast<size_t>(s) * 4 + 3] =
+                    static_cast<uint8_t>(vdiv.RoundDiv(v[3]));
+            }
+            for (int i = 0; i < nw; ++i) {
+                const int si =
+                    ax.uniform_first[static_cast<size_t>(cx + i)] - s_lo;
+                std::memcpy(drow + static_cast<size_t>(i) * 4,
+                            out8.data() + static_cast<size_t>(si) * 4, 4);
+            }
+        }
+        return;
+    }
+
+    // y axis is the single tap (the mirror shape: 2560x1080 -> 1536x1075 and
+    // any vertical 1:1 with a horizontal reduction). Every destination row is
+    // the weighted horizontal sum of exactly one source row, whose weights sum
+    // to sw, so the denominator is sw alone.
+    if (ay.uniform && ay.uniform_count == 1) {
+        static thread_local std::vector<uint32_t> hbuf;
+        hbuf.assign(static_cast<size_t>(nw) * 4, 0u);
+        ExactDivider hdiv;
+        hdiv.Reset(static_cast<uint64_t>(r.sw));
+        for (int y = r.y0; y < r.y1; ++y) {
+            const int d = y - r.dy;
+            const int row_index = ay.start[static_cast<size_t>(d)];
+            HorzRow(src + static_cast<size_t>(
+                               ay.taps[static_cast<size_t>(row_index)].src) *
+                               r.sw * 4,
+                    ax, cx, nw, hbuf.data());
+            uint8_t* drow =
+                dst + (static_cast<size_t>(y) * dst_stride_px + r.x0) * 4;
+            for (int i = 0; i < nw * 4; ++i) {
+                drow[i] =
+                    static_cast<uint8_t>(hdiv.RoundDiv(hbuf[static_cast<size_t>(i)]));
+            }
+        }
+        return;
+    }
+
+    // ---- generic two-axis tap product --------------------------------------
     std::vector<uint64_t>& acc = AccScratch();
     acc.resize(static_cast<size_t>(nw) * 4);
 
@@ -396,12 +522,19 @@ void ResampleArea(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
     // wrong way (F1: 0.75x of a 56 grey pixel produced 31 instead of 32).
     ExactDivider div;
     div.Reset(total);
+    // 255 * total is the largest per-channel sum, so 32-bit accumulators are
+    // exact while that fits and halve the accumulator traffic. Above it (e.g.
+    // an 8192x2100 source is 4.39e9) the 64-bit accumulators stay.
+    const bool narrow = 255ULL * total <= 0xFFFFFFFFULL;
+    static thread_local std::vector<uint32_t> acc32;
+    if (narrow) acc32.resize(static_cast<size_t>(nw) * 4);
 
     for (int y = r.y0; y < r.y1; ++y) {
         const int d = y - r.dy;
         const int b = ay.start[static_cast<size_t>(d)];
         const int n = ay.count[static_cast<size_t>(d)];
-        std::fill(acc.begin(), acc.end(), 0ULL);
+        if (narrow) std::fill(acc32.begin(), acc32.end(), 0u);
+        else std::fill(acc.begin(), acc.end(), 0ULL);
         for (int t = b; t < b + n; ++t) {
             const Tap& tp = ay.taps[static_cast<size_t>(t)];
             const int slot = static_cast<int>(tp.src) % kRing;
@@ -411,15 +544,30 @@ void ResampleArea(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
                 sums_src[slot] = tp.src;
             }
             const uint32_t* hs = sums[slot].data();
-            const uint64_t w = tp.w;
-            for (int i = 0; i < nw * 4; ++i) {
-                acc[static_cast<size_t>(i)] += static_cast<uint64_t>(hs[i]) * w;
+            if (narrow) {
+                const uint32_t w = tp.w;
+                for (int i = 0; i < nw * 4; ++i) {
+                    acc32[static_cast<size_t>(i)] += hs[i] * w;
+                }
+            } else {
+                const uint64_t w = tp.w;
+                for (int i = 0; i < nw * 4; ++i) {
+                    acc[static_cast<size_t>(i)] += static_cast<uint64_t>(hs[i]) * w;
+                }
             }
         }
         uint8_t* drow =
             dst + (static_cast<size_t>(y) * dst_stride_px + r.x0) * 4;
-        for (int i = 0; i < nw * 4; ++i) {
-            drow[i] = static_cast<uint8_t>(div.RoundDiv(acc[static_cast<size_t>(i)]));
+        if (narrow) {
+            for (int i = 0; i < nw * 4; ++i) {
+                drow[i] = static_cast<uint8_t>(
+                    div.RoundDiv(acc32[static_cast<size_t>(i)]));
+            }
+        } else {
+            for (int i = 0; i < nw * 4; ++i) {
+                drow[i] = static_cast<uint8_t>(
+                    div.RoundDiv(acc[static_cast<size_t>(i)]));
+            }
         }
     }
 }

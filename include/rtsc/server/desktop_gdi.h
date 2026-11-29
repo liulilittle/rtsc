@@ -22,6 +22,17 @@
 
 namespace rtsc::server {
 
+// Converts one 32bpp BI_RGB DIB (top-down, B,G,R,A in memory order) into the
+// server's RGBA8888 layout: R at the lowest address, alpha forced opaque. A
+// BI_RGB DIB leaves the high byte undefined, so a zero alpha would render as
+// transparent in a 32bpp client.
+//
+// Exposed as a pure function so the byte-order contract is testable without
+// capturing the live screen: feeding it known bytes gives known output, and the
+// capture path below uses the same code, so the test cannot pass while the
+// production conversion is wrong.
+void Dib32ToRgba(const uint8_t* src, uint8_t* dst, size_t pixel_count);
+
 // Creates a GDI desktop capture source.
 //
 //   monitor_index  -1 (default) captures the whole virtual desktop (every

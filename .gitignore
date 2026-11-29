@@ -19,9 +19,16 @@ CMakeFiles/
 # Backups
 /.opencode/backups/
 
+# CTest scratch output written by a ctest run from the repository root
+/Testing/
+
 # Temp / logs
 *.log
 *.tmp
+
+# Python bytecode (generated, never tracked)
+__pycache__/
+*.py[cod]
 
 # IDE / OS
 .vs/

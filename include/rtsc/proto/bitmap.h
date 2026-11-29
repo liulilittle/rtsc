@@ -37,6 +37,13 @@ struct BitmapCompressedHeader {
                         BitmapCompressedHeader& out);
 };
 
+// Upper bound on the pixels one compressed bitmap may expand to (8192 x 8192,
+// the project's maximum desktop). The decoders reject larger dimensions
+// before allocating anything, so a few compressed bytes cannot force a
+// multi-gigabyte buffer. Callers that know a smaller target surface should
+// impose their own tighter bound first.
+inline constexpr uint64_t kMaxBitmapPixels = 8192ull * 8192ull;
+
 // A decoded bitmap: RGBA8888, top-down, row-major, 4 bytes per pixel.
 struct DecodedBitmap {
     uint16_t width = 0;
@@ -62,5 +69,16 @@ Status DecodeRleBitmap(const uint8_t* data, size_t size, uint16_t width,
                        uint16_t height, uint16_t bits_per_pixel,
                        DecodedBitmap& out,
                        const std::vector<uint8_t>* palette = nullptr);
+
+// Scales a 5-bit channel to 8 bits by bit replication (the T.128 / FreeRDP
+// Scale5 form). Shared by bitmap and pointer decoders so both use one scale.
+inline uint8_t Scale5(uint8_t v) {
+    return static_cast<uint8_t>((v << 3) | (v >> 2));
+}
+
+// Scales a 6-bit channel to 8 bits by bit replication (Scale6).
+inline uint8_t Scale6(uint8_t v) {
+    return static_cast<uint8_t>((v << 2) | (v >> 4));
+}
 
 }  // namespace rtsc::proto

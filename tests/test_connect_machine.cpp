@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rtsc/proto/byte_order.h"
+#include "rtsc/proto/capabilities.h"
 #include "rtsc/proto/client_info.h"
 #include "rtsc/proto/connect_machine.h"
 #include "rtsc/proto/mcs.h"
@@ -131,6 +132,32 @@ RTSC_TEST(machine_start_includes_cookie_and_neg_req) {
     CHECK(text.find(std::string("\x01\x00\x08\x00", 4)) != std::string::npos);
 }
 
+// A client must advertise only identifiers defined by [MS-RDPBCGR]
+// 2.2.1.2.1; an unknown bit (0x20) is a local configuration error and must not
+// be sent to the server.
+RTSC_TEST(machine_rejects_unknown_requested_protocol_bits) {
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.requested_protocols = kProtocolSsl | 0x20;
+    ConnectMachine m(cfg, MakeCredentials());
+    const auto step = m.Start();
+    CHECK(m.failed());
+    CHECK(step.output.empty());
+    CHECK(!step.needs_input);
+    CHECK(m.state().phase == ConnectPhase::kFailed);
+}
+
+// Every defined identifier stays acceptable (no over-strict mask).
+RTSC_TEST(machine_accepts_all_known_requested_protocol_bits) {
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.requested_protocols = kProtocolSsl | kProtocolHybrid | kProtocolRdstls |
+                              kProtocolHybridEx | kProtocolRdsaad;
+    ConnectMachine m(cfg, MakeCredentials());
+    const auto step = m.Start();
+    CHECK(!m.failed());
+    CHECK(!step.output.empty());
+    CHECK(m.state().phase == ConnectPhase::kAwaitNegotiation);
+}
+
 // ---- Negotiation ----------------------------------------------------------
 
 RTSC_TEST(machine_standard_rdp_negotiation_emits_connect_initial) {
@@ -184,6 +211,55 @@ RTSC_TEST(machine_tls_negotiation_waits_for_external_security) {
     CHECK_EQ(m.state().negotiated_protocol, kProtocolHybridEx);
     CHECK(m.state().phase == ConnectPhase::kAwaitExternalSecurity);
     CHECK(step.output.empty());
+}
+
+// A server selecting Standard RDP Security when the client requested only
+// external protocols is a downgrade and must drop the connection
+// ([MS-RDPBCGR] 2.2.1.2.1: selectedProtocol is one of the advertised values).
+RTSC_TEST(machine_rejects_standard_rdp_downgrade_when_tls_requested) {
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.requested_protocols = kProtocolSsl | kProtocolHybrid | kProtocolHybridEx;
+    ConnectMachine m(cfg, MakeCredentials());
+    m.Start();
+    Feed(m, hex(kCcfRdp));  // selectedProtocol = PROTOCOL_RDP
+    CHECK(m.failed());
+    CHECK(m.state().phase == ConnectPhase::kFailed);
+}
+
+// A response may only select an identifier the client advertised.
+RTSC_TEST(machine_rejects_unrequested_selected_protocol) {
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.requested_protocols = kProtocolSsl | kProtocolHybrid | kProtocolHybridEx;
+    ConnectMachine m(cfg, MakeCredentials());
+    m.Start();
+    // selectedProtocol = PROTOCOL_RDSAAD (0x10), not requested.
+    Feed(m, hex("03 00 00 13 0e d0 00 00 12 34 00 02 00 08 00 10 00 00 00"));
+    CHECK(m.failed());
+    CHECK(m.state().phase == ConnectPhase::kFailed);
+}
+
+// Values outside the RDP_NEG_RSP identifier list are invalid even when every
+// advertised bit would pass a naive mask test.
+RTSC_TEST(machine_rejects_unknown_selected_protocol_bits) {
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.requested_protocols = kProtocolSsl | kProtocolHybrid | kProtocolHybridEx;
+    ConnectMachine m(cfg, MakeCredentials());
+    m.Start();
+    Feed(m, hex("03 00 00 13 0e d0 00 00 12 34 00 02 00 08 00 40 00 00 00"));
+    CHECK(m.failed());
+    CHECK(m.state().phase == ConnectPhase::kFailed);
+}
+
+// No rdpNegData means the server implicitly chose Standard RDP Security; that
+// is also a downgrade when only external protocols were requested.
+RTSC_TEST(machine_rejects_implicit_standard_rdp_when_tls_requested) {
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.requested_protocols = kProtocolSsl | kProtocolHybrid | kProtocolHybridEx;
+    ConnectMachine m(cfg, MakeCredentials());
+    m.Start();
+    Feed(m, hex("03 00 00 0b 06 d0 00 00 12 34 00"));
+    CHECK(m.failed());
+    CHECK(m.state().phase == ConnectPhase::kFailed);
 }
 
 RTSC_TEST(machine_rejects_negotiation_failure) {
@@ -414,6 +490,42 @@ RTSC_TEST(machine_client_info_payload_decodes_back) {
     CHECK(pdu.info.unicode());
 }
 
+RTSC_TEST(machine_client_info_rail_sets_hidef_flag) {
+    // [MS-RDPERP] 3.2.5.1.3: a RAIL client MUST set INFO_HIDEF_RAIL_SUPPORTED,
+    // otherwise the server MUST NOT enable Enhanced RemoteApp and never creates
+    // the RemoteApp window (observed on a real server: exec sent, no window).
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.channel_names.push_back("rail");
+    ConnectMachine m(cfg, MakeCredentials());
+    m.Start();
+    Feed(m, hex(kCcfRdp));
+    Feed(m, hex(kConnectResponseHex));
+    Feed(m, hex(kAttachUserConfirm));
+    const char* confirms[] = {kJoinConfirmUser, kJoinConfirmIo, kJoinConfirmVc1,
+                              kJoinConfirmVc2, kJoinConfirmVc3};
+    ConnectStep last;
+    for (int i = 0; i < 5; ++i) last = Feed(m, hex(confirms[i]));
+
+    McsSendData sd;
+    McsSendData::parse(last.output.data(), last.output.size(), sd);
+    ClientInfoPdu pdu;
+    ClientInfoPdu::parse(sd.user_data.data(), sd.user_data.size(), pdu);
+    CHECK((pdu.info.flags & info::kRail) != 0);
+    CHECK((pdu.info.flags & info::kHidefRailSupported) != 0);
+
+    // A desktop session (no rail channel) must NOT claim either flag.
+    ConnectMachine desktop(MakeConfig(), MakeCredentials());
+    desktop.Start();
+    Feed(desktop, hex(kCcfRdp));
+    Feed(desktop, hex(kConnectResponseHex));
+    Feed(desktop, hex(kAttachUserConfirm));
+    for (int i = 0; i < 5; ++i) last = Feed(desktop, hex(confirms[i]));
+    McsSendData::parse(last.output.data(), last.output.size(), sd);
+    ClientInfoPdu::parse(sd.user_data.data(), sd.user_data.size(), pdu);
+    CHECK((pdu.info.flags & info::kRail) == 0);
+    CHECK((pdu.info.flags & info::kHidefRailSupported) == 0);
+}
+
 RTSC_TEST(machine_client_info_sets_expected_flags) {
     ConnectMachine m(MakeConfig(), MakeCredentials());
     m.Start();
@@ -455,6 +567,33 @@ RTSC_TEST(machine_client_info_autologon_flag_follows_credentials) {
     ClientInfoPdu::parse(sd.user_data.data(), sd.user_data.size(), pdu);
     CHECK((pdu.info.flags & info::kAutoLogon) != 0);
     CHECK(pdu.info.password == "pw");
+}
+
+// [MS-RDPBCGR] 2.2.1.11.1.1: alternate shell + working dir ride in the Client
+// Info PDU. The protocol layer always carried them; the CLI/.rdp wiring is what
+// makes them reachable (mstsc's /shell equivalent).
+RTSC_TEST(machine_client_info_carries_alternate_shell) {
+    ConnectMachine::Credentials cr = MakeCredentials();
+    cr.alternate_shell = "cmd.exe";
+    cr.working_dir = "C:\\Windows";
+    ConnectMachine m(MakeConfig(), cr);
+    m.Start();
+    Feed(m, hex(kCcfRdp));
+    Feed(m, hex(kConnectResponseHex));
+    Feed(m, hex(kAttachUserConfirm));
+    const char* confirms[] = {kJoinConfirmUser, kJoinConfirmIo, kJoinConfirmVc1,
+                              kJoinConfirmVc2, kJoinConfirmVc3};
+    ConnectStep last;
+    for (int i = 0; i < 5; ++i) last = Feed(m, hex(confirms[i]));
+
+    McsSendData sd;
+    CHECK(McsSendData::parse(last.output.data(), last.output.size(), sd) ==
+          Status::Ok);
+    ClientInfoPdu pdu;
+    CHECK(ClientInfoPdu::parse(sd.user_data.data(), sd.user_data.size(), pdu) ==
+          Status::Ok);
+    CHECK(pdu.info.alternate_shell == "cmd.exe");
+    CHECK(pdu.info.working_dir == "C:\\Windows");
 }
 
 RTSC_TEST(machine_client_info_requests_true_image_quality) {
@@ -731,6 +870,45 @@ RTSC_TEST(machine_apply_color_depth_rejects_unsupported_values) {
     }
 }
 
+RTSC_TEST(machine_session_color_depth_matches_advertised_bpp) {
+    // The Bitmap Capability Set's preferredBitsPerPixel must name the same color
+    // depth the Client Core Data advertised, because it decides whether TS_COLOR
+    // fields carry palette indices (<=8bpp) or RGB components
+    // ([MS-RDPBCGR] 2.2.7.1.2). A 32bpp session is signalled by highColorDepth=24
+    // plus RNS_UD_CS_WANT_32BPP_SESSION (0x0002).
+    struct Case {
+        int bpp;
+        uint16_t expected_preferred;
+    };
+    const Case cases[] = {
+        {4, 4}, {8, 8}, {15, 15}, {16, 16}, {24, 24}, {32, 32},
+    };
+    for (const Case& c : cases) {
+        ConnectMachine::Config cfg = MakeConfig();
+        CHECK(ApplyClientColorDepth(c.bpp, cfg.high_color_depth,
+                                    cfg.supported_color_depths,
+                                    cfg.early_capability_flags));
+        const uint16_t session_bpp =
+            (cfg.early_capability_flags & 0x0002) != 0 ? 32u
+                                                        : cfg.high_color_depth;
+        CHECK_EQ(session_bpp, c.expected_preferred);
+        // BuildDefaultClientCapabilities must put that value into the Bitmap set.
+        const auto sets =
+            BuildDefaultClientCapabilities(1280, 1024, session_bpp,
+                                           /*rail_mode=*/false,
+                                           /*audio_redirect=*/false);
+        bool found = false;
+        for (const auto& set : sets) {
+            if (set.type != CapabilityType::kBitmap) continue;
+            BitmapCapabilitySet bmp;
+            CHECK(BitmapCapabilitySet::parse(set, bmp) == Status::Ok);
+            CHECK_EQ(bmp.preferred_bits_per_pixel, c.expected_preferred);
+            found = true;
+        }
+        CHECK(found);
+    }
+}
+
 RTSC_TEST(machine_client_core_uses_configured_16bpp) {
     ConnectMachine::Config cfg = MakeConfig();
     CHECK(ApplyClientColorDepth(16, cfg.high_color_depth,
@@ -762,6 +940,74 @@ RTSC_TEST(machine_client_core_uses_configured_16bpp) {
     CHECK_EQ(rd16(138), static_cast<uint16_t>(0x0002));  // 16bpp support
     CHECK((rd16(140) & 0x0002) == 0);                    // no WANT_32BPP
     CHECK((rd16(140) & 0x0001) != 0);                    // ERRINFO kept
+}
+
+// [MS-RDPEGFX] 1.5.1: a client implementing the Graphics Pipeline Extension
+// must set RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL (0x0100) in the
+// earlyCapabilityFlags field of CS_CORE. Without it the server sends no
+// RDPGFX traffic at all.
+RTSC_TEST(machine_advertises_dynvc_gfx_protocol) {
+    ConnectMachine m(MakeConfig(), MakeCredentials());
+    m.Start();
+    const auto step = Feed(m, hex(kCcfRdp));
+
+    GccUserData ud;
+    CHECK(ParseConnectInitialUserData(step, ud));
+    const auto* core = ud.find(0xC001);
+    CHECK(core != nullptr);
+    CHECK(core->payload.size() >= 142);
+    const auto rd16 = [&core](size_t o) {
+        return static_cast<uint16_t>(core->payload[o] |
+                                     (core->payload[o + 1] << 8));
+    };
+    const uint16_t flags = rd16(140);
+    CHECK((flags & 0x0100) != 0);  // RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL
+    CHECK((flags & 0x0001) != 0);  // RNS_UD_CS_SUPPORT_ERRINFO_PDU kept
+    CHECK((flags & 0x0040) != 0);  // RNS_UD_CS_SUPPORT_MONITOR_LAYOUT_PDU kept
+}
+
+// [MS-RDPBCGR] 2.2.1.3.2: the connectionType field is only valid data when
+// RNS_UD_CS_VALID_CONNECTION_TYPE (0x0020) is set in earlyCapabilityFlags.
+// Without the flag the server ignores the type entirely, so a LAN hint would be
+// silently dropped and the server could re-derive reduced performance flags.
+RTSC_TEST(machine_connection_type_lan_with_valid_flag) {
+    ConnectMachine m(MakeConfig(), MakeCredentials());
+    m.Start();
+    const auto step = Feed(m, hex(kCcfRdp));
+
+    GccUserData ud;
+    CHECK(ParseConnectInitialUserData(step, ud));
+    const auto* core = ud.find(0xC001);
+    CHECK(core != nullptr);
+    // clientDigProductId ends at payload offset 206; connectionType follows it,
+    // then pad1octet, then serverSelectedProtocol.
+    CHECK(core->payload.size() >= 212);
+    const uint16_t flags =
+        static_cast<uint16_t>(core->payload[140]) |
+        (static_cast<uint16_t>(core->payload[141]) << 8);
+    CHECK((flags & 0x0020) != 0);  // RNS_UD_CS_VALID_CONNECTION_TYPE
+    CHECK_EQ(static_cast<uint8_t>(core->payload[206]), 0x06);  // CONNECTION_TYPE_LAN
+}
+
+// A caller-supplied connectionType must survive verbatim, still guarded by the
+// VALID_CONNECTION_TYPE flag (a non-LAN hint, e.g. WAN, is legitimate).
+RTSC_TEST(machine_honours_configured_connection_type) {
+    ConnectMachine::Config cfg = MakeConfig();
+    cfg.connection_type = 0x05;  // CONNECTION_TYPE_WAN
+    ConnectMachine m(cfg, MakeCredentials());
+    m.Start();
+    const auto step = Feed(m, hex(kCcfRdp));
+
+    GccUserData ud;
+    CHECK(ParseConnectInitialUserData(step, ud));
+    const auto* core = ud.find(0xC001);
+    CHECK(core != nullptr);
+    CHECK(core->payload.size() >= 212);
+    CHECK_EQ(static_cast<uint8_t>(core->payload[206]), 0x05);
+    const uint16_t flags =
+        static_cast<uint16_t>(core->payload[140]) |
+        (static_cast<uint16_t>(core->payload[141]) << 8);
+    CHECK((flags & 0x0020) != 0);
 }
 
 // ---- Guard rails ----------------------------------------------------------

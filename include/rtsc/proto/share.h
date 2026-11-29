@@ -88,9 +88,19 @@ struct ShareControlHeader {
     uint16_t pdu_version = kProtocolVersion;
     uint16_t pdu_source = 0;
 
+    // [MS-RDPBCGR] 2.2.8.1.1.1.1: totalLength == 0x8000 marks a T.128
+    // FlowPDU, which MUST be ignored rather than treated as a length error.
+    bool is_flow_pdu() const { return total_length == kFlowPduMarker; }
+
     static Status parse(const uint8_t* data, size_t size, ShareControlHeader& out);
     void write(ByteWriter& w) const;
 };
+
+// compressedType flag bits ([MS-RDPBCGR] 2.2.8.1.1.1.2). The receiver MUST
+// examine them (3.2.5.2) and decompress the payload when PACKET_COMPRESSED is
+// set; a PDU that declares compression but is parsed as raw bytes has its body
+// read from the compressed stream.
+constexpr uint8_t kPacketCompressed = 0x20;
 
 // TS_SHAREDATAHEADER ([MS-RDPBCGR] 2.2.8.1.1.1.2), 18 bytes: the share control
 // header plus 12 more bytes.

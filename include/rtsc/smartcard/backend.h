@@ -345,6 +345,22 @@ class ISmartCardBackend {
 // platform factory and for tests.
 std::unique_ptr<ISmartCardBackend> MakeNullSmartCardBackend();
 
+// Test seam: true when the platform backend resolved every required entry
+// point. A DLL that loaded but missed an export is NOT complete and must not
+// report available (a half-loaded API leaves some IOCTLs with a null pointer).
+// Non-Windows builds always return false (the null backend is used there).
+bool SmartCardBackendIsComplete();
+
+// Test seam: reports whether the platform API table has a non-null entry
+// point for `export_name`. Lets a test prove the "full load" gate really
+// inspects the entry-point table instead of only the DLL handle.
+bool SmartCardBackendHasEntryPoint(const char* export_name);
+
+// Test seam: drops one resolved entry point so a test can observe the
+// half-loaded state (module present, one export missing). `export_name` must
+// name a required export; unknown names are ignored.
+void SmartCardBackendDropEntryPoint(const char* export_name);
+
 // Opens the platform backend. On Windows this dynamically loads winscard.dll
 // (no link-time dependency, and a host without the smart card service still
 // runs); everywhere else, and when the DLL or an entry point is missing, it

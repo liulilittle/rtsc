@@ -28,6 +28,9 @@ struct NscHeader {
     uint8_t color_loss_level = 0;         // 1..7
     uint8_t chroma_subsampling_level = 0; // 0 or 1
 
+    // Parses and validates the fixed header. Returns NeedMoreData for a short
+    // buffer and InvalidField when color_loss_level is outside 1..7 or
+    // chroma_subsampling_level is not 0/1.
     static Status parse(const uint8_t* data, size_t size, NscHeader& out);
 };
 

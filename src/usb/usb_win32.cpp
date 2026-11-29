@@ -122,6 +122,8 @@ std::vector<std::string> ReadMultiSz(HDEVINFO devs, SP_DEVINFO_DATA& dev,
     return out;
 }
 
+HANDLE OpenDeviceHandle(const std::wstring& path);
+
 UsbDeviceInfo ReadDeviceInfo(HDEVINFO devs, SP_DEVINFO_DATA& dev,
                              const std::wstring& path) {
     UsbDeviceInfo info;
@@ -146,7 +148,21 @@ UsbDeviceInfo ReadDeviceInfo(HDEVINFO devs, SP_DEVINFO_DATA& dev,
                                   &size, 0)) {
         info.container_id = GuidToString(container);
     }
-    (void)path;
+    // The interface class is what marks a camera ([USB-VIDEO] class 0x0E). It is
+    // read from the open device's first interface descriptor; a failure leaves
+    // it zero and IsCameraDevice() falls back to the id strings.
+    const HANDLE handle = OpenDeviceHandle(path);
+    if (handle != INVALID_HANDLE_VALUE) {
+        WINUSB_INTERFACE_HANDLE winusb = nullptr;
+        if (WinUsb_Initialize(handle, &winusb)) {
+            USB_INTERFACE_DESCRIPTOR desc{};
+            if (WinUsb_QueryInterfaceSettings(winusb, 0, &desc)) {
+                info.device_class = desc.bInterfaceClass;
+            }
+            WinUsb_Free(winusb);
+        }
+        CloseHandle(handle);
+    }
     return info;
 }
 
@@ -302,7 +318,9 @@ class UsbDeviceWin32 final : public UsbDevice {
     bool CancelRequest(uint32_t) override {
         // WinUSB does not track request ids; cancelling is a pipe-level abort.
         if (winusb_ == nullptr) return false;
-        for (UCHAR pipe = 0x01; pipe <= 0x0F; ++pipe) {
+        // Both directions: a cancelled bulk read lives on an IN pipe, which
+        // the old 0x01..0x0F sweep never touched.
+        for (uint8_t pipe : UsbPipeIdsForCancel()) {
             WinUsb_AbortPipe(winusb_, pipe);
         }
         return true;

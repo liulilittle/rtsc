@@ -1,4 +1,4 @@
-// RDP drawing orders: variable-length encodings and Cache Bitmap Rev2.
+﻿// RDP drawing orders: variable-length encodings and Cache Bitmap Rev2.
 
 #include "rtsc/proto/orders.h"
 
@@ -51,6 +51,9 @@ Status CacheBitmapRev2Order::parse(uint16_t extra_flags, const uint8_t* data,
     out.cache_id = static_cast<uint8_t>(extra_flags & 0x07);
     out.bits_per_pixel_id = static_cast<uint8_t>((extra_flags >> 3) & 0x0F);
     out.flags = static_cast<uint16_t>((extra_flags >> 7) & 0x01FF);
+    // bitsPerPixelId has exactly four defined values; anything else names no
+    // color depth ([MS-RDPEGDI] 2.2.2.2.1.2.3).
+    if (out.bits_per_pixel() == 0) return Status::InvalidField;
 
     size_t pos = 0;
     if ((out.flags & kCbr2PersistentKeyPresent) != 0) {
@@ -82,8 +85,52 @@ Status CacheBitmapRev2Order::parse(uint16_t extra_flags, const uint8_t* data,
     if (s != Status::Ok) return s;
     pos += used;
 
+    // cacheIndex is the waiting-list sentinel if and only if CBR2_DO_NOT_CACHE
+    // is set ([MS-RDPEGDI] 2.2.2.2.1.2.3).
+    const bool do_not_cache = (out.flags & kCbr2DoNotCache) != 0;
+    if (do_not_cache != (out.cache_index == kBitmapCacheWaitingListIndex)) {
+        return Status::InvalidField;
+    }
+
     if (pos + out.bitmap_length > size) return Status::NeedMoreData;
     out.bitmap_data.assign(data + pos, data + pos + out.bitmap_length);
+    return Status::Ok;
+}
+
+uint16_t CacheBitmapRev3Order::bits_per_pixel() const {
+    switch (bits_per_pixel_id) {
+        case 0x3: return 8;
+        case 0x4: return 16;
+        case 0x5: return 24;
+        case 0x6: return 32;
+        default: return 0;
+    }
+}
+
+Status CacheBitmapRev3Order::parse(uint16_t extra_flags, const uint8_t* data,
+                                   size_t size, CacheBitmapRev3Order& out) {
+    out.cache_id = static_cast<uint8_t>(extra_flags & 0x07);
+    out.bits_per_pixel_id = static_cast<uint8_t>((extra_flags >> 3) & 0x0F);
+    out.flags = static_cast<uint16_t>((extra_flags >> 7) & 0x01FF);
+    // bitsPerPixelId has exactly four defined values; anything else names no
+    // color depth ([MS-RDPEGDI] 2.2.2.2.1.2.8).
+    if (out.bits_per_pixel() == 0) return Status::InvalidField;
+
+    // cacheIndex(2) + key1(4) + key2(4) = 10 bytes before TS_BITMAP_DATA_EX.
+    if (size < 10 + kExtendedBitmapFixedSize) return Status::NeedMoreData;
+    ByteReader r(data, size);
+    r.u16le(out.cache_index);
+    r.u32le(out.key1);
+    r.u32le(out.key2);
+    // CBR3_DO_NOT_CACHE forces BITMAPCACHE_WAITING_LIST_INDEX (32767)
+    // ([MS-RDPEGDI] 2.2.2.2.1.2.8).
+    if (((out.flags & kCbr3DoNotCache) != 0) !=
+        (out.cache_index == kBitmapCacheWaitingListIndex)) {
+        return Status::InvalidField;
+    }
+    // The remainder is a TS_BITMAP_DATA_EX; store it opaque. The fixed part was
+    // bounds-checked above so the order length stays trustworthy.
+    out.bitmap_data.assign(r.cursor(), r.cursor() + r.remaining());
     return Status::Ok;
 }
 
@@ -133,7 +180,12 @@ Status ParseOrderHeader(const uint8_t* data, size_t size, OrderParserState& stat
     size_t pos = 1;
     if ((out.control_flags & TS_TYPE_CHANGE) != 0) {
         if (pos >= size) return Status::NeedMoreData;
-        state.order_type = data[pos++];
+        const uint8_t new_type = data[pos];
+        // Validate before mutating the persistent state: a rejected order must
+        // not leave a wrong orderType behind.
+        if (OrderTypeFieldCount(new_type) == 0) return Status::InvalidField;
+        state.order_type = new_type;
+        ++pos;
     }
     out.order_type = state.order_type;
 
@@ -404,6 +456,167 @@ Status ParseScrBltBody(const OrderHeader& header, const uint8_t* data,
     return Status::Ok;
 }
 
+Status ParseMemBltBody(const OrderHeader& header, const uint8_t* data,
+                       size_t size, OrderBodyState& state, MemBltOrder& out,
+                       size_t& consumed) {
+    consumed = 0;
+    out = MemBltOrder{};
+    const bool delta = (header.control_flags & TS_DELTA_COORDINATES) != 0;
+    size_t pos = 0;
+    // cacheId (field 0) is a 2-byte little-endian value, not a COORD_FIELD.
+    // An absent field reuses the last MemBlt cacheId ([MS-RDPEGDI]
+    // 2.2.2.2.1.1.2.9 / 2.2.2.2.1.1.1).
+    if (FieldPresent(header, 0)) {
+        if (pos + 2 > size) return Status::NeedMoreData;
+        state.memblt_cache_id = static_cast<uint16_t>(data[pos]) |
+                                 static_cast<uint16_t>(data[pos + 1] << 8);
+        pos += 2;
+    }
+    out.cache_id = state.memblt_cache_id;
+    int* prev[4] = {&state.memblt_left, &state.memblt_top, &state.memblt_width,
+                    &state.memblt_height};
+    int vals[4] = {0, 0, 0, 0};
+    // nLeftRect/nTopRect/nWidth/nHeight (fields 1..4) are per-order persistent
+    // state: an absent field reuses the last value sent for MemBlt, and a
+    // present field under TS_DELTA_COORDINATES is a delta from it
+    // ([MS-RDPEGDI] 2.2.2.2.1.1.1 / 2.2.2.2.1.1.2.9).
+    for (int i = 0; i < 4; ++i) {
+        size_t u = 0;
+        Status s = ReadCoordIfPresent(data + pos, size - pos,
+                                      FieldPresent(header, 1 + i), delta,
+                                      *prev[i], vals[i], u);
+        if (s != Status::Ok) return s;
+        pos += u;
+    }
+    out.n_left = vals[0];
+    out.n_top = vals[1];
+    out.n_width = vals[2];
+    out.n_height = vals[3];
+    size_t used = 0;
+    Status s = ReadByteIfPresent(data + pos, size - pos, FieldPresent(header, 5),
+                                 state.memblt_rop, out.b_rop, used);
+    if (s != Status::Ok) return s;
+    pos += used;
+    int svals[2] = {0, 0};
+    int* sprev[2] = {&state.memblt_x_src, &state.memblt_y_src};
+    for (int i = 0; i < 2; ++i) {
+        size_t u = 0;
+        Status st = ReadCoordIfPresent(data + pos, size - pos,
+                                       FieldPresent(header, 6 + i), delta,
+                                       *sprev[i], svals[i], u);
+        if (st != Status::Ok) return st;
+        pos += u;
+    }
+    out.n_x_src = svals[0];
+    out.n_y_src = svals[1];
+if (FieldPresent(header, 8)) {
+        if (pos + 2 > size) return Status::NeedMoreData;
+        state.memblt_cache_index = static_cast<uint16_t>(data[pos]) |
+                                    static_cast<uint16_t>(data[pos + 1] << 8);
+        pos += 2;
+    }
+    out.cache_index = state.memblt_cache_index;
+    consumed = pos;
+    return Status::Ok;
+}
+
+Status ParseMem3BltBody(const OrderHeader& header, const uint8_t* data,
+                        size_t size, OrderBodyState& state,
+                        Mem3BltOrder& out, size_t& consumed) {
+    consumed = 0;
+    out = Mem3BltOrder{};
+    const bool delta = (header.control_flags & TS_DELTA_COORDINATES) != 0;
+    size_t pos = 0;
+    // cacheId (field 0) is a 2-byte little-endian value; an absent field reuses
+    // the last Mem3Blt cacheId ([MS-RDPEGDI] 2.2.2.2.1.1.2.10).
+    if (FieldPresent(header, 0)) {
+        if (pos + 2 > size) return Status::NeedMoreData;
+        state.memblt_cache_id = static_cast<uint16_t>(data[pos]) |
+                                 static_cast<uint16_t>(data[pos + 1] << 8);
+        pos += 2;
+    }
+    out.cache_id = state.memblt_cache_id;
+    // Fields 1..18 mirror the MemBlt/PatBlt layout. Each field's width is fixed
+    // by the spec; absent fields keep their previous value (delta coordinates
+    // reuse the last position). Only the values this client applies are read:
+    // the four COORD_FIELDs, bRop, BackColor/ForeColor, BrushOrgX/Y, BrushStyle
+    // and BrushHatch. BrushExtra (fields 16-18) has no effect without a brush
+    // cache, so it is skipped as 7 bytes.
+    int* prev[4] = {&state.mem3blt_left, &state.mem3blt_top,
+                    &state.mem3blt_width, &state.mem3blt_height};
+    int vals[4] = {0, 0, 0, 0};
+    for (int i = 1; i <= 4; ++i) {
+        size_t used = 0;
+        Status s = ReadCoordIfPresent(data + pos, size - pos,
+                                      FieldPresent(header, i), delta, *prev[i - 1],
+                                      vals[i - 1], used);
+        if (s != Status::Ok) return s;
+        pos += used;
+    }
+    out.n_left = vals[0];
+    out.n_top = vals[1];
+    out.n_width = vals[2];
+    out.n_height = vals[3];
+    if (FieldPresent(header, 5)) {
+        if (pos + 1 > size) return Status::NeedMoreData;
+        out.b_rop = data[pos++];
+    }
+    // nXSrc / nYSrc: the tile copy ignores them (the cached bitmap is the full
+    // source), but they are present on the wire and must be skipped.
+    for (int field = 6; field <= 7; ++field) {
+        if (!FieldPresent(header, field)) continue;
+        size_t need = delta ? 1 : 2;
+        if (pos + need > size) return Status::NeedMoreData;
+        pos += need;
+    }
+    // [MS-RDPEGDI] 2.2.2.2.1.1.2.10: Mem3Blt has 16 fields, so each of
+    // BackColor (field 8) and ForeColor (field 9) carries all three RGB bytes
+    // under ONE flag -- not one flag per component as PatBlt does.
+    if (FieldPresent(header, 8)) {
+        if (pos + 3 > size) return Status::NeedMoreData;
+        out.back_red = data[pos++];
+        out.back_green = data[pos++];
+        out.back_blue = data[pos++];
+    }
+    if (FieldPresent(header, 9)) {
+        if (pos + 3 > size) return Status::NeedMoreData;
+        out.fore_red = data[pos++];
+        out.fore_green = data[pos++];
+        out.fore_blue = data[pos++];
+    }
+    if (FieldPresent(header, 10)) {
+        if (pos + 1 > size) return Status::NeedMoreData;
+        out.brush_org_x = static_cast<int8_t>(data[pos++]);
+    }
+    if (FieldPresent(header, 11)) {
+        if (pos + 1 > size) return Status::NeedMoreData;
+        out.brush_org_y = static_cast<int8_t>(data[pos++]);
+    }
+    if (FieldPresent(header, 12)) {
+        if (pos + 1 > size) return Status::NeedMoreData;
+        out.brush_style = data[pos++];
+    }
+    if (FieldPresent(header, 13)) {
+        if (pos + 1 > size) return Status::NeedMoreData;
+        out.brush_hatch = data[pos++];
+    }
+    // BrushExtra (field 14): 7 bytes ([MS-RDPEGDI] 2.2.2.2.1.1.2.10).
+    if (FieldPresent(header, 14)) {
+        if (pos + 7 > size) return Status::NeedMoreData;
+        for (int i = 0; i < 7; ++i) out.brush_extra[i] = data[pos++];
+    }
+    // cacheIndex (field 15).
+    if (FieldPresent(header, 15)) {
+        if (pos + 2 > size) return Status::NeedMoreData;
+        state.memblt_cache_index = static_cast<uint16_t>(data[pos]) |
+                                    static_cast<uint16_t>(data[pos + 1] << 8);
+        pos += 2;
+    }
+    out.cache_index = state.memblt_cache_index;
+    consumed = pos;
+    return Status::Ok;
+}
+
 Status ParsePatBltBody(const OrderHeader& header, const uint8_t* data,
                        size_t size, OrderBodyState& state, PatBltOrder& out,
                        size_t& consumed) {
@@ -493,3 +706,6 @@ Status ParsePatBltBody(const OrderHeader& header, const uint8_t* data,
 }
 
 }  // namespace rtsc::proto
+
+
+

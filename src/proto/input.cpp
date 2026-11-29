@@ -74,6 +74,78 @@ std::vector<uint8_t> EncodeQoeTimestampEvent(uint32_t timestamp) {
     return w.take();
 }
 
+// ---- slow-path events ([MS-RDPBCGR] 2.2.8.1.1.3) ---------------------------
+
+namespace {
+
+// Every slow-path TS_INPUT_EVENT starts with eventTime(4) + messageType(2);
+// the body is then exactly 6 bytes for every defined type.
+void WriteSlowPathHeader(ByteWriter& w, uint32_t event_time,
+                         SlowPathInputEventType type) {
+    w.u32le(event_time);
+    w.u16le(static_cast<uint16_t>(type));
+}
+
+}  // namespace
+
+std::vector<uint8_t> EncodeSlowPathKeyboardEvent(uint8_t key_code, bool release,
+                                                 bool extended,
+                                                 bool extended1) {
+    ByteWriter w;
+    WriteSlowPathHeader(w, 0, SlowPathInputEventType::kScancode);
+    uint16_t flags = 0;
+    if (release) flags |= kKbdReleaseSlow;
+    if (extended) flags |= kKbdExtendedSlow;
+    if (extended1) flags |= kKbdExtended1Slow;
+    w.u16le(flags);
+    w.u16le(static_cast<uint16_t>(key_code));
+    w.u16le(0);  // pad2Octets
+    return w.take();
+}
+
+std::vector<uint8_t> EncodeSlowPathUnicodeEvent(uint16_t unicode_code,
+                                                bool release) {
+    ByteWriter w;
+    WriteSlowPathHeader(w, 0, SlowPathInputEventType::kUnicode);
+    const uint16_t flags = release ? kKbdReleaseSlow : 0;
+    w.u16le(flags);
+    w.u16le(unicode_code);
+    w.u16le(0);  // pad2Octets
+    return w.take();
+}
+
+std::vector<uint8_t> EncodeSlowPathPointerEvent(uint16_t pointer_flags,
+                                                uint16_t x, uint16_t y,
+                                                bool mouse_x) {
+    ByteWriter w;
+    WriteSlowPathHeader(w, 0, mouse_x ? SlowPathInputEventType::kMouseX
+                                      : SlowPathInputEventType::kMouse);
+    w.u16le(pointer_flags);
+    w.u16le(x);
+    w.u16le(y);
+    return w.take();
+}
+
+std::vector<uint8_t> EncodeSlowPathRelativeMouseEvent(uint16_t pointer_flags,
+                                                      int16_t dx, int16_t dy) {
+    ByteWriter w;
+    WriteSlowPathHeader(w, 0, SlowPathInputEventType::kMouseRel);
+    w.u16le(pointer_flags);
+    w.u16le(static_cast<uint16_t>(dx));  // two's complement
+    w.u16le(static_cast<uint16_t>(dy));
+    return w.take();
+}
+
+std::vector<uint8_t> EncodeSlowPathSyncEvent(uint8_t toggle_flags) {
+    ByteWriter w;
+    WriteSlowPathHeader(w, 0, SlowPathInputEventType::kSync);
+    // TS_SYNC_EVENT: pad2Octets(2) + toggleFlags(4). Only the low 5 bits of
+    // the toggle byte are meaningful; the upper bits are reserved.
+    w.u16le(0);
+    w.u32le(toggle_flags & 0x1F);
+    return w.take();
+}
+
 std::vector<std::vector<uint8_t>> EncodeCtrlAltDel() {
     // Ctrl down, Alt down, Delete down, Delete up, Alt up, Ctrl up. The Delete
     // key is extended (0xE0 0x53), so its two events carry kKbdExtended.
@@ -84,6 +156,18 @@ std::vector<std::vector<uint8_t>> EncodeCtrlAltDel() {
         EncodeKeyboardEvent(kScancodeDelete, true, true),
         EncodeKeyboardEvent(kScancodeLAlt, true, false),
         EncodeKeyboardEvent(kScancodeLControl, true, false),
+    };
+}
+
+std::vector<std::vector<uint8_t>> EncodeSlowPathCtrlAltDel() {
+    // Same six scancodes as the fast-path SAS, in slow-path framing.
+    return {
+        EncodeSlowPathKeyboardEvent(kScancodeLControl, false, false),
+        EncodeSlowPathKeyboardEvent(kScancodeLAlt, false, false),
+        EncodeSlowPathKeyboardEvent(kScancodeDelete, false, true),
+        EncodeSlowPathKeyboardEvent(kScancodeDelete, true, true),
+        EncodeSlowPathKeyboardEvent(kScancodeLAlt, true, false),
+        EncodeSlowPathKeyboardEvent(kScancodeLControl, true, false),
     };
 }
 
@@ -98,6 +182,15 @@ std::vector<std::vector<uint8_t>> EncodePauseKey() {
         EncodeKeyboardEvent(kScancodePause, false, false, false),
         EncodeKeyboardEvent(kScancodeLControl, true, false, true),
         EncodeKeyboardEvent(kScancodePause, true, false, false),
+    };
+}
+
+std::vector<std::vector<uint8_t>> EncodeSlowPathPauseKey() {
+    return {
+        EncodeSlowPathKeyboardEvent(kScancodeLControl, false, false, true),
+        EncodeSlowPathKeyboardEvent(kScancodePause, false, false, false),
+        EncodeSlowPathKeyboardEvent(kScancodeLControl, true, false, true),
+        EncodeSlowPathKeyboardEvent(kScancodePause, true, false, false),
     };
 }
 
@@ -140,6 +233,19 @@ std::vector<uint8_t> EncodeFastPathInputPdu(
     }
     if (extended_count) w.u8(static_cast<uint8_t>(count));
     if (!body.empty()) w.bytes(body.data(), body.size());
+    return w.take();
+}
+
+std::vector<uint8_t> EncodeSlowPathInputPdu(
+    const std::vector<std::vector<uint8_t>>& events) {
+    // numEvents is a u16, so >65535 cannot be represented.
+    if (events.empty() || events.size() > 0xFFFF) return {};
+    ByteWriter w;
+    w.u16le(static_cast<uint16_t>(events.size()));
+    w.u16le(0);  // pad2Octets
+    for (const auto& e : events) {
+        w.bytes(e.data(), e.size());
+    }
     return w.take();
 }
 

@@ -56,9 +56,27 @@ RdpsndServer::~RdpsndServer() {
 void RdpsndServer::Start() {
     if (started_) return;
     if (!source_) return;
-    if (!source_->Start()) return;  // capture failed: keep the channel silent
+    if (!source_->Start()) {  // capture failed: keep the channel silent
+        const rtsc::audio::AudioCaptureSource::Stats stats = source_->stats();
+        capture_start_failed_ = stats.start_failed;
+        capture_device_lost_ = stats.device_lost;
+        capture_rejected_ = stats.rejected;
+        return;
+    }
+    capture_start_failed_ = source_->stats().start_failed;
+    const rtsc::audio::PcmFormat source_format = source_->format();
+    // Only 16-bit PCM with 1..2 channels is produced end to end (the client
+    // sink and the Wave2 framing assume it). Never advertise a format the
+    // server cannot actually stream: stay kIdle instead of sending a
+    // self-contradictory AUDIO_FORMAT (e.g. bits 8 with blockAlign channels*2).
+    if (source_format.bits_per_sample != 16 ||
+        source_format.channels < 1 || source_format.channels > 2 ||
+        source_format.samples_per_sec == 0) {
+        source_->Stop();
+        return;
+    }
     started_ = true;
-    advertised_format_ = FormatFromSource(source_->format());
+    advertised_format_ = FormatFromSource(source_format);
     SendRdpsnd(rtsc::proto::SndMsgType::kFormats,
                rtsc::proto::BuildClientFormatsBody(
                    rtsc::proto::kSndCapsAlive, 0, 0, 0,
@@ -103,14 +121,13 @@ void RdpsndServer::OnMessage(const std::vector<uint8_t>& message) {
             ++malformed_pdu_count_;
             return;
         }
-        // SNDC_WAVE (legacy WaveInfo + Wave continuation) is a server-only PDU;
-        // a peer that sends one has nothing this handler can answer, but the
-        // length-prefix interpretation does not apply to it either, so it is
-        // skipped with the fixed WaveInfo size exactly like the client does.
+        // SNDC_WAVE is server-to-client only; its BodySize does not describe a
+        // plain body, so a client-sent Wave packet cannot be skipped safely and
+        // is rejected as malformed rather than letting its payload be parsed as
+        // further PDUs.
         if (prolog.msg_type == rtsc::proto::SndMsgType::kWave) {
-            offset += rtsc::proto::SndProlog::kSize +
-                      rtsc::proto::SndWaveInfo::kFixedSize;
-            continue;
+            ++malformed_pdu_count_;
+            return;
         }
         const size_t body_begin = offset + rtsc::proto::SndProlog::kSize;
         if (body_begin + prolog.body_size > message.size()) {
@@ -165,8 +182,10 @@ void RdpsndServer::OnClientFormats(const std::vector<uint8_t>& body) {
     // the client cannot consume the audio this server produces: record it via
     // format_valid(), release capture and serve permanent silence (kReady, no
     // deadline, never SNDC_CLOSE) so the session stays up as a no-op.
-    const bool acceptable = AcceptableFormats(formats);
+    uint16_t format_no = 0;
+    const bool acceptable = AcceptableFormats(formats, format_no);
     format_valid_ = acceptable;
+    if (acceptable) client_format_no_ = format_no;
 
     if (!client_alive_ || !acceptable) {
         // ALIVE=0 (design 7.1 FP2) or an unusable format list (D-E): silent
@@ -201,33 +220,55 @@ void RdpsndServer::OnQualityMode(const std::vector<uint8_t>& body) {
         ++malformed_pdu_count_;
         return;
     }
+    // [MS-RDPEA] 2.2.2.3 defines exactly three quality modes; an unknown
+    // value is malformed and must not advance the negotiation.
+    if (quality.quality_mode > 2) {
+        ++malformed_pdu_count_;
+        return;
+    }
     ++quality_mode_count_;
     SendTrainingPduAndWait(std::chrono::steady_clock::now());
 }
 
 void RdpsndServer::SendTrainingPduAndWait(
     std::chrono::steady_clock::time_point now) {
+    training_time_stamp_ = 0;
+    training_pack_size_ = 0;
     SendRdpsnd(rtsc::proto::SndMsgType::kTraining,
-               rtsc::proto::BuildTrainingBody(0, 0));
+               rtsc::proto::BuildTrainingBody(training_time_stamp_,
+                                              training_pack_size_));
     ++training_sent_count_;
     phase_ = Phase::kAwaitTrainingConfirm;
     negotiation_deadline_ = now + negotiation_timeout_;
 }
 
 bool RdpsndServer::AcceptableFormats(
-    const rtsc::proto::SndServerFormats& formats) const {
+    const rtsc::proto::SndServerFormats& formats, uint16_t& format_no) const {
     // D-E: the client's answer is usable only when it carries at least one
     // playable format this server can produce — 16-bit PCM, 1..2 channels,
     // matching the single advertised format. An empty list (number_of_formats
     // == 0), an 8-bit / non-PCM / out-of-range channel selection and a format
     // outside the advertised set all fail.
     if (formats.formats.empty()) return false;
-    for (const auto& f : formats.formats) {
+    for (size_t i = 0; i < formats.formats.size(); ++i) {
+        const auto& f = formats.formats[i];
         if (f.format_tag == rtsc::proto::SndAudioFormat::kFormatPcm &&
             f.bits_per_sample == 16 && f.channels >= 1 && f.channels <= 2 &&
             f.samples_per_sec == advertised_format_.samples_per_sec &&
             f.channels == advertised_format_.channels &&
             f.bits_per_sample == advertised_format_.bits_per_sample) {
+            // The echoed geometry must be self-consistent, or the client would
+            // reject every streamed frame (permanent silence).
+            const size_t frame_bytes = rtsc::proto::SndPcmFrameBytes(f);
+            if (frame_bytes == 0 ||
+                (f.block_align != 0 && f.block_align != frame_bytes) ||
+                (f.avg_bytes_per_sec != 0 &&
+                 f.avg_bytes_per_sec !=
+                     f.samples_per_sec * frame_bytes)) {
+                continue;
+            }
+            // The list length is a 16-bit field, so the index fits wFormatNo.
+            format_no = static_cast<uint16_t>(i);
             return true;
         }
     }
@@ -241,6 +282,13 @@ void RdpsndServer::OnTrainingConfirm(const std::vector<uint8_t>& body) {
     }
     rtsc::proto::SndTraining training;
     if (rtsc::proto::ParseTrainingConfirmBody(body, training) != Status::Ok) {
+        ++malformed_pdu_count_;
+        return;
+    }
+    // The confirm MUST echo wTimeStamp and wPackSize ([MS-RDPEA] 2.2.3.2);
+    // anything else is a protocol violation and leaves the gate closed.
+    if (training.time_stamp != training_time_stamp_ ||
+        training.pack_size != training_pack_size_) {
         ++malformed_pdu_count_;
         return;
     }
@@ -264,6 +312,11 @@ void RdpsndServer::OnWaveConfirm(const std::vector<uint8_t>& body) {
     in_flight_.erase(it);
 }
 
+bool RdpsndServer::DeadlineExpired(std::chrono::steady_clock::time_point now) const {
+    // 0 disables the deadline, matching the cliprdr convention.
+    return negotiation_timeout_.count() != 0 && now >= negotiation_deadline_;
+}
+
 void RdpsndServer::Poll(std::chrono::steady_clock::time_point now) {
     // Negotiation deadlines are split by state (D-B): the formats and
     // training-confirm waits are fatal, the quality-mode wait is not. A
@@ -272,11 +325,11 @@ void RdpsndServer::Poll(std::chrono::steady_clock::time_point now) {
     // Streaming (kReady) never times out; a closed / idle (capture-failed)
     // channel has nothing to do.
     if (phase_ == Phase::kAwaitClientFormats) {
-        if (now >= negotiation_deadline_) SendClose();
+        if (DeadlineExpired(now)) SendClose();
         return;
     }
     if (phase_ == Phase::kAwaitQualityMode) {
-        if (now >= negotiation_deadline_) {
+        if (DeadlineExpired(now)) {
             // Event 6 (spec 3.1.5): "Quality Mode PDU or timeout" -> the
             // missing PDU becomes DYNAMIC_QUALITY and the negotiation proceeds
             // to Training. Non-fatal: no SNDC_CLOSE.
@@ -286,7 +339,7 @@ void RdpsndServer::Poll(std::chrono::steady_clock::time_point now) {
         return;
     }
     if (phase_ == Phase::kAwaitTrainingConfirm) {
-        if (now >= negotiation_deadline_) SendClose();
+        if (DeadlineExpired(now)) SendClose();
         return;
     }
     if (phase_ != Phase::kReady) return;
@@ -296,12 +349,23 @@ void RdpsndServer::Poll(std::chrono::steady_clock::time_point now) {
     // was already stopped; Poll returns without touching it.
     if (!client_alive_ || !format_valid_ ||
         client_version_ < rtsc::proto::kSndVersionWin8) {
+        // A pre-8 peer can never receive Wave2: release the capture instead
+        // of idling it for the whole session (B2).
+        if (source_ && client_version_ < rtsc::proto::kSndVersionWin8) {
+            source_->Stop();
+        }
         return;
     }
 
     // The audio epoch and the pump cadence are anchored to the first Poll
     // after readiness, so the first block carries timeStamp = 0.
     if (!epoch_) epoch_ = now;
+    if (source_) {
+        const rtsc::audio::AudioCaptureSource::Stats stats = source_->stats();
+        capture_start_failed_ = stats.start_failed;
+        capture_device_lost_ = stats.device_lost;
+        capture_rejected_ = stats.rejected;
+    }
     if (!next_audio_due_) next_audio_due_ = now;
     if (now < *next_audio_due_) return;
     *next_audio_due_ = now + kAudioBlockInterval;
@@ -344,35 +408,49 @@ void RdpsndServer::EmitWave2(const std::vector<uint8_t>& data,
                .count()));
     const uint16_t time_stamp =
         static_cast<uint16_t>(elapsed_ms & 0xFFFF);
+    // dwAudioTimeStamp is the capture time in milliseconds since the system
+    // started ([MS-RDPEA] 2.2.3.10); the caller's steady clock measures exactly
+    // that, so it is forwarded instead of a constant zero.
+    const uint32_t audio_time_stamp = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            now.time_since_epoch())
+            .count());
     const uint8_t block_no = next_block_no_;
-    // The wave data cannot exceed what the 16-bit BodySize carries; upstream
-    // (the 20 ms sine source) never produces more than one block, so trailing
-    // bytes are dropped defensively rather than overflowing the wire field.
-    const size_t actual =
-        data.size() < kMaxWave2Data ? data.size() : kMaxWave2Data;
-    const std::vector<uint8_t> payload(
-        data.begin(),
-        data.begin() + static_cast<std::ptrdiff_t>(actual));
+    // A Wave2 body must carry whole sample frames and must fit the 16-bit
+    // BodySize field. Sending a frame-aligned prefix would cut a sample in two,
+    // so a non-conforming source block is dropped whole instead of truncated.
+    const size_t frame_bytes =
+        rtsc::proto::SndPcmFrameBytes(advertised_format_);
+    if (frame_bytes == 0 || data.size() > kMaxWave2Data ||
+        data.size() % frame_bytes != 0) {
+        ++dropped_blocks_;
+        return;
+    }
     SendRdpsnd(rtsc::proto::SndMsgType::kWave2,
-               rtsc::proto::BuildWave2Body(time_stamp, 0, block_no, 0,
-                                           payload));
+               rtsc::proto::BuildWave2Body(time_stamp, client_format_no_,
+                                           block_no, audio_time_stamp, data));
     ++wave2_count_;
-    bytes_sent_ += payload.size();
+    bytes_sent_ += data.size();
     in_flight_.push_back(block_no);
     next_block_no_ = static_cast<uint8_t>(next_block_no_ + 1);
 }
 
 rtsc::proto::SndAudioFormat RdpsndServer::FormatFromSource(
     const rtsc::audio::PcmFormat& format) {
-    // Design 7.2 / D13: nAvgBytesPerSec = rate * channels * 2,
-    // nBlockAlign = channels * 2 (16-bit PCM).
+    // Design 7.2 / D13: derive the byte-rate fields from the actual sample
+    // width so the AUDIO_FORMAT is self-consistent. Start() has already
+    // enforced the 16-bit PCM contract, so this is 2 bytes per sample in
+    // practice.
     rtsc::proto::SndAudioFormat fmt;
     fmt.format_tag = rtsc::proto::SndAudioFormat::kFormatPcm;
     fmt.channels = format.channels;
     fmt.samples_per_sec = format.samples_per_sec;
     fmt.bits_per_sample = format.bits_per_sample;
-    fmt.avg_bytes_per_sec = format.samples_per_sec * format.channels * 2;
-    fmt.block_align = static_cast<uint16_t>(format.channels * 2);
+    const uint32_t bytes_per_sample = format.bits_per_sample / 8u;
+    fmt.avg_bytes_per_sec =
+        format.samples_per_sec * format.channels * bytes_per_sample;
+    fmt.block_align =
+        static_cast<uint16_t>(format.channels * bytes_per_sample);
     fmt.cb_size = 0;
     return fmt;
 }

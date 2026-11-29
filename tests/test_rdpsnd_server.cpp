@@ -43,8 +43,9 @@ using rtsc::audio::PcmFormat;
 // silent. Start always succeeds so the negotiation path is reachable.
 class FakeSource final : public AudioCaptureSource {
  public:
-    explicit FakeSource(std::deque<std::vector<uint8_t>> blocks)
-        : blocks_(std::move(blocks)) {}
+    explicit FakeSource(std::deque<std::vector<uint8_t>> blocks,
+                        PcmFormat format = PcmFormat{2, 44100, 16})
+        : blocks_(std::move(blocks)), format_(format) {}
     bool Start() override { running_ = true; return true; }
     void Stop() override { running_ = false; }
     bool Poll(std::vector<uint8_t>& pcm) override {
@@ -56,18 +57,27 @@ class FakeSource final : public AudioCaptureSource {
         blocks_.pop_front();
         return true;
     }
-    PcmFormat format() const override { return {2, 44100, 16}; }
+    PcmFormat format() const override { return format_; }
     bool ok() const override { return running_; }
     bool running() const { return running_; }
 
  private:
     std::deque<std::vector<uint8_t>> blocks_;
+    PcmFormat format_;
     bool running_ = false;
 };
 
 std::unique_ptr<FakeSource> Source(std::vector<std::vector<uint8_t>> blocks) {
     return std::make_unique<FakeSource>(std::deque<std::vector<uint8_t>>(
         blocks.begin(), blocks.end()));
+}
+
+// Same source with a caller-chosen capture format, to exercise the Start-time
+// format contract.
+std::unique_ptr<FakeSource> SourceFmt(std::vector<std::vector<uint8_t>> blocks,
+                                     PcmFormat format) {
+    return std::make_unique<FakeSource>(
+        std::deque<std::vector<uint8_t>>(blocks.begin(), blocks.end()), format);
 }
 
 // Four-byte per-client block, small enough that the window arithmetic is easy
@@ -150,6 +160,16 @@ void FeedClientFormats(RdpsndServer& s, uint16_t version = 8, bool alive = true,
          BuildClientFormatsBody(flags, 0xFFFFFFFF, 0, 0, version, {format}));
 }
 
+// The same answer with an arbitrary ordered format list: the server must pick
+// the index of the format it can actually produce, not blindly index 0.
+void FeedClientFormatsList(RdpsndServer& s, uint16_t version, bool alive,
+                           const std::vector<SndAudioFormat>& formats) {
+    const uint32_t flags =
+        alive ? static_cast<uint32_t>(kSndCapsAlive) : uint32_t{0};
+    Feed(s, SndMsgType::kFormats,
+         BuildClientFormatsBody(flags, 0xFFFFFFFF, 0, 0, version, formats));
+}
+
 // Runs the whole negotiation up to kReady, assuming a version-8 client that
 // answers formats, quality mode and training confirm.
 void HandshakeReady(RdpsndServer& s) {
@@ -224,7 +244,13 @@ RTSC_TEST(rdpsnd_server_s1_first_frame_bytes) {
     CHECK_EQ(s.wave2_count(), static_cast<unsigned>(1));
 
     // Byte-exact first Wave2: prolog 0D 00 10 00, then a 12-byte header with
-    // timeStamp=0, formatNo=0, blockNo=1, pad, audioTimeStamp=0, then data.
+    // timeStamp=0, formatNo=0, blockNo=1, pad, then the capture timestamp in
+    // milliseconds since the steady-clock epoch ([MS-RDPEA] 2.2.3.10), then
+    // data.
+    const uint32_t uptime_ms = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            t0.time_since_epoch())
+            .count());
     std::optional<std::vector<uint8_t>> wave2_chunk;
     for (const auto& m : sent) {
         SndPdu p;
@@ -238,7 +264,10 @@ RTSC_TEST(rdpsnd_server_s1_first_frame_bytes) {
         const std::vector<uint8_t> want = {
             0x0D, 0x00, 0x10, 0x00,                          // prolog
             0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,  // header
-            0x00, 0x00, 0x00, 0x00,                          // audioTimeStamp
+            static_cast<uint8_t>(uptime_ms & 0xFF),
+            static_cast<uint8_t>((uptime_ms >> 8) & 0xFF),
+            static_cast<uint8_t>((uptime_ms >> 16) & 0xFF),
+            static_cast<uint8_t>((uptime_ms >> 24) & 0xFF),
             0x11, 0x22, 0x33, 0x44};                         // data
         CHECK(*wave2_chunk == want);
     }
@@ -252,7 +281,7 @@ RTSC_TEST(rdpsnd_server_s1_first_frame_bytes) {
         CHECK_EQ(parsed.time_stamp, static_cast<uint16_t>(0));
         CHECK_EQ(parsed.format_no, static_cast<uint16_t>(0));
         CHECK_EQ(parsed.block_no, static_cast<uint8_t>(1));
-        CHECK_EQ(parsed.audio_time_stamp, static_cast<uint32_t>(0));
+        CHECK_EQ(parsed.audio_time_stamp, uptime_ms);
         CHECK(parsed.data == std::vector<uint8_t>({0x11, 0x22, 0x33, 0x44}));
     }
     CHECK_EQ(s.in_flight(), static_cast<size_t>(1));
@@ -645,4 +674,354 @@ RTSC_TEST(rdpsnd_server_version5_skips_quality_mode) {
     CHECK_EQ(CountType(sent, SndMsgType::kTraining), static_cast<size_t>(1));
 }
 
+// [MS-RDPEA] 2.2.3.10: Wave2.wFormatNo is the index of the audio format in the
+// client's Client Audio Formats PDU. A client may list formats the server
+// cannot produce before the one it can; the server must send that entry's
+// index, otherwise the client decodes the PCM with the wrong format.
+RTSC_TEST(rdpsnd_server_wave2_uses_matching_client_format_index) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(0xA1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    s.Start();
+
+    SndAudioFormat eight_bit = Advertised();
+    eight_bit.bits_per_sample = 8;
+    eight_bit.avg_bytes_per_sec = 44100 * 2;
+    eight_bit.block_align = 2;
+    FeedClientFormatsList(s, /*version=*/8, /*alive=*/true,
+                          {eight_bit, Advertised()});
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    Feed(s, SndMsgType::kTraining, BuildTrainingConfirmBody(0, 0));
+    CHECK(s.phase() == RdpsndServer::Phase::kReady);
+    CHECK_EQ(s.wave2_count(), static_cast<unsigned>(0));
+
+    s.Poll(Clock::now());
+    CHECK_EQ(CountType(sent, SndMsgType::kWave2), static_cast<size_t>(1));
+    const auto body = FirstBody(sent, SndMsgType::kWave2);
+    CHECK(body.has_value());
+    SndWave2 wave;
+    CHECK(SndWave2::parse(*body, wave) == Status::Ok);
+    CHECK_EQ(wave.format_no, static_cast<uint16_t>(1));
+}
+
+
+// A source block that is not a whole number of sample frames cannot be sent:
+// truncating it to a frame boundary would cut a sample in two.
+RTSC_TEST(rdpsnd_server_drops_misaligned_block) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({{0x11, 0x22, 0x33}}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    s.Start();
+    FeedClientFormats(s);
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    Feed(s, SndMsgType::kTraining, BuildTrainingConfirmBody(0, 0));
+    CHECK(s.phase() == RdpsndServer::Phase::kReady);
+
+    s.Poll(Clock::now());
+
+    CHECK_EQ(s.wave2_count(), static_cast<unsigned>(0));
+    CHECK_EQ(s.dropped_blocks(), static_cast<unsigned>(1));
+    CHECK_EQ(s.in_flight(), static_cast<size_t>(0));
+    CHECK_EQ(CountType(sent, SndMsgType::kWave2), static_cast<size_t>(0));
+}
+
+// A frame-aligned block too large for the 16-bit BodySize is dropped whole, not
+// silently truncated mid-block (the old behaviour kept the block in flight).
+RTSC_TEST(rdpsnd_server_drops_oversized_block) {
+    std::vector<std::vector<uint8_t>> sent;
+    const std::vector<uint8_t> big(65528, 0x7F);  // 4-byte frames, 5 over max
+    RdpsndServer s(Source({big}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    s.Start();
+    FeedClientFormats(s);
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    Feed(s, SndMsgType::kTraining, BuildTrainingConfirmBody(0, 0));
+    CHECK(s.phase() == RdpsndServer::Phase::kReady);
+
+    s.Poll(Clock::now());
+
+    CHECK_EQ(s.wave2_count(), static_cast<unsigned>(0));
+    CHECK_EQ(s.dropped_blocks(), static_cast<unsigned>(1));
+    CHECK_EQ(s.in_flight(), static_cast<size_t>(0));
+    CHECK_EQ(CountType(sent, SndMsgType::kWave2), static_cast<size_t>(0));
+}
+// A client must never send SNDC_WAVE: it is server-to-client only, and its
+// BodySize does not describe a plain body, so its payload must not be parsed
+// as further length-prefixed PDUs.
+RTSC_TEST(rdpsnd_server_rejects_client_wave_pdu) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    s.Start();
+
+    ByteWriter w;
+    w.u16le(0x2222);  // wTimeStamp
+    w.u16le(0);       // wFormatNo
+    w.u8(1);          // cBlockNo
+    w.u8(0); w.u8(0); w.u8(0);
+    w.u8(0x10); w.u8(0x20); w.u8(0x30); w.u8(0x40);
+    // A would-be Close PDU trailer: an old "skip 16 bytes" path would accept
+    // it as a real PDU and leave malformed_pdu_count at 0.
+    w.u8(static_cast<uint8_t>(SndMsgType::kClose));
+    w.u8(0);
+    w.u16le(0);
+    Feed(s, SndMsgType::kWave, w.take());
+
+    CHECK_EQ(s.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitClientFormats);
+}
+
+// The Training Confirm must echo the Training PDU wTimeStamp/wPackSize; a
+// mismatch leaves the gate closed rather than starting audio.
+RTSC_TEST(rdpsnd_server_rejects_training_confirm_echo_mismatch) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    s.Start();
+    FeedClientFormats(s);
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitTrainingConfirm);
+
+    Feed(s, SndMsgType::kTraining, BuildTrainingConfirmBody(0, 1));
+    CHECK_EQ(s.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(s.training_confirm_count(), static_cast<unsigned>(0));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitTrainingConfirm);
+
+    // A wrong timestamp alone is equally a violation of the echo rule.
+    Feed(s, SndMsgType::kTraining, BuildTrainingConfirmBody(1, 0));
+    CHECK_EQ(s.malformed_pdu_count(), static_cast<unsigned>(2));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitTrainingConfirm);
+
+    Feed(s, SndMsgType::kTraining, BuildTrainingConfirmBody(0, 0));
+    CHECK_EQ(s.training_confirm_count(), static_cast<unsigned>(1));
+    CHECK(s.phase() == RdpsndServer::Phase::kReady);
+}
+
+// A Wave Confirm body with trailing bytes is malformed and must not free an
+// in-flight slot.
+RTSC_TEST(rdpsnd_server_wave_confirm_body_must_be_exact) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    const auto t0 = Clock::now();
+    s.Start();
+    HandshakeReady(s);
+    s.Poll(t0 + std::chrono::milliseconds(25));
+    CHECK_EQ(s.in_flight(), static_cast<size_t>(1));
+
+    Feed(s, SndMsgType::kWaveConfirm, {0x00, 0x00, 0x01, 0x00, 0x00});
+    CHECK_EQ(s.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(s.wave_confirm_count(), static_cast<unsigned>(0));
+    CHECK_EQ(s.in_flight(), static_cast<size_t>(1));
+
+    Feed(s, SndMsgType::kWaveConfirm, BuildWaveConfirmBody(0, 1));
+    CHECK_EQ(s.wave_confirm_count(), static_cast<unsigned>(1));
+    CHECK_EQ(s.in_flight(), static_cast<size_t>(0));
+}
+
+// A Quality Mode body with trailing bytes is malformed: the negotiation must
+// keep waiting for a well-formed PDU instead of advancing to training.
+RTSC_TEST(rdpsnd_server_rejects_malformed_quality_mode_body) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    s.Start();
+    FeedClientFormats(s);
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitQualityMode);
+
+    Feed(s, SndMsgType::kQualityMode, {0x01, 0x00, 0x00, 0x00, 0x00});
+    CHECK_EQ(s.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(s.quality_mode_count(), static_cast<unsigned>(0));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitQualityMode);
+
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    CHECK_EQ(s.quality_mode_count(), static_cast<unsigned>(1));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitTrainingConfirm);
+}
+
+// Once negotiated out, the channel stays closed: later Polls must not resend
+// SNDC_CLOSE nor start streaming, and the close state is terminal.
+RTSC_TEST(rdpsnd_server_close_is_terminal) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source(ManyBlocks(4)),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); },
+                   std::chrono::milliseconds(50));
+    const auto t0 = Clock::now();
+    s.Start();
+    FeedClientFormats(s);
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitTrainingConfirm);
+
+    s.Poll(t0 + std::chrono::milliseconds(120));
+    CHECK(s.phase() == RdpsndServer::Phase::kClosed);
+    CHECK_EQ(s.close_sent_count(), static_cast<unsigned>(1));
+
+    s.Poll(t0 + std::chrono::milliseconds(500));
+    s.Poll(t0 + std::chrono::milliseconds(900));
+    CHECK_EQ(s.close_sent_count(), static_cast<unsigned>(1));
+    CHECK_EQ(CountType(sent, SndMsgType::kClose), static_cast<size_t>(1));
+    CHECK_EQ(CountType(sent, SndMsgType::kWave2), static_cast<size_t>(0));
+    CHECK_EQ(s.in_flight(), static_cast<size_t>(0));
+}
+
+// The server only advertises 16-bit PCM it can actually produce. A source with
+// any other format must leave the channel idle instead of advertising a
+// self-contradictory AUDIO_FORMAT (bits 8 with 16-bit blockAlign, etc.).
+RTSC_TEST(rdpsnd_server_refuses_unsupported_source_format) {
+    const std::vector<PcmFormat> bad = {
+        PcmFormat{2, 44100, 8},   // not 16-bit
+        PcmFormat{0, 44100, 16},  // no channels
+        PcmFormat{2, 0, 16},      // no sample rate
+    };
+    for (const auto& format : bad) {
+        std::vector<std::vector<uint8_t>> sent;
+        RdpsndServer s(SourceFmt({TaggedBlock(1)}, format),
+                       [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+        s.Start();
+        CHECK(!s.started());
+        CHECK(s.phase() == RdpsndServer::Phase::kIdle);
+        CHECK(sent.empty());
+        CHECK_EQ(CountType(sent, SndMsgType::kFormats), static_cast<size_t>(0));
+    }
+}
+
+// A late Poll tick must emit one block, not a burst of catch-up blocks: audio
+// is real-time and the capture source is drained at most once per tick.
+RTSC_TEST(rdpsnd_server_poll_late_tick_emits_one_block) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source(ManyBlocks(10)),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    const auto t0 = Clock::now();
+    s.Start();
+    HandshakeReady(s);
+
+    s.Poll(t0);
+    const unsigned after_first = s.wave2_count();
+    CHECK(after_first <= 1);
+    s.Poll(t0 + std::chrono::milliseconds(100));  // five intervals late
+    CHECK_EQ(s.wave2_count(), after_first + 1);
+    s.Poll(t0 + std::chrono::milliseconds(120));
+    CHECK_EQ(s.wave2_count(), after_first + 2);
+}
+// The first block anchors timeStamp=0 and dwAudioTimeStamp=epoch; the pump then
+// emits once per 20 ms and timeStamp advances by the cadence, not by poll drift.
+RTSC_TEST(rdpsnd_server_first_block_anchor_and_cadence) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source(ManyBlocks(6)),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    const auto t0 = Clock::now();
+    s.Start();
+    HandshakeReady(s);
+
+    s.Poll(t0);
+    CHECK_EQ(s.wave2_count(), static_cast<unsigned>(1));
+    s.Poll(t0 + std::chrono::milliseconds(19));
+    CHECK_EQ(s.wave2_count(), static_cast<unsigned>(1));
+    s.Poll(t0 + std::chrono::milliseconds(20));
+    CHECK_EQ(s.wave2_count(), static_cast<unsigned>(2));
+
+    std::vector<SndPdu> waves;
+    for (const auto& m : sent) {
+        SndPdu p;
+        if (ParseMessage(m, p) && p.prolog.msg_type == SndMsgType::kWave2) {
+            waves.push_back(p);
+        }
+    }
+    CHECK_EQ(waves.size(), static_cast<size_t>(2));
+    if (waves.size() == 2) {
+        SndWave2 first;
+        SndWave2 second;
+        CHECK(SndWave2::parse(waves[0].body, first) == Status::Ok);
+        CHECK(SndWave2::parse(waves[1].body, second) == Status::Ok);
+        CHECK_EQ(first.time_stamp, static_cast<uint16_t>(0));
+        CHECK_EQ(second.time_stamp, static_cast<uint16_t>(20));
+        const uint32_t t0_ms = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                t0.time_since_epoch())
+                .count());
+        CHECK_EQ(first.audio_time_stamp, t0_ms);
+        CHECK_EQ(second.audio_time_stamp, t0_ms + 20);
+    }
+}
+// A client echo whose geometry contradicts itself (blockAlign/avgBytesPerSec)
+// would reject every streamed frame, so the server must not select it.
+RTSC_TEST(rdpsnd_server_rejects_inconsistent_client_format_geometry) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); },
+                   std::chrono::milliseconds(5000));
+    s.Start();
+
+    SndAudioFormat bad_align = Advertised();
+    bad_align.block_align = 3;
+    FeedClientFormatsList(s, 8, true, {bad_align});
+    CHECK(!s.format_valid());
+    CHECK(s.phase() == RdpsndServer::Phase::kReady);
+    s.Poll(Clock::now());
+    CHECK(CountType(sent, SndMsgType::kWave2) == 0);
+
+    SndAudioFormat bad_average = Advertised();
+    bad_average.avg_bytes_per_sec = 12345;
+    FeedClientFormatsList(s, 8, true, {bad_average});
+    CHECK(!s.format_valid());
+    CHECK(s.phase() == RdpsndServer::Phase::kReady);
+    s.Poll(Clock::now());
+    CHECK(CountType(sent, SndMsgType::kWave2) == 0);
+}
+
+// [MS-RDPEA] 2.2.2.3 defines three quality modes; an unknown value must not
+// advance the negotiation.
+RTSC_TEST(rdpsnd_server_rejects_unknown_quality_mode) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); },
+                   std::chrono::milliseconds(5000));
+    s.Start();
+    FeedClientFormats(s);
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitQualityMode);
+
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(0xFFFF));
+    CHECK_EQ(s.quality_mode_count(), static_cast<unsigned>(0));
+    CHECK_EQ(s.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitQualityMode);
+
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    CHECK_EQ(s.quality_mode_count(), static_cast<unsigned>(1));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitTrainingConfirm);
+    CHECK_EQ(CountType(sent, SndMsgType::kTraining), static_cast<size_t>(1));
+}
+// A pre-8 client can never receive Wave2: the capture source is released
+// instead of idling for the whole session (design B2).
+RTSC_TEST(rdpsnd_server_version7_stops_capture) {
+    std::vector<std::vector<uint8_t>> sent;
+    auto source = Source({TaggedBlock(1)});
+    auto* raw = source.get();
+    RdpsndServer s(std::move(source),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    s.Start();
+    CHECK(raw->running());
+    FeedClientFormats(s, /*version=*/7, /*alive=*/true);
+    Feed(s, SndMsgType::kQualityMode, BuildQualityModeBody(kQualityHigh));
+    Feed(s, SndMsgType::kTraining, BuildTrainingConfirmBody(0, 0));
+    CHECK(s.phase() == RdpsndServer::Phase::kReady);
+
+    s.Poll(Clock::now());
+    CHECK(!raw->running());
+}
+
+// negotiation_timeout == 0 disables the deadline (cliprdr convention).
+RTSC_TEST(rdpsnd_server_zero_negotiation_timeout_never_closes) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpsndServer s(Source({TaggedBlock(1)}),
+                   [&](const std::vector<uint8_t>& m) { sent.push_back(m); },
+                   std::chrono::milliseconds(0));
+    s.Start();
+    const auto t0 = Clock::now();
+    FeedClientFormats(s, /*version=*/8, /*alive=*/true);
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitQualityMode);
+
+    s.Poll(t0 + std::chrono::hours(1));
+    CHECK_EQ(s.close_sent_count(), static_cast<unsigned>(0));
+    CHECK(s.phase() == RdpsndServer::Phase::kAwaitQualityMode);
+}
 int main() { return rtsc::test::run_all("rtsc_rdpsnd_server_tests"); }

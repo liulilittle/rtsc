@@ -419,4 +419,27 @@ RTSC_TEST(server_channel_id_is_fixed_1002) {
     CHECK_EQ(max_dynamic, static_cast<uint16_t>(65535));
 }
 
+// The DomainMCSPDU choice is direction-bearing: clients send Request, servers
+// send Indication. The direction-checked helpers must reject the other choice
+// so a peer cannot drive a role with the wrong PDU ([MS-RDPBCGR] 3.2.5.1 /
+// 3.3.5.1).
+RTSC_TEST(send_data_direction_helpers_reject_wrong_choice) {
+    const std::vector<uint8_t> payload = {0x11, 0x22};
+    const auto request = McsSendData::build_request(1007, 1003, payload);
+    const auto indication = McsSendData::build_indication(1002, 1003, payload);
+
+    McsSendData sd;
+    CHECK(McsSendData::parse_request(request.data(), request.size(), sd) ==
+          Status::Ok);
+    CHECK(sd.is_request);
+    CHECK(McsSendData::parse_indication(request.data(), request.size(), sd) ==
+          Status::InvalidType);
+
+    CHECK(McsSendData::parse_indication(indication.data(), indication.size(),
+                                        sd) == Status::Ok);
+    CHECK(!sd.is_request);
+    CHECK(McsSendData::parse_request(indication.data(), indication.size(), sd) ==
+          Status::InvalidType);
+}
+
 int main() { return rtsc::test::run_all("rtsc_mcs_domain_tests"); }

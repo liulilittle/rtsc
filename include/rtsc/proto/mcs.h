@@ -227,6 +227,7 @@ struct McsSendData {
     uint16_t channel_id = 0;
     McsDataPriority priority = McsDataPriority::kHigh;
     McsSegmentation segmentation = McsSegmentation::kBeginEnd;
+    bool is_request = false;  // true for Send Data Request (client -> server)
     std::vector<uint8_t> user_data;
 
     static std::vector<uint8_t> build_request(uint16_t initiator, uint16_t channel_id,
@@ -235,7 +236,11 @@ struct McsSendData {
     static std::vector<uint8_t> build_indication(uint16_t initiator, uint16_t channel_id,
                                                  const std::vector<uint8_t>& user_data,
                                                  McsDataPriority priority = McsDataPriority::kHigh);
+    // Accepts either direction; `is_request` records which one was seen.
     static Status parse(const uint8_t* data, size_t size, McsSendData& out);
+    // Direction-checked parsers: reject the opposite choice with InvalidType.
+    static Status parse_request(const uint8_t* data, size_t size, McsSendData& out);
+    static Status parse_indication(const uint8_t* data, size_t size, McsSendData& out);
 };
 
 // Disconnect Provider Ultimatum ([MS-RDPBCGR] 2.2.2.3).

@@ -203,7 +203,7 @@ struct WinScardApi {
     FnFreeMemory free_memory = nullptr;
 
     bool Load() {
-        if (module != nullptr) return true;
+        if (module != nullptr) return complete_;
         module = ::LoadLibraryW(L"winscard.dll");
         if (module == nullptr) return false;
         establish_context = reinterpret_cast<FnEstablishContext>(
@@ -280,7 +280,7 @@ struct WinScardApi {
             reinterpret_cast<void*>(::GetProcAddress(module, "SCardReconnect")));
         free_memory = reinterpret_cast<FnFreeMemory>(
             reinterpret_cast<void*>(::GetProcAddress(module, "SCardFreeMemory")));
-        return establish_context != nullptr && release_context != nullptr &&
+        complete_ = establish_context != nullptr && release_context != nullptr &&
                is_valid_context != nullptr &&
                list_reader_groups != nullptr &&
                list_reader_groups_w != nullptr && list_readers != nullptr &&
@@ -305,7 +305,128 @@ struct WinScardApi {
                release_started_event != nullptr && cancel != nullptr &&
                state != nullptr && reconnect != nullptr &&
                free_memory != nullptr;
+        return complete_;
     }
+
+    // True only when every required entry point resolved. A DLL that loaded but
+    // is missing one export (or a host where winscard.dll is a stub) must not
+    // report available: a half-loaded API would leave some IOCTLs with a null
+    // function pointer. Computed from the table (not cached from Load()) so a
+    // half-loaded DLL is rejected no matter how the load was triggered.
+    bool complete() const {
+        return complete_ && establish_context != nullptr &&
+               release_context != nullptr && is_valid_context != nullptr &&
+               list_reader_groups != nullptr &&
+               list_reader_groups_w != nullptr && list_readers != nullptr &&
+               list_readers_w != nullptr && get_status_change != nullptr &&
+               get_status_change_w != nullptr && locate_cards != nullptr &&
+               locate_cards_w != nullptr && locate_cards_by_atr != nullptr &&
+               locate_cards_by_atr_w != nullptr && connect != nullptr &&
+               connect_w != nullptr && disconnect != nullptr &&
+               begin_transaction != nullptr && end_transaction != nullptr &&
+               status != nullptr && status_w != nullptr && transmit != nullptr &&
+               control != nullptr && get_attrib != nullptr &&
+               set_attrib != nullptr && read_cache != nullptr &&
+               read_cache_w != nullptr && write_cache != nullptr &&
+               write_cache_w != nullptr && get_reader_icon != nullptr &&
+               get_device_type_id != nullptr && get_transmit_count != nullptr &&
+               access_started_event != nullptr &&
+               release_started_event != nullptr && cancel != nullptr &&
+               state != nullptr && reconnect != nullptr && free_memory != nullptr;
+    }
+
+    // Test seam: the completion flag is normally the result of Load(); tests
+    // flip it to simulate a DLL that loaded but missed an export.
+    void set_complete(bool value) { complete_ = value; }
+
+    // Test seam: clears one resolved entry point so a test can observe the
+    // half-loaded state (module present, one export missing).
+    void DropEntryPoint(const char* name) {
+        if (name == nullptr) return;
+        if (std::strcmp(name, "SCardEstablishContext") == 0) {
+            establish_context = nullptr;
+        } else if (std::strcmp(name, "SCardFreeMemory") == 0) {
+            free_memory = nullptr;
+        } else if (std::strcmp(name, "SCardTransmit") == 0) {
+            transmit = nullptr;
+        }
+    }
+
+    // Test seam: reports whether the named export resolved. A stub DLL that
+    // loads but omits an export is the half-loaded case the gate must reject.
+    bool HasEntryPoint(const char* name) const {
+        if (name == nullptr) return false;
+        const char* table[] = {
+            "SCardEstablishContext", "SCardReleaseContext",
+            "SCardIsValidContext",   "SCardListReaderGroupsA",
+            "SCardListReaderGroupsW","SCardListReadersA",
+            "SCardListReadersW",     "SCardGetStatusChangeA",
+            "SCardGetStatusChangeW", "SCardLocateCardsA",
+            "SCardLocateCardsW",     "SCardLocateCardsByATRA",
+            "SCardLocateCardsByATRW","SCardConnectA",
+            "SCardConnectW",         "SCardDisconnect",
+            "SCardBeginTransaction", "SCardEndTransaction",
+            "SCardStatusA",          "SCardStatusW",
+            "SCardTransmit",         "SCardControl",
+            "SCardGetAttrib",        "SCardSetAttrib",
+            "SCardReadCacheA",       "SCardReadCacheW",
+            "SCardWriteCacheA",      "SCardWriteCacheW",
+            "SCardGetReaderIconW",   "SCardGetDeviceTypeIdW",
+            "SCardGetTransmitCount", "SCardAccessStartedEvent",
+            "SCardReleaseStartedEvent","SCardCancel",
+            "SCardState",            "SCardReconnect",
+            "SCardFreeMemory",
+        };
+        const void* const fns[] = {
+            reinterpret_cast<const void*>(establish_context),
+            reinterpret_cast<const void*>(release_context),
+            reinterpret_cast<const void*>(is_valid_context),
+            reinterpret_cast<const void*>(list_reader_groups),
+            reinterpret_cast<const void*>(list_reader_groups_w),
+            reinterpret_cast<const void*>(list_readers),
+            reinterpret_cast<const void*>(list_readers_w),
+            reinterpret_cast<const void*>(get_status_change),
+            reinterpret_cast<const void*>(get_status_change_w),
+            reinterpret_cast<const void*>(locate_cards),
+            reinterpret_cast<const void*>(locate_cards_w),
+            reinterpret_cast<const void*>(locate_cards_by_atr),
+            reinterpret_cast<const void*>(locate_cards_by_atr_w),
+            reinterpret_cast<const void*>(connect),
+            reinterpret_cast<const void*>(connect_w),
+            reinterpret_cast<const void*>(disconnect),
+            reinterpret_cast<const void*>(begin_transaction),
+            reinterpret_cast<const void*>(end_transaction),
+            reinterpret_cast<const void*>(status),
+            reinterpret_cast<const void*>(status_w),
+            reinterpret_cast<const void*>(transmit),
+            reinterpret_cast<const void*>(control),
+            reinterpret_cast<const void*>(get_attrib),
+            reinterpret_cast<const void*>(set_attrib),
+            reinterpret_cast<const void*>(read_cache),
+            reinterpret_cast<const void*>(read_cache_w),
+            reinterpret_cast<const void*>(write_cache),
+            reinterpret_cast<const void*>(write_cache_w),
+            reinterpret_cast<const void*>(get_reader_icon),
+            reinterpret_cast<const void*>(get_device_type_id),
+            reinterpret_cast<const void*>(get_transmit_count),
+            reinterpret_cast<const void*>(access_started_event),
+            reinterpret_cast<const void*>(release_started_event),
+            reinterpret_cast<const void*>(cancel),
+            reinterpret_cast<const void*>(state),
+            reinterpret_cast<const void*>(reconnect),
+            reinterpret_cast<const void*>(free_memory),
+        };
+        constexpr size_t kCount = sizeof(table) / sizeof(table[0]);
+        static_assert(sizeof(table) / sizeof(table[0]) ==
+                          sizeof(fns) / sizeof(fns[0]),
+                      "table/fns mismatch");
+        for (size_t i = 0; i < kCount; ++i) {
+            if (std::strcmp(table[i], name) == 0) return fns[i] != nullptr;
+        }
+        return false;
+    }
+
+    bool complete_ = false;
 };
 
 WinScardApi& Api() {
@@ -336,9 +457,14 @@ bool DecodeId(const std::vector<uint8_t>& bytes, uint64_t& id) {
 
 class WinSmartCardBackend final : public ISmartCardBackend {
  public:
-    WinSmartCardBackend() : api_(Api()), available_(api_.module != nullptr) {}
+    WinSmartCardBackend() : api_(Api()), available_(api_.complete()) {}
 
     bool available() const override { return available_; }
+
+    // Test seam: a half-loaded DLL (module present, one export missing) must
+    // report unavailable. Sets the API's completion flag without touching the
+    // real winscard.dll.
+    void SetApiCompleteForTest(bool complete) { api_.set_complete(complete); available_ = complete; }
 
     uint32_t EstablishContext(uint32_t scope,
                               std::vector<uint8_t>& context) override {
@@ -1443,11 +1569,26 @@ std::unique_ptr<ISmartCardBackend> MakeSmartCardBackend() {
     return backend;
 }
 
+bool SmartCardBackendIsComplete() { return Api().complete(); }
+
+bool SmartCardBackendHasEntryPoint(const char* export_name) {
+    if (export_name == nullptr) return false;
+    const WinScardApi& api = Api();
+    return api.HasEntryPoint(export_name);
+}
+
+void SmartCardBackendDropEntryPoint(const char* export_name) {
+    if (export_name == nullptr) return;
+    Api().DropEntryPoint(export_name);
+}
+
 #else  // !defined(_WIN32)
 
 std::unique_ptr<ISmartCardBackend> MakeSmartCardBackend() {
     return MakeNullSmartCardBackend();
 }
+
+bool SmartCardBackendIsComplete() { return false; }
 
 #endif
 

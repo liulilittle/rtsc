@@ -174,9 +174,34 @@ Error CredsspServer::BuildPubKeyEcho(const TsRequest& req, Bytes& out) {
         return Fail(Status::kUnsupported, "unknown account");
     }
 
+    // [MS-NLMP] 3.3.2: the server verifies the client's NTLMv2 response.
+    // NTProofStr = HMAC(ResponseKey, ServerChallenge || temp), where temp is the
+    // NTLMv2_CLIENT_CHALLENGE (everything after the 16-byte proof). Deriving the
+    // session base key from an unverified proof lets a client choose its own
+    // key; [MS-CSSP] 3.2.5.2 requires the check before any key is derived.
+    constexpr size_t kProofSize = 16;
+    constexpr size_t kTempMinSize =
+        1 + 1 + 6 + 8 + 8 + 4;  // RespType..Z(4) before the AV pairs
+    if (auth.nt_response.size() < kProofSize + kTempMinSize) {
+        return Fail(Status::kMalformed, "NT response too short");
+    }
     const Bytes nt_proof(auth.nt_response.begin(),
-                         auth.nt_response.begin() + static_cast<ptrdiff_t>(16));
+                         auth.nt_response.begin() + static_cast<ptrdiff_t>(kProofSize));
+    const Bytes temp(auth.nt_response.begin() + static_cast<ptrdiff_t>(kProofSize),
+                     auth.nt_response.end());
     const Bytes response_key = Ntowfv2(*password, auth.user, auth.domain);
+    Bytes proof_input;
+    proof_input.insert(proof_input.end(), server_challenge_.begin(),
+                       server_challenge_.end());
+    proof_input.insert(proof_input.end(), temp.begin(), temp.end());
+    const auto expected_proof = crypto::HmacMd5(
+        response_key.data(), response_key.size(), proof_input.data(),
+        proof_input.size());
+    const Bytes expected_proof_bytes(expected_proof.begin(), expected_proof.end());
+    if (expected_proof_bytes.size() != kProofSize ||
+        std::memcmp(expected_proof_bytes.data(), nt_proof.data(), kProofSize) != 0) {
+        return Fail(Status::kMalformed, "NT proof mismatch");
+    }
     const auto sbk = crypto::HmacMd5(response_key.data(), response_key.size(),
                                      nt_proof.data(), nt_proof.size());
     const Bytes session_base_key(sbk.begin(), sbk.end());

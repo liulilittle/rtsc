@@ -375,7 +375,10 @@ Status ParseListReaders(Cursor& c, ScardCall& out) {
         s = c.SimpleReferent(kScardMaxMultiStringBytes, raw);
         if (s != Status::Ok) return s;
         if (raw.size() != bytes) return Status::InvalidField;
-        if (raw.back() != 0) return Status::InvalidField;
+        if (raw.size() < 2 || raw[raw.size() - 1] != 0 ||
+            raw[raw.size() - 2] != 0) {
+            return Status::InvalidField;
+        }
         out.groups_msz = std::move(raw);
     }
     return Status::Ok;
@@ -434,7 +437,7 @@ Status ParseGetStatusChange(Cursor& c, ScardCall& out) {
     uint32_t readers = 0;
     s = c.U32(readers);
     if (s != Status::Ok) return s;
-    if (readers > kScardMaxReaders) return Status::InvalidField;
+    if (readers > kScardMaxStatusChangeReaders) return Status::InvalidField;
     bool states_null = false;
     s = c.Pointer(states_null);
     if (s != Status::Ok) return s;
@@ -494,7 +497,7 @@ Status ParseGetStatusChangeW(Cursor& c, ScardCall& out) {
     uint32_t readers = 0;
     s = c.U32(readers);
     if (s != Status::Ok) return s;
-    if (readers > kScardMaxReaders) return Status::InvalidField;
+    if (readers > kScardMaxStatusChangeReaders) return Status::InvalidField;
     bool states_null = false;
     s = c.Pointer(states_null);
     if (s != Status::Ok) return s;
@@ -522,7 +525,7 @@ Status ParseLocateCardsA(Cursor& c, ScardCall& out) {
     uint32_t readers = 0;
     s = c.U32(readers);
     if (s != Status::Ok) return s;
-    if (readers > kScardMaxReaders) return Status::InvalidField;
+    if (readers > kScardMaxLocateReaders) return Status::InvalidField;
     bool states_null = false;
     s = c.Pointer(states_null);
     if (s != Status::Ok) return s;
@@ -533,7 +536,10 @@ Status ParseLocateCardsA(Cursor& c, ScardCall& out) {
         s = c.SimpleReferent(kScardMaxMultiStringBytes, raw);
         if (s != Status::Ok) return s;
         if (raw.size() != bytes) return Status::InvalidField;
-        if (!raw.empty() && raw.back() != 0) return Status::InvalidField;
+        if (raw.size() < 2 || raw[raw.size() - 1] != 0 ||
+            raw[raw.size() - 2] != 0) {
+            return Status::InvalidField;
+        }
         out.cards_msz = std::move(raw);
     }
     return ReadReaderStateArray(c, readers, states_null, out.reader_states);
@@ -559,7 +565,7 @@ Status ParseLocateCardsW(Cursor& c, ScardCall& out) {
     uint32_t readers = 0;
     s = c.U32(readers);
     if (s != Status::Ok) return s;
-    if (readers > kScardMaxReaders) return Status::InvalidField;
+    if (readers > kScardMaxLocateReaders) return Status::InvalidField;
     bool states_null = false;
     s = c.Pointer(states_null);
     if (s != Status::Ok) return s;
@@ -798,15 +804,15 @@ Status ParseSetAttrib(Cursor& c, ScardCall& out) {
     if (out.set_attr_length > kScardMaxMultiStringBytes) {
         return Status::InvalidField;
     }
-    uint32_t pointer = 0;
-    s = c.U32(pointer);
+    bool pbattr_null = false;
+    s = c.Pointer(pbattr_null);
     if (s != Status::Ok) return s;
-    if (pointer == 0 && out.set_attr_length != 0) return Status::InvalidField;
+    if (pbattr_null && out.set_attr_length != 0) return Status::InvalidField;
     s = ReadContextValue(c, ctx_present, out.handle.context);
     if (s != Status::Ok) return s;
     s = ReadHandleValue(c, handle_present, out.handle);
     if (s != Status::Ok) return s;
-    if (pointer != 0) {
+    if (!pbattr_null) {
         std::vector<uint8_t> raw;
         s = c.SimpleReferent(kScardMaxMultiStringBytes, raw);
         if (s != Status::Ok) return s;
@@ -1016,7 +1022,7 @@ Status ParseLocateCardsByAtrA(Cursor& c, ScardCall& out) {
     uint32_t readers = 0;
     s = c.U32(readers);
     if (s != Status::Ok) return s;
-    if (readers > kScardMaxReaders) return Status::InvalidField;
+    if (readers > kScardMaxLocateReaders) return Status::InvalidField;
     bool states_null = false;
     s = c.Pointer(states_null);
     if (s != Status::Ok) return s;
@@ -1066,7 +1072,7 @@ Status ParseLocateCardsByAtrW(Cursor& c, ScardCall& out) {
     uint32_t readers = 0;
     s = c.U32(readers);
     if (s != Status::Ok) return s;
-    if (readers > kScardMaxReaders) return Status::InvalidField;
+    if (readers > kScardMaxLocateReaders) return Status::InvalidField;
     bool states_null = false;
     s = c.Pointer(states_null);
     if (s != Status::Ok) return s;
@@ -1144,7 +1150,9 @@ bool HandleFits(const ScardHandle& handle) {
 // final NUL. A NULL msz is encoded as a zero count and a NULL pointer.
     bool MultiStringFits(const std::optional<std::vector<uint8_t>>& value) {
         if (!value.has_value()) return true;
-        return !value->empty() && value->size() <= kScardMaxMultiStringBytes;
+        const auto& v = *value;
+        if (v.size() < 2 || v.size() > kScardMaxMultiStringBytes) return false;
+        return v[v.size() - 1] == 0 && v[v.size() - 2] == 0;
     }
 
     // ListReadersW_Return msz is a UTF-16LE multistring: even byte count and
@@ -1244,7 +1252,9 @@ const char* ScardIoctlName(uint32_t code) {
         case ScardIoctl::kListReadersA: return "SCARD_IOCTL_LISTREADERSA";
         case ScardIoctl::kListReadersW: return "SCARD_IOCTL_LISTREADERSW";
         case ScardIoctl::kLocateCardsA: return "SCARD_IOCTL_LOCATECARDSA";
+        case ScardIoctl::kLocateCardsW: return "SCARD_IOCTL_LOCATECARDSW";
         case ScardIoctl::kLocateCardsByAtrA: return "SCARD_IOCTL_LOCATECARDSBYATRA";
+        case ScardIoctl::kLocateCardsByAtrW: return "SCARD_IOCTL_LOCATECARDSBYATRW";
         case ScardIoctl::kAccessStartedEvent: return "SCARD_IOCTL_ACCESSSTARTEDEVENT";
         case ScardIoctl::kCancel: return "SCARD_IOCTL_CANCEL";
         case ScardIoctl::kState: return "SCARD_IOCTL_STATE";
@@ -1263,7 +1273,9 @@ const char* ScardIoctlName(uint32_t code) {
         case ScardIoctl::kGetAttrib: return "SCARD_IOCTL_GETATTRIB";
         case ScardIoctl::kSetAttrib: return "SCARD_IOCTL_SETATTRIB";
         case ScardIoctl::kReadCacheA: return "SCARD_IOCTL_READCACHEA";
+        case ScardIoctl::kReadCacheW: return "SCARD_IOCTL_READCACHEW";
         case ScardIoctl::kWriteCacheA: return "SCARD_IOCTL_WRITECACHEA";
+        case ScardIoctl::kWriteCacheW: return "SCARD_IOCTL_WRITECACHEW";
         case ScardIoctl::kGetReaderIcon: return "SCARD_IOCTL_GETREADERICON";
         case ScardIoctl::kGetDeviceTypeId: return "SCARD_IOCTL_GETDEVICETYPEID";
         case ScardIoctl::kGetTransmitCount: return "SCARD_IOCTL_GETTRANSMITCOUNT";
@@ -1342,7 +1354,11 @@ std::vector<uint8_t> EncodeScardReturn(ScardIoctl code, const ScardReturn& ret) 
 
     switch (code) {
         case ScardIoctl::kEstablishContext: {
-            if (!ok) return e.Finish();
+            if (!ok) {
+                // [MS-RDPESC] 2.2.3: on failure all other fields are zero.
+                WriteContext(e, ScardContext{});
+                return e.Finish();
+            }
             if (!ContextFits(ret.context)) return {};
             WriteContext(e, ret.context);
             WriteContextValue(e, ret.context);
@@ -1379,7 +1395,12 @@ std::vector<uint8_t> EncodeScardReturn(ScardIoctl code, const ScardReturn& ret) 
         case ScardIoctl::kLocateCardsByAtrW:
         case ScardIoctl::kGetStatusChangeA:
         case ScardIoctl::kGetStatusChangeW: {
-            if (ret.reader_states.size() > kScardMaxReaders) return {};
+            const size_t max_readers =
+                (code == ScardIoctl::kGetStatusChangeA ||
+                 code == ScardIoctl::kGetStatusChangeW)
+                    ? kScardMaxStatusChangeReaders
+                    : kScardMaxLocateReaders;
+            if (ret.reader_states.size() > max_readers) return {};
             std::vector<uint8_t> raw;
             raw.reserve(ret.reader_states.size() * 48);
             for (const auto& st : ret.reader_states) {

@@ -246,6 +246,11 @@ std::vector<BackendInfo> EnumerateTlsBackends();
 // shutdown path. Exposed for rule-level testing only.
 Status MapShutdownStatusForTest(int32_t native_status);
 
+// Test hook: forces the next ApplyControlToken call inside Shutdown() to return
+// `status` instead of calling SChannel. Used to cover the S24-c failure path,
+// which a healthy SChannel context never produces on its own.
+void SetApplyControlTokenStatusForTest(int32_t status);
+
 // Test hook: certificate DNS-name matching used by kStrict hostname
 // verification (case-insensitive, single-label wildcard). Exposed for
 // rule-level testing only.

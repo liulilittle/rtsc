@@ -66,7 +66,13 @@ bool IsSaveSessionInfo(const std::vector<uint8_t>& pdu) {
                                       hdr) != proto::Status::Ok) {
         return false;
     }
-    return hdr.pdu_type2 == proto::ShareDataPduType::kSaveSessionInfo;
+    // batch458: Set Error Info ([MS-RDPBCGR] 2.2.5.1.1) is also a session-level
+    // PDU, not graphics. Without this the session machine never sees it after
+    // activation, so has_error_info() stays false and the disconnect reason
+    // ("idle timeout", "logged off by an admin tool") is reported as a bare
+    // transport error.
+    return hdr.pdu_type2 == proto::ShareDataPduType::kSaveSessionInfo ||
+           hdr.pdu_type2 == proto::ShareDataPduType::kSetErrorInfo;
 }
 
 }  // namespace
@@ -302,14 +308,34 @@ void ConnectionDriver::BeginPostClientInfo(DriverStep& out) {
     sc.io_channel_id = machine_.state().io_channel_id;
     sc.desktop_width = static_cast<uint16_t>(machine_config_.desktop_width);
     sc.desktop_height = static_cast<uint16_t>(machine_config_.desktop_height);
+    // The Bitmap Capability Set's preferredBitsPerPixel names the session color
+    // depth and decides whether TS_COLOR fields are palette indices (<=8bpp) or
+    // RGB components ([MS-RDPBCGR] 2.2.7.1.2). Derive it from the same
+    // highColorDepth/want-32bpp combination the Client Core Data advertises:
+    // 32bpp sessions carry RNS_UD_CS_WANT_32BPP_SESSION with highColorDepth=24.
+    if ((machine_config_.early_capability_flags & 0x0002) != 0) {
+        sc.color_depth = 32;
+    } else {
+        sc.color_depth = machine_config_.high_color_depth;
+    }
     // RAIL caps are claimed only when the "rail" static virtual channel was
     // advertised in the Client Network Data (RemoteApp mode).
     for (const auto& name : machine_config_.channel_names) {
         if (name == "rail") {
             sc.rail_mode = true;
-            break;
+        }
+        // Audio redirection: the rdpsnd channel advertisement is the switch that
+        // makes the server stream audio, so the Sound capability set follows the
+        // same flag (the GUI's BuildStaticChannelNames uses one boolean for both).
+        if (name == "rdpsnd") {
+            sc.audio_redirect = true;
         }
     }
+    // The persistent bitmap cache directory must reach the session setup machine:
+    // it reads Cache*.bin files there to advertise their keys in the Persistent
+    // Key List PDU ([MS-RDPBCGR] 2.2.1.17). Without this assignment the loader
+    // saw an empty path and always advertised an empty list.
+    sc.bitmap_cache_dir = machine_config_.bitmap_cache_dir;
     session_ = std::make_unique<proto::SessionSetupMachine>(sc);
     session_->Start();
 }
@@ -402,9 +428,12 @@ void ConnectionDriver::RoutePostConnect(const std::vector<uint8_t>& pdu,
             return;
         }
         if (IsSaveSessionInfo(pdu)) {
-            // 2.2.10.1.1 arrives after activation on the I/O channel; hand it
-            // to the session machine for recording instead of the graphics
-            // pipeline (which would drop it as an unknown update).
+            // Save Session Info (2.2.10.1.1) and Set Error Info (2.2.5.1.1) both
+            // arrive after activation on the I/O channel; hand them to the
+            // session machine for recording instead of the graphics pipeline
+            // (which would drop them as unknown updates). Before batch458 only
+            // Save Session Info was routed, so a post-active Set Error Info left
+            // has_error_info() false and the real disconnect reason was lost.
             const auto ss = session_->OnPdu(pdu.data(), pdu.size());
             if (ss.failed) {
                 out.failed = true;
@@ -481,16 +510,23 @@ DriverStep ConnectionDriver::DriveSecurity(const uint8_t* data, size_t size) {
 
 std::vector<uint8_t> ConnectionDriver::SendApplicationPdu(
     const std::vector<uint8_t>& pdu) {
-    if (standard_rdp_) {
-        if (pdu.empty()) return {};
-        const uint16_t user_channel = machine_.state().user_channel_id;
-        if (user_channel == 0 || io_channel_id_ == 0) return {};
-        const auto framed = proto::McsSendData::build_request(
-            user_channel, io_channel_id_, pdu);
-        if (framed.empty()) return {};
-        return standard_->SendPdu(framed);
-    }
-    return security_ ? security_->SendPdu(pdu) : pdu;
+    if (pdu.empty()) return {};
+    // Every post-active application PDU travels as an MCS Send Data Request on
+    // the I/O channel, under both security models. The peer decodes the frame
+    // with proto::McsSendData::parse and only then reads sd.user_data, so a PDU
+    // handed to the security layer unframed fails that parse and is dropped
+    // silently (observed: client input_events_sent=1 while the server reported
+    // input_injected=0 malformed_pdu=0 unknown_event=0).
+    const uint16_t user_channel = machine_.state().user_channel_id;
+    if (user_channel == 0 || io_channel_id_ == 0) return {};
+    const auto framed = proto::McsSendData::build_request(
+        user_channel, io_channel_id_, pdu);
+    if (framed.empty()) return {};
+    if (standard_rdp_) return standard_->SendPdu(framed);
+    // No security layer yet: the caller is documented to send only after the
+    // session is active, so this is the plain-MCS fallback for a not-yet-secured
+    // driver (unit tests exercise it; production never sends pre-handshake).
+    return security_ ? security_->SendPdu(framed) : framed;
 }
 
 std::vector<uint8_t> ConnectionDriver::SendChannelPdu(
@@ -517,3 +553,4 @@ uint16_t ConnectionDriver::ChannelIdForName(const std::string& name) const {
 }
 
 }  // namespace rtsc::security
+

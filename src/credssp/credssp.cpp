@@ -220,9 +220,23 @@ Error CredsspClient::BuildStep3(const TsRequest& challenge, Bytes& out) {
     }
     if (have_timestamp) {
         flags_value[0] = static_cast<uint8_t>(flags_value[0] | 0x02);
-        const uint8_t hdr[4] = {0x06, 0x00, 0x04, 0x00};
-        target_info_.insert(target_info_.end(), hdr, hdr + 4);
-        target_info_.insert(target_info_.end(), flags_value.begin(), flags_value.end());
+        if (existing_flags.size() == 4) {
+            // The server already sent MsvAvFlags: update it in place instead
+            // of appending a second pair with the same AvId.
+            for (size_t i = 0; i + 4 <= target_info_.size(); ++i) {
+                if (target_info_[i] == 0x06 && target_info_[i + 1] == 0x00 &&
+                    target_info_[i + 2] == 0x04 && target_info_[i + 3] == 0x00) {
+                    for (size_t k = 0; k < 4; ++k) {
+                        target_info_[i + 4 + k] = flags_value[k];
+                    }
+                    break;
+                }
+            }
+        } else {
+            const uint8_t hdr[4] = {0x06, 0x00, 0x04, 0x00};
+            target_info_.insert(target_info_.end(), hdr, hdr + 4);
+            target_info_.insert(target_info_.end(), flags_value.begin(), flags_value.end());
+        }
     }
     // MsvAvChannelBindings ([MS-NLMP] 2.2.2.1): MD5 of a gss_channel_bindings
     // struct whose application_data is the RFC 5929 "tls-server-end-point"
@@ -260,6 +274,13 @@ Error CredsspClient::BuildStep3(const TsRequest& challenge, Bytes& out) {
         target_info_.insert(target_info_.end(), hdr, hdr + 4);
     }
 
+    // [MS-NLMP] 2.2.2.7 / 3.3.2: the AvPairs in the client challenge end with
+    // MsvAvEOL; ComputeNtlmV2 appends the final Z(4).
+    {
+        const uint8_t eol[4] = {0x00, 0x00, 0x00, 0x00};
+        target_info_.insert(target_info_.end(), eol, eol + 4);
+    }
+
     NtlmV2Inputs in;
     in.user = credentials_.user;
     in.domain = credentials_.domain;
@@ -274,7 +295,8 @@ Error CredsspClient::BuildStep3(const TsRequest& challenge, Bytes& out) {
 
     NtlmV2Output v2;
     e = ComputeNtlmV2(in, v2);
-    if (!e.ok()) return Fail(e.status, "NTLMv2 computation failed");
+    if (!e.ok())
+        return Fail(e.status, "NTLMv2 computation failed: " + e.message);
     session_base_key_ = v2.session_base_key;
 
     // Key exchange: a fresh random exported key, encrypted under the session

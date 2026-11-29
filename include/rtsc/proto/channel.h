@@ -60,8 +60,15 @@ class ChannelReassembler {
     // Feeds one chunk (header + payload). Sets `complete` when the LAST flag
     // arrives; `message` then holds the whole message. A chunk without FIRST
     // that has no open sequence is rejected.
+    //
+    // `overflowed` (optional) is set when the per-message or accumulated buffer
+    // cap was hit: the sequence is dropped, so the caller MUST treat it as a
+    // protocol error and reset its counters rather than waiting for more data --
+    // otherwise the peer's next complete message would be delivered after the
+    // dropped one, i.e. out of order.
     Status Feed(const ChannelPduHeader& header, const uint8_t* data, size_t size,
-                bool& complete, std::vector<uint8_t>& message);
+                bool& complete, std::vector<uint8_t>& message,
+                bool* overflowed = nullptr);
 
     void Reset();
     size_t buffered() const { return buffer_.size(); }

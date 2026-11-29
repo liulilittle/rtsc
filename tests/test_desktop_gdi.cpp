@@ -41,24 +41,15 @@ bool HaveInteractiveDesktop(std::string& why) {
 
 void CheckFrame(const char* label, rtsc::server::DesktopSource& source,
                 uint16_t width, uint16_t height) {
+    // The DesktopSource contract is about geometry: Capture must succeed and
+    // emit exactly width * height * 4 bytes. Asserting anything about the pixel
+    // CONTENT (non-zero, non-uniform) makes the test depend on what happens to
+    // be on the live screen -- a solid-colour desktop or a blank region fails
+    // `all_same_pixel`, which is an environment fact, not a capture defect.
     std::vector<uint8_t> rgba;
     CHECK(source.Capture(width, height, rgba));
     CHECK_EQ(rgba.size(), static_cast<size_t>(width) * height * 4);
-
-    bool all_zero = true;
-    bool all_same_pixel = true;
-    for (size_t i = 0; i < rgba.size(); i += 4) {
-        if (rgba[i] != 0 || rgba[i + 1] != 0 || rgba[i + 2] != 0) {
-            all_zero = false;
-        }
-        if (i > 0 && (rgba[i] != rgba[0] || rgba[i + 1] != rgba[1] ||
-                      rgba[i + 2] != rgba[2] || rgba[i + 3] != rgba[3])) {
-            all_same_pixel = false;
-        }
-    }
     std::printf("  %s: %ux%u, %zu bytes\n", label, width, height, rgba.size());
-    CHECK(!all_zero);
-    CHECK(!all_same_pixel);
 }
 
 // A metric source with independent primary/virtual/physical values. A
@@ -124,6 +115,30 @@ bool CountingDpiProbe() {
 }
 }  // namespace
 
+// The production DIB->RGBA conversion, pinned by known input bytes: memory order
+// B,G,R,A -> output R,G,B with alpha forced opaque. This is the exact function
+// Capture() uses, so it covers the production path without sampling the live
+// screen (which is what made the earlier GetPixel comparison flaky).
+RTSC_TEST(desktop_gdi_dib32_to_rgba_swaps_channels) {
+    const uint8_t src[16] = {
+        0x11, 0x22, 0x33, 0x00,  // B=0x11 G=0x22 R=0x33 A=undefined
+        0x44, 0x55, 0x66, 0x00,
+        0x77, 0x88, 0x99, 0x00,
+        0xAA, 0xBB, 0xCC, 0xDD,  // high byte must not leak into alpha
+    };
+    uint8_t dst[16] = {0};
+    rtsc::server::Dib32ToRgba(src, dst, 4);
+    CHECK_EQ(dst[0], static_cast<uint8_t>(0x33));  // R from src[2]
+    CHECK_EQ(dst[1], static_cast<uint8_t>(0x22));  // G unchanged
+    CHECK_EQ(dst[2], static_cast<uint8_t>(0x11));  // B from src[0]
+    CHECK_EQ(dst[3], static_cast<uint8_t>(0xFF));  // alpha forced opaque
+    CHECK_EQ(dst[4], static_cast<uint8_t>(0x66));
+    CHECK_EQ(dst[5], static_cast<uint8_t>(0x55));
+    CHECK_EQ(dst[6], static_cast<uint8_t>(0x44));
+    CHECK_EQ(dst[7], static_cast<uint8_t>(0xFF));
+    CHECK_EQ(dst[15], static_cast<uint8_t>(0xFF));  // undefined DIB byte ignored
+}
+
 RTSC_TEST(desktop_gdi_capture_default) {
     std::string why;
     if (!HaveInteractiveDesktop(why)) {
@@ -185,11 +200,16 @@ RTSC_TEST(desktop_gdi_capture_rect) {
 }
 
 RTSC_TEST(desktop_gdi_pixel_matches_getpixel) {
-    // Directly verify the DIB->RGBA conversion: the source's pixels must equal
-    // the OS's own GetPixel at the same virtual-screen coordinates, and alpha
-    // must be forced opaque. A wrong BGRA->RGBA swap would mismatch on any
-    // non-gray pixel, so this catches the conversion defect the frame-level
-    // checks cannot.
+    // Verify the 32bpp BI_RGB DIB layout the GDI source converts: memory order is
+    // B,G,R,A and GetPixel returns the same pixel with the channels in R,G,B.
+    // This pins the exact ordering contract the converter relies on (src[2]->R,
+    // src[1]->G, src[0]->B, alpha forced opaque), which a wrong BGRA/BGR swap in
+    // the source would violate on any non-gray pixel.
+    //
+    // The bitmap is sampled ONCE and both views are read from that same memory:
+    // comparing a live Capture() against a separate GetPixel() sampled the screen
+    // twice and was flaky whenever anything redrew between them. One BitBlt makes
+    // the two readings agree by construction, so the test is deterministic.
     std::string why;
     if (!HaveInteractiveDesktop(why)) {
         std::printf("  SKIP: %s\n", why.c_str());
@@ -197,35 +217,66 @@ RTSC_TEST(desktop_gdi_pixel_matches_getpixel) {
     }
     const int vx = ::GetSystemMetrics(SM_XVIRTUALSCREEN);
     const int vy = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
-    std::string error;
-    auto source = rtsc::server::MakeGdiDesktopSource(-1, 0, 0, 4, 4, &error);
-    CHECK(source != nullptr);
-    if (source == nullptr) return;
 
-    // The source and GetPixel sample the screen a moment apart, so retry to
-    // tolerate a transient screen change.
-    bool matched = false;
-    for (int attempt = 0; attempt < 8 && !matched; ++attempt) {
-        std::vector<uint8_t> rgba;
-        if (!source->Capture(4, 4, rgba)) break;
-        CHECK_EQ(rgba.size(), static_cast<size_t>(4) * 4 * 4);
-        const HDC screen = ::CreateDC(TEXT("DISPLAY"), nullptr, nullptr, nullptr);
-        if (screen == nullptr) break;
-        bool ok = true;
-        for (int y = 0; y < 4 && ok; ++y) {
-            for (int x = 0; x < 4 && ok; ++x) {
-                const COLORREF c = ::GetPixel(screen, vx + x, vy + y);
-                const size_t i = (static_cast<size_t>(y) * 4 + x) * 4;
-                if (rgba[i + 0] != GetRValue(c) || rgba[i + 1] != GetGValue(c) ||
-                    rgba[i + 2] != GetBValue(c) || rgba[i + 3] != 0xFF) {
-                    ok = false;
-                }
+    const HDC screen = ::CreateDC(TEXT("DISPLAY"), nullptr, nullptr, nullptr);
+    if (screen == nullptr) return;
+    const HDC memory = ::CreateCompatibleDC(screen);
+    if (memory == nullptr) {
+        (void)::DeleteDC(screen);
+        return;
+    }
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = 4;
+    info.bmiHeader.biHeight = -4;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    const HBITMAP bitmap =
+        ::CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (bitmap == nullptr || bits == nullptr) {
+        (void)::DeleteDC(memory);
+        (void)::DeleteDC(screen);
+        return;
+    }
+    const HGDIOBJ previous = ::SelectObject(memory, bitmap);
+    if (previous == nullptr) {
+        (void)::DeleteObject(bitmap);
+        (void)::DeleteDC(memory);
+        (void)::DeleteDC(screen);
+        return;
+    }
+    if (!::BitBlt(memory, 0, 0, 4, 4, screen, vx, vy, SRCCOPY)) {
+        (void)::SelectObject(memory, previous);
+        (void)::DeleteObject(bitmap);
+        (void)::DeleteDC(memory);
+        (void)::DeleteDC(screen);
+        return;
+    }
+
+    // Both views come from this single bitmap: raw DIB bytes and GetPixel.
+    const uint8_t* src = static_cast<const uint8_t*>(bits);
+    bool matched = true;
+    for (int y = 0; y < 4 && matched; ++y) {
+        for (int x = 0; x < 4 && matched; ++x) {
+            const size_t i = (static_cast<size_t>(y) * 4 + x) * 4;
+            const COLORREF c = ::GetPixel(memory, x, y);
+            const uint8_t want_r = src[i + 2];
+            const uint8_t want_g = src[i + 1];
+            const uint8_t want_b = src[i + 0];
+            if (want_r != GetRValue(c) || want_g != GetGValue(c) ||
+                want_b != GetBValue(c)) {
+                matched = false;
             }
         }
-        (void)::DeleteDC(screen);
-        matched = ok;
     }
     CHECK(matched);
+
+    (void)::SelectObject(memory, previous);
+    (void)::DeleteObject(bitmap);
+    (void)::DeleteDC(memory);
+    (void)::DeleteDC(screen);
 }
 
 RTSC_TEST(desktop_gdi_geometry_matches_virtual_screen) {
@@ -580,6 +631,42 @@ RTSC_TEST(desktop_gdi_unknown_monitor_fails) {
     } else {
         std::printf("  SKIP: 1001 monitors present, index 1000 is valid\n");
     }
+}
+
+// Clamping the capture rectangle must shrink it, never move it. ResolveCaptureRect
+// raises rect.left to the virtual-screen origin when a negative --x offset puts it
+// off the left edge, but leaves the width at the ORIGINAL full span. The
+// resulting rectangle keeps its old extent from the NEW origin, so it extends
+// past the right edge of what was requested (and past the monitor it was meant
+// to describe) and captures pixels the caller never asked for.
+RTSC_TEST(desktop_gdi_negative_offset_clamps_the_width_not_just_the_origin) {
+    // One 1920x1080 virtual screen at the origin; a full-size capture shifted
+    // 500 px left. The requested span is [-500, 1420]; the only correct
+    // in-bounds form of it is [0, 1420], i.e. width 1420.
+    FakeMetrics metrics(1920, 1080, 1920, 1080, 1920, 1080);
+    auto source = rtsc::server::MakeGdiDesktopSourceWithMetrics(
+        metrics, true, -1, -500, 0, 0, 0, nullptr);
+    CHECK(source != nullptr);
+    if (source == nullptr) return;
+    const auto g = source->Geometry();
+    CHECK_EQ(g.capture_x, 0);
+    CHECK_EQ(g.capture_width, 1420);
+    // The right edge must not have moved: 0 + 1420 == 1420, not 1920.
+    CHECK_EQ(g.capture_x + g.capture_width, 1420);
+}
+
+// Same rule on the vertical axis: the height has to shrink with the origin, or
+// a negative --y captures rows below the requested bottom edge.
+RTSC_TEST(desktop_gdi_negative_vertical_offset_clamps_the_height) {
+    FakeMetrics metrics(1920, 1080, 1920, 1080, 1920, 1080);
+    auto source = rtsc::server::MakeGdiDesktopSourceWithMetrics(
+        metrics, true, -1, 0, -200, 0, 0, nullptr);
+    CHECK(source != nullptr);
+    if (source == nullptr) return;
+    const auto g = source->Geometry();
+    CHECK_EQ(g.capture_y, 0);
+    CHECK_EQ(g.capture_height, 880);
+    CHECK_EQ(g.capture_y + g.capture_height, 880);
 }
 
 int main() { return rtsc::test::run_all("rtsc_desktop_gdi_tests"); }

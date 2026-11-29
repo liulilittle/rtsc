@@ -364,6 +364,13 @@ class RdgspTransport : public Transport {
         // key are validated identically.
         std::string websocket_key;
 
+        // Memory ceiling for the decoded-but-undelivered WebSocket data frames
+        // (RdpGfxClient-style backpressure: a peer that floods while the
+        // application reads slowly must not grow this queue without bound).
+        // Each frame is already capped at kMaxWebSocketPayloadBytes; this caps
+        // their SUM. 0 disables the cap (a deployment that accepts the risk).
+        size_t max_pending_frame_bytes = proto::kMaxWebSocketPayloadBytes;
+
         Deadlines deadlines;
 
         // -- connection factory seam (test / deployment injection) ----------
@@ -395,6 +402,10 @@ class RdgspTransport : public Transport {
     uint32_t hresult() const { return hresult_; }
     int auth_retry_count() const { return auth_retry_count_; }
     int in_retry_count() const { return in_retry_count_; }
+    // Times the decoded-frame backlog refused another frame (the cap was hit).
+    unsigned frame_backlog_reject_count() const {
+        return frame_backlog_reject_count_;
+    }
     const std::string& last_authorization() const {
         return last_authorization_;
     }
@@ -430,8 +441,9 @@ class RdgspTransport : public Transport {
     int ReadChunked(uint8_t* buf, size_t size);
     int ReadUpgraded(uint8_t* buf, size_t size);
     // Queues the data frames in `frames` for ReadUpgraded to deliver (control
-    // frames are consumed but not surfaced).
-    void ExtendFrames(const std::vector<proto::WebSocketFrame>& frames);
+    // frames are consumed but not surfaced). Returns false when the queue would
+    // exceed config_.max_pending_frame_bytes; the caller fails the transport.
+    bool ExtendFrames(const std::vector<proto::WebSocketFrame>& frames);
 
     Config config_;
     bool connected_ = false;
@@ -458,6 +470,7 @@ class RdgspTransport : public Transport {
     proto::WebSocketFrameDecoder websocket_decoder_;
     std::vector<proto::WebSocketFrame> pending_frames_;
     size_t pending_frame_index_ = 0;
+    unsigned frame_backlog_reject_count_ = 0;
 };
 
 }  // namespace rtsc::net

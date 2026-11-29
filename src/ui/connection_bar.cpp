@@ -63,7 +63,7 @@ ConnectionBar::ButtonRect ConnectionBar::ButtonRectFor(
     if (!visible_ || button == ConnectionBarButton::kNone) return r;
     const int size = config_.button_size;
     const int margin = config_.button_margin;
-    // Right-aligned: close is rightmost, then minimize, then pin.
+    // Right-aligned: close is rightmost, then minimize, restore, pin.
     int slot = 0;
     switch (button) {
         case ConnectionBarButton::kClose:
@@ -72,14 +72,25 @@ ConnectionBar::ButtonRect ConnectionBar::ButtonRectFor(
         case ConnectionBarButton::kMinimize:
             slot = 1;
             break;
-        case ConnectionBarButton::kPin:
+        case ConnectionBarButton::kRestore:
             slot = 2;
+            break;
+        case ConnectionBarButton::kPin:
+            slot = 3;
             break;
         case ConnectionBarButton::kNone:
             return r;
     }
     r.w = size;
     r.h = size;
+    // A window narrower than the whole button row must not draw buttons at a
+    // negative x (half-visible but still clickable). Keep the rightmost
+    // buttons that fit; suppress the rest (w == 0) so HitTest ignores them.
+    // The full row wants margin + 4*(size+margin) px; with less room the
+    // right-aligned buttons (close, minimize) stay on screen.
+    const int step = size + margin;
+    const int fit = step > 0 ? (window_width - margin) / step : 0;
+    if (slot >= fit) return ButtonRect{};
     r.x = window_width - margin - (slot + 1) * size - slot * margin;
     r.y = (config_.height - size) / 2;
     return r;
@@ -91,6 +102,7 @@ ConnectionBarButton ConnectionBar::HitTest(int x, int y,
     if (y < 0 || y >= config_.height) return ConnectionBarButton::kNone;
     for (const ConnectionBarButton b : {ConnectionBarButton::kClose,
                                         ConnectionBarButton::kMinimize,
+                                        ConnectionBarButton::kRestore,
                                         ConnectionBarButton::kPin}) {
         const ButtonRect r = ButtonRectFor(b, window_width);
         if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return b;

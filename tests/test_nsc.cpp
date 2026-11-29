@@ -41,6 +41,20 @@ RTSC_TEST(nsc_header_parses) {
     CHECK(NscHeader::parse(h.data(), 19, out) == Status::NeedMoreData);
 }
 
+// The header is the single validation point for the two enum-like fields:
+// colorLossLevel is 1..7 and chromaSubsamplingLevel is 0/1 ([MS-RDPNSC] 2.2.2).
+RTSC_TEST(nsc_header_rejects_out_of_range_fields) {
+    NscHeader out;
+    for (uint8_t cll : {static_cast<uint8_t>(0), static_cast<uint8_t>(8)}) {
+        const auto h = Header(0, 0, 0, 0, cll, 0);
+        CHECK(NscHeader::parse(h.data(), h.size(), out) == Status::InvalidField);
+    }
+    for (uint8_t cs : {static_cast<uint8_t>(2), static_cast<uint8_t>(0xFF)}) {
+        const auto h = Header(0, 0, 0, 0, 1, cs);
+        CHECK(NscHeader::parse(h.data(), h.size(), out) == Status::InvalidField);
+    }
+}
+
 RTSC_TEST(nsc_rle_literals_and_tail) {
     // originalSize 8: 4 literals then the trailing 4 bytes copied verbatim.
     const std::vector<uint8_t> in = {0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44};
@@ -130,6 +144,18 @@ RTSC_TEST(nsc_decode_raw_planes_aycocg) {
     CHECK_EQ(bm.pixels[3], static_cast<uint8_t>(0xFF));  // A
 }
 
+// [MS-RDPNSC] 2.2.2: chromaSubsamplingLevel is 0 or 1. Any other value is
+// malformed; it must not be treated as "subsampled" and decoded as an image.
+RTSC_TEST(nsc_decode_rejects_bad_chroma_subsampling) {
+    for (uint8_t cs : {static_cast<uint8_t>(2), static_cast<uint8_t>(0xFF)}) {
+        const auto h = Header(0, 0, 0, 0, 1, cs);
+        DecodedBitmap bm;
+        CHECK(NscDecodeBitmap(h.data(), h.size(), 8, 2, bm) ==
+              Status::InvalidField);
+        CHECK(bm.pixels.empty());
+    }
+}
+
 RTSC_TEST(nsc_decode_chroma_subsampling) {
     // 8x2, CLL=1, CS=1: Y=8x2, Co/Cg = 4x1 (upsampled).
     const auto s = RawStream(8, 2, 1, 1, 0x80, 0x40, 0x00, 0xFF);
@@ -170,6 +196,25 @@ RTSC_TEST(nsc_decode_rejects_bad_cll) {
     s[16] = 0;  // ColorLossLevel = 0 (out of 1..7)
     DecodedBitmap bm;
     CHECK(NscDecodeBitmap(s.data(), s.size(), 8, 2, bm) == Status::InvalidField);
+}
+
+RTSC_TEST(nsc_rejects_dimensions_above_alloc_bound) {
+    const auto h = Header(0, 0, 0, 0, 1, 0);
+    DecodedBitmap bm;
+    CHECK(NscDecodeBitmap(h.data(), h.size(), 8193, 8192, bm) ==
+          Status::InvalidField);
+}
+
+// The luma stride rounds up to 8. With a uint16 RoundUp, width 65535 wraps
+// 65536 to 0, the plane cap becomes 0 and the zero-plane memset of org[] bytes
+// writes far past the (empty) plane buffer.
+RTSC_TEST(nsc_rounding_does_not_wrap_at_uint16_boundary) {
+    const auto h = Header(0, 0, 0, 0, 1, 0);
+    DecodedBitmap bm;
+    CHECK(NscDecodeBitmap(h.data(), h.size(), 65535, 1, bm) == Status::Ok);
+    CHECK_EQ(bm.width, static_cast<uint16_t>(65535));
+    CHECK_EQ(bm.height, static_cast<uint16_t>(1));
+    CHECK_EQ(bm.pixels.size(), static_cast<size_t>(65535) * 4);
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_nsc_tests"); }

@@ -1,4 +1,4 @@
-﻿// Client Info PDU (TS_INFO_PACKET / TS_EXTENDED_INFO_PACKET) and the Security
+// Client Info PDU (TS_INFO_PACKET / TS_EXTENDED_INFO_PACKET) and the Security
 // Exchange PDU payload.
 //
 // The 400-byte plaintext in the first test is the decrypted TS_INFO_PACKET from
@@ -385,6 +385,30 @@ RTSC_TEST(system_time_roundtrips) {
     CHECK_EQ(out.milliseconds, static_cast<uint16_t>(250));
 }
 
+// PopulateFromLocal must fill the structure with the platform's actual zone.
+// A zero bias would silently place the session on UTC; a non-zero bias (or at
+// least a successful fill) is what the Client Info PDU needs. The test runs in
+// any environment: even UTC reports bias 0, but the call must succeed and keep
+// the names consistent with the reported zone.
+RTSC_TEST(time_zone_populates_from_local) {
+    TsTimeZoneInformation tz;
+    CHECK(tz.PopulateFromLocal());
+    // bias is minutes west of UTC: every real zone sits within +/- 24 hours.
+    CHECK(tz.bias <= 720);
+    CHECK(tz.bias >= -720);
+    // The structure must round-trip through the wire encoder unchanged.
+    ByteWriter w;
+    tz.write(w);
+    const auto bytes = w.take();
+    CHECK_EQ(bytes.size(), TsTimeZoneInformation::kWireSize);
+    ByteReader r(bytes.data(), bytes.size());
+    TsTimeZoneInformation out;
+    CHECK(out.read(r) == Status::Ok);
+    CHECK_EQ(out.bias, tz.bias);
+    CHECK_EQ(out.standard_bias, tz.standard_bias);
+    CHECK_EQ(out.daylight_bias, tz.daylight_bias);
+}
+
 // ---- CLIENT_INFO_PDU ------------------------------------------------------
 
 RTSC_TEST(client_info_pdu_wraps_security_header_and_info_packet) {
@@ -502,3 +526,51 @@ RTSC_TEST(security_exchange_pdu_rejects_trailing_bytes) {
 }
 
 int main() { return rtsc::test::run_all("rtsc_client_info_tests"); }
+// ---- 批610: u16 length fields must not wrap --------------------------------
+//
+// VarStringBytes (client_info.cpp:62-65) narrows utf8.size() * unit to uint16,
+// while WriteVarString (client_info.cpp:52-60) writes every character. An ANSI
+// field of 65536 bytes therefore gets cb* == 0 with 65536 bytes still on the
+// wire: the peer reads the field as empty and every later field is shifted.
+RTSC_TEST(info_packet_rejects_a_field_that_does_not_fit_u16) {
+    ClientInfoPdu pdu;
+    pdu.info.flags = 0;
+    pdu.info.user_name.assign(65536, 'a');
+    CHECK(pdu.build().empty());
+}
+
+RTSC_TEST(info_packet_round_trips_at_the_u16_limit) {
+    ClientInfoPdu pdu;
+    pdu.info.flags = 0;
+    pdu.info.user_name.assign(65535, 'a');
+    const auto bytes = pdu.build();
+    CHECK(!bytes.empty());
+
+    ClientInfoPdu back;
+    CHECK(ClientInfoPdu::parse(bytes.data(), bytes.size(), back) == Status::Ok);
+    CHECK_EQ(back.info.user_name.size(), pdu.info.user_name.size());
+}
+
+// TS_EXTENDED_INFO_PACKET carries its own cbClientAddress / cbClientDir, each
+// including the terminator (client_info.cpp:255-263), so the limit is one unit
+// lower than for the plain string fields.
+RTSC_TEST(info_packet_rejects_an_extended_field_that_does_not_fit_u16) {
+    ClientInfoPdu pdu;
+    pdu.info.flags = 0;
+    pdu.info.has_extended_info = true;
+    pdu.info.extended_info.client_address_family =
+        TsExtendedInfoPacket::kAfInet;
+    pdu.info.extended_info.client_dir.assign(65535, 'a');
+    CHECK(pdu.build().empty());
+}
+
+RTSC_TEST(info_packet_rejects_a_dynamic_dst_key_that_does_not_fit_u16) {
+    ClientInfoPdu pdu;
+    pdu.info.flags = 0;
+    pdu.info.has_extended_info = true;
+    pdu.info.extended_info.client_address_family =
+        TsExtendedInfoPacket::kAfInet;
+    pdu.info.extended_info.has_dynamic_dst = true;
+    pdu.info.extended_info.dynamic_dst_time_zone_key_name.assign(32768, 'a');
+    CHECK(pdu.build().empty());
+}

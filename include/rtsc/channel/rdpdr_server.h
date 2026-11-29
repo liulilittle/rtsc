@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "rtsc/proto/channel.h"
@@ -65,7 +66,8 @@ class RdpdrServer {
 
     // Issues an IRP toward the client's shared device and returns the
     // completion id that will identify the matching completion (0 = rejected:
-    // the channel is not READY or the outstanding table is full). The callback
+    // the channel is not READY, the device was never announced by the client,
+    // or the outstanding table is full). The callback
     // fires asynchronously on the matching DR_DEVICE_IOCOMPLETION, on timeout,
     // or on session teardown.
     uint32_t CreateFile(uint32_t device_id, const std::string& path,
@@ -136,6 +138,9 @@ class RdpdrServer {
         return device_list_announce_count_;
     }
     unsigned device_reply_count() const { return device_reply_count_; }
+    bool device_announced(uint32_t device_id) const {
+        return announced_devices_.find(device_id) != announced_devices_.end();
+    }
     unsigned device_io_request_count() const { return device_io_request_count_; }
     unsigned out_of_order_count() const { return out_of_order_count_; }
     unsigned malformed_pdu_count() const { return malformed_pdu_count_; }
@@ -203,6 +208,7 @@ class RdpdrServer {
     bool user_logged_on_sent_ = false;
     std::string client_computer_name_;
 
+    std::unordered_set<uint32_t> announced_devices_;
     std::vector<PendingIrp> outstanding_;
     uint32_t next_completion_id_ = 1;
 

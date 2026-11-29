@@ -88,6 +88,11 @@ struct SessionSetupState {
     // size, but the server's answer is authoritative for a lossless 1:1 view.
     uint16_t desktop_width = 0;
     uint16_t desktop_height = 0;
+    // The server's Bitmap Capability Set preferredBitsPerPixel ([MS-RDPBCGR]
+    // 2.2.7.1.2). This is the session color depth and decides whether TS_COLOR
+    // fields carry palette indices (<=8bpp) or RGB components. Zero means "not
+    // yet seen in the Demand Active".
+    uint16_t server_preferred_bpp = 0;
     // The server's advertised Input capability flags (TS_INPUT_CAPABILITYSET
     // inputFlags, [MS-RDPBCGR] 2.2.7.1.6). Gates client input features the
     // server did not accept, e.g. PTRFLAGS_HWHEEL MUST NOT be sent unless
@@ -128,6 +133,17 @@ class SessionSetupMachine {
         // RemoteApp (RAIL) session: only then may the Confirm Active carry
         // TS_RAIL_CAPS ([MS-RDPERP]; mstsc sets it via remoteapplicationmode).
         bool rail_mode = false;
+        // [MS-RDPBCGR] 2.2.1.17: send the Client Persistent Key List PDU during
+        // Connection Finalization. Empty when no persistent cache exists; it
+        // still tells the server the client supports the exchange.
+        bool persistent_key_list_enabled = true;
+        // Directory holding the persistent bitmap cache files (RDP8bmp format).
+        // Read at startup to populate the Persistent Key List PDU; empty
+        // disables disk persistence.
+        std::string bitmap_cache_dir;
+        // Audio redirection: claim TS_SOUND_CAPABILITYSET so the server streams
+        // audio on the rdpsnd static virtual channel.
+        bool audio_redirect = false;
     };
 
     explicit SessionSetupMachine(const Config& config);
@@ -141,6 +157,11 @@ class SessionSetupMachine {
     SessionStep OnPdu(const uint8_t* data, size_t size);
 
     const SessionSetupState& state() const { return state_; }
+    // Test hook: lets a test seed server capability flags without replaying a
+    // full handshake. Production code never mutates state_ from outside.
+    void SetServerInputFlagsForTest(uint16_t flags) {
+        state_.server_input_flags = flags;
+    }
     bool active() const { return state_.phase == SessionPhase::kActive; }
 
  private:
@@ -158,6 +179,10 @@ class SessionSetupMachine {
     Config config_;
     SessionSetupState state_;
     bool confirm_sent_ = false;
+    // True once a Confirm Active has already been emitted, i.e. this machine is
+    // re-running the activation after a Deactivation-Reactivation Sequence.
+    // [MS-RDPBCGR] 1.3.1.3 excludes the Persistent Key List PDU from that re-run.
+    bool reactivated_ = false;
 };
 
 }  // namespace rtsc::proto

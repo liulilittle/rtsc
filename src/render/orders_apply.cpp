@@ -1,4 +1,4 @@
-// Application of the DstBlt / OpaqueRect / ScrBlt primary drawing orders
+﻿// Application of the DstBlt / OpaqueRect / ScrBlt primary drawing orders
 // ([MS-RDPEGDI] 2.2.2.2.1.1.2) to a ui::Surface.
 
 #include "rtsc/render/orders_apply.h"
@@ -6,6 +6,7 @@
 #include "rtsc/proto/rop.h"
 #include "rtsc/proto/secondary.h"
 
+#include <algorithm>
 #include <vector>
 
 namespace rtsc::render {
@@ -66,8 +67,11 @@ bool UnpackBrushColor(uint8_t format, const uint8_t* p, uint32_t& rgba) {
 }
 
 // Expands a cached brush into 64 per-pixel RGBA colors in image order (row 0 =
-// top, px 0 = left). The wire brushData carries rows bottom-first
-// ([MS-RDPEGDI] 2.2.2.2.1.2.7), so the reversal is applied here. Returns false
+// top, px 0 = left). Only the BMF_1BPP mono form carries rows bottom-first
+// ([MS-RDPEGDI] 2.2.2.2.1.2.7: "the pixels in the bottom row of the brush are
+// encoded in the first byte ... and the pixels in the top row are encoded in
+// the eighth byte"); the compressed and uncompressed colour forms are stored
+// top-down, which is what FreeRDP's FREERDP_FLIP_NONE path does. Returns false
 // when a color cannot be resolved (e.g. BMF_8BPP needs a palette).
 bool DecodeBrushPattern(rtsc::proto::BrushForm form, uint8_t format,
                         const uint8_t* data, uint32_t fore, uint32_t back,
@@ -85,7 +89,8 @@ bool DecodeBrushPattern(rtsc::proto::BrushForm form, uint8_t format,
     }
     if (form == rtsc::proto::BrushForm::kCompressed4) {
         // COMPRESSED_COLOR_BRUSH: 16 bytes of 2-bit indices P1..P64 (P1 is the
-        // high 2 bits of byte 0) followed by 4 packed colors.
+        // high 2 bits of byte 0) followed by 4 packed colors. Rows are
+        // top-down (no reversal).
         const uint8_t bpp = rtsc::proto::BrushBytesPerPixel(format);
         if (bpp == 0) return false;
         uint32_t colors[4] = {0, 0, 0, 0};
@@ -100,18 +105,16 @@ bool DecodeBrushPattern(rtsc::proto::BrushForm form, uint8_t format,
             const int byte = i >> 2;
             const int shift = 6 - 2 * (i & 3);  // P1 -> bits 7..6
             const int idx = (data[byte] >> shift) & 3;
-            const int row = 7 - (i >> 3);       // wire rows are bottom-first
-            const int px = i & 7;
-            out[row * 8 + px] = colors[idx];
+out[i] = colors[idx];
         }
         return true;
     }
-    // kUncompressed: one packed color per pixel, wire rows bottom-first.
+    // kUncompressed: one packed color per pixel, rows top-down (no reversal).
     const uint8_t bpp = rtsc::proto::BrushBytesPerPixel(format);
     if (bpp == 0) return false;
     for (int i = 0; i < 64; ++i) {
         if (!UnpackBrushColor(format, data + static_cast<size_t>(i) * bpp,
-                              out[(7 - (i >> 3)) * 8 + (i & 7)])) {
+                              out[i])) {
             return false;
         }
     }
@@ -140,17 +143,50 @@ static const uint8_t kHatch[6][8] = {
 
 }  // namespace
 
+namespace {
+
+// Clips an order rectangle to the surface. Orders may declare coordinates up to
+// +/-32767 ([MS-RDPEGDI] 2.2.2.2.1.1.1.1), far outside any real surface; the
+// loops below must not iterate over the full declared rectangle.
+struct ClippedRect {
+    int x0 = 0;
+    int y0 = 0;
+    int x1 = 0;
+    int y1 = 0;
+};
+
+ClippedRect ClipToSurface(const rtsc::ui::Surface& surface, int left, int top,
+                          int width, int height) {
+    ClippedRect r;
+    r.x0 = std::max(0, left);
+    r.y0 = std::max(0, top);
+    r.x1 = std::min(static_cast<int>(surface.width()), left + width);
+    r.y1 = std::min(static_cast<int>(surface.height()), top + height);
+    return r;
+}
+
+}  // namespace
+
 void ApplyDstBlt(rtsc::ui::Surface& surface,
-                 const rtsc::proto::DstBltOrder& order) {
+                 const rtsc::proto::DstBltOrder& order,
+                 int origin_x, int origin_y) {
     if (order.n_width <= 0 || order.n_height <= 0) return;
-    for (int y = order.n_top; y < order.n_top + order.n_height; ++y) {
-        for (int x = order.n_left; x < order.n_left + order.n_width; ++x) {
+    const int left = order.n_left - origin_x;
+    const int top = order.n_top - origin_y;
+    const int y0 = std::max(0, top);
+    const int y1 = std::min(static_cast<int>(surface.height()),
+                            top + order.n_height);
+    const int x0 = std::max(0, left);
+    const int x1 = std::min(static_cast<int>(surface.width()),
+                            left + order.n_width);
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
             uint8_t r = 0, g = 0, b = 0, a = 0;
             if (!surface.GetPixel(x, y, r, g, b, a)) continue;
             const uint32_t dst = PackRgba(r, g, b, a);
             // The spec requires the DstBlt result not to depend on S or P.
             const uint32_t out = rtsc::proto::rop3_apply_per_channel(order.b_rop, 0,
-                                                                    dst, 0);
+                                                                     dst, 0);
             surface.SetPixel(x, y, static_cast<uint8_t>(out >> 16),
                              static_cast<uint8_t>(out >> 8),
                              static_cast<uint8_t>(out),
@@ -160,45 +196,75 @@ void ApplyDstBlt(rtsc::ui::Surface& surface,
 }
 
 void ApplyOpaqueRect(rtsc::ui::Surface& surface,
-                     const rtsc::proto::OpaqueRectOrder& order) {
+                     const rtsc::proto::OpaqueRectOrder& order,
+                     int origin_x, int origin_y) {
     if (order.n_width <= 0 || order.n_height <= 0) return;
+    const int left = order.n_left - origin_x;
+    const int top = order.n_top - origin_y;
+    const int y0 = std::max(0, top);
+    const int y1 = std::min(static_cast<int>(surface.height()),
+                            top + order.n_height);
+    const int x0 = std::max(0, left);
+    const int x1 = std::min(static_cast<int>(surface.width()),
+                            left + order.n_width);
     // Palette mode (RedOrPaletteIndex as a palette index) is out of scope here;
     // the RGB interpretation is used. See 3d.
-    for (int y = order.n_top; y < order.n_top + order.n_height; ++y) {
-        for (int x = order.n_left; x < order.n_left + order.n_width; ++x) {
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
             surface.SetPixel(x, y, order.red, order.green, order.blue, 0xFF);
         }
     }
 }
 
 void ApplyScrBlt(rtsc::ui::Surface& surface,
-                 const rtsc::proto::ScrBltOrder& order) {
+                 const rtsc::proto::ScrBltOrder& order,
+                 int origin_x, int origin_y) {
     if (order.n_width <= 0 || order.n_height <= 0) return;
+    const int surf_w = static_cast<int>(surface.width());
+    const int surf_h = static_cast<int>(surface.height());
+    const int left = order.n_left - origin_x;
+    const int top = order.n_top - origin_y;
+    const int dst_x0 = std::max(0, left);
+    const int dst_y0 = std::max(0, top);
+    const int dst_x1 =
+        std::min(surf_w, left + order.n_width);
+    const int dst_y1 =
+        std::min(surf_h, top + order.n_height);
+    if (dst_x0 >= dst_x1 || dst_y0 >= dst_y1) return;
+    const int copy_w = dst_x1 - dst_x0;
+    const int copy_h = dst_y1 - dst_y0;
     // Snapshot the source rectangle first so an overlapping self-copy cannot
     // smear (reading a pixel that an earlier iteration already overwrote).
-    std::vector<uint32_t> snapshot(
-        static_cast<size_t>(order.n_width) * order.n_height, 0);
-    for (int j = 0; j < order.n_height; ++j) {
-        for (int i = 0; i < order.n_width; ++i) {
+    // The snapshot is bounded by the clipped copy rectangle, never by the
+    // order's declared size (a 32767x32767 order must not allocate 4 GiB).
+    std::vector<uint32_t> snapshot(static_cast<size_t>(copy_w) * copy_h, 0);
+    std::vector<uint8_t> valid(static_cast<size_t>(copy_w) * copy_h, 0);
+    const int src_origin_x = static_cast<int>(order.n_x_src) - origin_x;
+    const int src_origin_y = static_cast<int>(order.n_y_src) - origin_y;
+    for (int j = 0; j < copy_h; ++j) {
+        for (int i = 0; i < copy_w; ++i) {
+            const int sx = src_origin_x + (dst_x0 + i - left);
+            const int sy = src_origin_y + (dst_y0 + j - top);
             uint8_t r = 0, g = 0, b = 0, a = 0;
-            if (surface.GetPixel(order.n_x_src + i, order.n_y_src + j, r, g, b,
-                                 a)) {
-                snapshot[static_cast<size_t>(j) * order.n_width + i] =
+            if (surface.GetPixel(sx, sy, r, g, b, a)) {
+                snapshot[static_cast<size_t>(j) * copy_w + i] =
                     PackRgba(r, g, b, a);
+                valid[static_cast<size_t>(j) * copy_w + i] = 1;
             }
         }
     }
-    for (int j = 0; j < order.n_height; ++j) {
-        for (int i = 0; i < order.n_width; ++i) {
-            const int dx = order.n_left + i;
-            const int dy = order.n_top + j;
+    for (int j = 0; j < copy_h; ++j) {
+        for (int i = 0; i < copy_w; ++i) {
+            if (!valid[static_cast<size_t>(j) * copy_w + i]) continue;
+            const int dx = dst_x0 + i;
+            const int dy = dst_y0 + j;
             uint8_t dr = 0, dg = 0, db = 0, da = 0;
             if (!surface.GetPixel(dx, dy, dr, dg, db, da)) continue;
             const uint32_t src =
-                snapshot[static_cast<size_t>(j) * order.n_width + i];
+                snapshot[static_cast<size_t>(j) * copy_w + i];
             const uint32_t dst = PackRgba(dr, dg, db, da);
             const uint32_t out = rtsc::proto::rop3_apply_per_channel(order.b_rop,
-                                                                    src, dst, 0);
+                                                                     src, dst, 0);
             surface.SetPixel(dx, dy, static_cast<uint8_t>(out >> 16),
                              static_cast<uint8_t>(out >> 8),
                              static_cast<uint8_t>(out),
@@ -208,7 +274,8 @@ void ApplyScrBlt(rtsc::ui::Surface& surface,
 }
 
 PatBltResult ApplyHatchedPatBlt(rtsc::ui::Surface& surface,
-                                const rtsc::proto::PatBltOrder& order) {
+                                const rtsc::proto::PatBltOrder& order,
+                                int origin_x, int origin_y) {
     const uint8_t hatch = order.brush_hatch;
     if (hatch > 0x05) return PatBltResult::kUnsupported;  // fail-closed
     const uint8_t* pat = kHatch[hatch];
@@ -218,9 +285,12 @@ PatBltResult ApplyHatchedPatBlt(rtsc::ui::Surface& surface,
         PackRgba(order.fore_red, order.fore_green, order.fore_blue, 0xFF);
     const uint32_t back =
         PackRgba(order.back_red, order.back_green, order.back_blue, 0xFF);
-    for (int y = order.n_top; y < order.n_top + order.n_height; ++y) {
+    const ClippedRect clip =
+        ClipToSurface(surface, order.n_left - origin_x, order.n_top - origin_y,
+                                  order.n_width, order.n_height);
+    for (int y = clip.y0; y < clip.y1; ++y) {
         const int py = Mod8(y - org_y);
-        for (int x = order.n_left; x < order.n_left + order.n_width; ++x) {
+        for (int x = clip.x0; x < clip.x1; ++x) {
             const int px = Mod8(x - org_x);
             const int bit = (pat[py] >> (7 - px)) & 1;
             const uint32_t p = (bit == 0) ? fore : back;  // 0 = foreground
@@ -239,7 +309,8 @@ PatBltResult ApplyHatchedPatBlt(rtsc::ui::Surface& surface,
 }
 
 PatBltResult ApplyPatternPatBlt(rtsc::ui::Surface& surface,
-                                const rtsc::proto::PatBltOrder& order) {
+                                const rtsc::proto::PatBltOrder& order,
+                                int origin_x, int origin_y) {
     // Build the 8x8 pattern in image row order. [MS-RDPEGDI] 2.2.2.2.1.1.2.3:
     // BrushExtra[0] = penultimate row ... BrushExtra[6] = top row, and the
     // bottom row is BrushHatch. MSB = leftmost pixel. Bit 0 = ForeColor.
@@ -256,9 +327,12 @@ PatBltResult ApplyPatternPatBlt(rtsc::ui::Surface& surface,
         PackRgba(order.fore_red, order.fore_green, order.fore_blue, 0xFF);
     const uint32_t back =
         PackRgba(order.back_red, order.back_green, order.back_blue, 0xFF);
-    for (int y = order.n_top; y < order.n_top + order.n_height; ++y) {
+    const ClippedRect clip =
+        ClipToSurface(surface, order.n_left - origin_x, order.n_top - origin_y,
+                                  order.n_width, order.n_height);
+    for (int y = clip.y0; y < clip.y1; ++y) {
         const int py = Mod8(y - org_y);
-        for (int x = order.n_left; x < order.n_left + order.n_width; ++x) {
+        for (int x = clip.x0; x < clip.x1; ++x) {
             const int px = Mod8(x - org_x);
             const int bit = (pat[py] >> (7 - px)) & 1;
             const uint32_t p = (bit == 0) ? fore : back;  // 0 = foreground
@@ -278,7 +352,8 @@ PatBltResult ApplyPatternPatBlt(rtsc::ui::Surface& surface,
 
 PatBltResult ApplyCachedBrushPatBlt(rtsc::ui::Surface& surface,
                                     const rtsc::proto::PatBltOrder& order,
-                                    const BrushCacheView* cache) {
+                                    const BrushCacheView* cache,
+                                    int origin_x, int origin_y) {
     // [MS-RDPEGDI] 2.2.2.2.1.1.2.3: when TS_CACHED_BRUSH (0x80) is set in the
     // BrushStyle high bit, BrushHatch holds the Brush Cache index and the low
     // nibble of BrushStyle holds the cached brush's color depth.
@@ -310,9 +385,12 @@ PatBltResult ApplyCachedBrushPatBlt(rtsc::ui::Surface& surface,
     if (!DecodeBrushPattern(form, format, data, fore, back, pattern)) {
         return PatBltResult::kUnsupported;  // e.g. BMF_8BPP needs a palette
     }
-    for (int y = order.n_top; y < order.n_top + order.n_height; ++y) {
+    const ClippedRect clip =
+        ClipToSurface(surface, order.n_left - origin_x, order.n_top - origin_y,
+                                  order.n_width, order.n_height);
+    for (int y = clip.y0; y < clip.y1; ++y) {
         const int py = Mod8(y - org_y);
-        for (int x = order.n_left; x < order.n_left + order.n_width; ++x) {
+        for (int x = clip.x0; x < clip.x1; ++x) {
             const int px = Mod8(x - org_x);
             const uint32_t p = pattern[py * 8 + px];
             uint8_t r = 0, g = 0, b = 0, a = 0;
@@ -331,27 +409,32 @@ PatBltResult ApplyCachedBrushPatBlt(rtsc::ui::Surface& surface,
 
 PatBltResult ApplyPatBltImpl(rtsc::ui::Surface& surface,
                              const rtsc::proto::PatBltOrder& order,
-                             const BrushCacheView* cache) {
+                             const BrushCacheView* cache,
+                             int origin_x, int origin_y) {
     if (order.n_width <= 0 || order.n_height <= 0) return PatBltResult::kNoOp;
     if (order.brush_style == rtsc::proto::BS_NULL) return PatBltResult::kNoOp;
     if (order.brush_style == rtsc::proto::BS_PATTERN) {
-        return ApplyPatternPatBlt(surface, order);
+        return ApplyPatternPatBlt(surface, order, origin_x, origin_y);
     }
     if (order.brush_style == rtsc::proto::BS_HATCHED) {
-        return ApplyHatchedPatBlt(surface, order);
+        return ApplyHatchedPatBlt(surface, order, origin_x, origin_y);
     }
     if ((order.brush_style & 0x80) != 0) {
-        return ApplyCachedBrushPatBlt(surface, order, cache);
+        return ApplyCachedBrushPatBlt(surface, order, cache, origin_x, origin_y);
     }
     if (order.brush_style != rtsc::proto::BS_SOLID) {
-        // Any other style: not implemented yet.
+        // An undefined brush style: treat as unsupported so the caller can drop
+        // the order rather than paint with a wrong pattern.
         return PatBltResult::kUnsupported;
     }
     // BS_SOLID: the pattern is the ForeColor, S = 0.
     const uint32_t fore = PackRgba(order.fore_red, order.fore_green,
                                    order.fore_blue, 0xFF);
-    for (int y = order.n_top; y < order.n_top + order.n_height; ++y) {
-        for (int x = order.n_left; x < order.n_left + order.n_width; ++x) {
+    const ClippedRect clip =
+        ClipToSurface(surface, order.n_left - origin_x, order.n_top - origin_y,
+                                  order.n_width, order.n_height);
+    for (int y = clip.y0; y < clip.y1; ++y) {
+        for (int x = clip.x0; x < clip.x1; ++x) {
             uint8_t r = 0, g = 0, b = 0, a = 0;
             if (!surface.GetPixel(x, y, r, g, b, a)) continue;
             const uint32_t dst = PackRgba(r, g, b, a);
@@ -367,14 +450,18 @@ PatBltResult ApplyPatBltImpl(rtsc::ui::Surface& surface,
 }
 
 PatBltResult ApplyPatBlt(rtsc::ui::Surface& surface,
-                         const rtsc::proto::PatBltOrder& order) {
-    return ApplyPatBltImpl(surface, order, nullptr);
+                         const rtsc::proto::PatBltOrder& order,
+                         int origin_x, int origin_y) {
+    return ApplyPatBltImpl(surface, order, nullptr, origin_x, origin_y);
 }
 
 PatBltResult ApplyPatBlt(rtsc::ui::Surface& surface,
                          const rtsc::proto::PatBltOrder& order,
-                         const BrushCacheView& cache) {
-    return ApplyPatBltImpl(surface, order, &cache);
+                         const BrushCacheView& cache,
+                         int origin_x, int origin_y) {
+    return ApplyPatBltImpl(surface, order, &cache, origin_x, origin_y);
 }
 
 }  // namespace rtsc::render
+
+

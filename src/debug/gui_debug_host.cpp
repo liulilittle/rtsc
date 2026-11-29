@@ -3,7 +3,9 @@
 
 #include "rtsc/debug/gui_debug_host.h"
 
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace rtsc::debug {
@@ -174,6 +176,17 @@ std::string ExecuteGuiCommand(const DebugSnapshot& s, const std::string& json_bo
         r += ",\"frames_rendered\":" + std::to_string(s.frames_rendered);
         r += ",\"loop_iterations\":" + std::to_string(s.loop_iterations);
         r += ",\"input_events_sent\":" + std::to_string(s.input_events_sent);
+        r += ",\"input_forwarded\":" + std::to_string(s.input_forwarded);
+        // batch526: gated input drops, so a non-zero count is distinguishable
+        // from "the user did not press anything".
+        r += ",\"input_dropped_hwheel\":" +
+             std::to_string(s.input_dropped_hwheel);
+        r += ",\"input_dropped_relative\":" +
+             std::to_string(s.input_dropped_relative);
+        r += ",\"input_dropped_extended_button\":" +
+             std::to_string(s.input_dropped_extended_button);
+        r += ",\"input_dropped_wheel_units\":" +
+             std::to_string(s.input_dropped_wheel_units);
         r += ",\"session_active\":" + Bool(s.session_active);
         r += ",\"host\":\"" + JsonEscape(s.host) + "\"";
         r += ",\"backend\":\"" + JsonEscape(s.backend) + "\"";
@@ -232,6 +245,49 @@ std::string ExecuteGuiCommand(const DebugSnapshot& s, const std::string& json_bo
         // main() applies the resize before answering; the reply echoes the
         // requested size so an operator can confirm it reached the handler.
         return FormatResizeReply(width, height);
+    }
+
+    // Connection-dialog commands. The dialog runs its own modal loop and
+    // drains the queue itself, so these ops are only meaningful while the
+    // dialog is open (before the render loop starts). Answering them from the
+    // render loop would silently report success without doing anything: the
+    // field or the click would be lost. Report that honestly instead.
+    if (op == "dialog_state") {
+        std::string r = "\"ok\":true";
+        r += ",\"open\":" + Bool(s.dialog_open);
+        r += ",\"host\":\"" + JsonEscape(s.dialog_host) + "\"";
+        r += ",\"domain\":\"" + JsonEscape(s.dialog_domain) + "\"";
+        r += ",\"user\":\"" + JsonEscape(s.dialog_user) + "\"";
+        r += ",\"tls_insecure\":" + Bool(s.dialog_tls_insecure);
+        return r;
+    }
+
+    if (op == "dialog_set_field") {
+        std::string field;
+        if (!FieldValue(json_body, "field", field) || field.empty()) {
+            return "\"ok\":false,\"error\":\"dialog_set_field: missing field\"";
+        }
+        std::string value;
+        FieldValue(json_body, "value", value);
+        if (!s.dialog_open) {
+            return "\"ok\":false,\"error\":\"dialog is not open "
+                                        "(the command only applies while the "
+                                        "connection dialog is showing)\"";
+        }
+        return "\"ok\":true";
+    }
+
+    if (op == "dialog_click") {
+        std::string button;
+        if (!FieldValue(json_body, "button", button) || button.empty()) {
+            return "\"ok\":false,\"error\":\"dialog_click: missing button\"";
+        }
+        if (!s.dialog_open) {
+            return "\"ok\":false,\"error\":\"dialog is not open "
+                                        "(the command only applies while the "
+                                        "connection dialog is showing)\"";
+        }
+        return "\"ok\":true";
     }
 
     return "\"ok\":false,\"error\":\"unknown op: " + JsonEscape(op) + "\"";
@@ -306,7 +362,16 @@ bool IntField(const std::string& body, const char* name, int& out) {
     size_t end = pos;
     if (body[end] == '-') ++end;
     while (end < body.size() && body[end] >= '0' && body[end] <= '9') ++end;
-    out = std::stoi(body.substr(pos, end - pos));
+    // Parse with strtoll: std::stoi throws std::out_of_range on a value above
+    // INT_MAX, and nothing on the debug request path catches it, so a single
+    // malformed number would terminate the process instead of failing the
+    // command.
+    const std::string digits = body.substr(pos, end - pos);
+    char* parse_end = nullptr;
+    const long long parsed = std::strtoll(digits.c_str(), &parse_end, 10);
+    if (parse_end != digits.c_str() + digits.size()) return false;
+    if (parsed < INT_MIN || parsed > INT_MAX) return false;
+    out = static_cast<int>(parsed);
     return true;
 }
 
@@ -436,6 +501,11 @@ bool ParseInputEvents(const std::string& json_body, int desktop_width,
         error = "no input events";
         return false;
     }
+    // batch450: one element can expand to many decoded events (a "text" element
+    // yields two per UTF-16 unit), so the cap is checked on the DECODED count,
+    // not on len(raw). Checked before any push_back so a rejected batch never
+    // leaves a partially-filled `out` behind.
+    size_t decoded = 0;
     for (const std::string& element : raw) {
         std::string kind;
         if (!FieldValue(element, "kind", kind) || kind.empty()) {
@@ -446,7 +516,8 @@ bool ParseInputEvents(const std::string& json_body, int desktop_width,
         if (kind == "key") {
             spec.kind = InputEventSpec::Kind::kKey;
             int scancode = 0;
-            if (!IntField(element, "scancode", scancode) || scancode == 0) {
+            if (!IntField(element, "scancode", scancode) || scancode <= 0 ||
+                scancode > 0xFF) {
                 error = "key event with invalid scancode";
                 return false;
             }
@@ -458,8 +529,9 @@ bool ParseInputEvents(const std::string& json_body, int desktop_width,
             spec.kind = InputEventSpec::Kind::kMouseClick;
             int button = 0;
             if (!IntField(element, "x", spec.x) || !IntField(element, "y", spec.y) ||
-                !IntField(element, "button", button) || button == 0) {
-                error = "click event with invalid button";
+                !IntField(element, "button", button) || button <= 0 ||
+                button > 5) {
+                error = "click event with invalid button or coordinates";
                 return false;
             }
             spec.button = static_cast<uint8_t>(button);
@@ -471,10 +543,37 @@ bool ParseInputEvents(const std::string& json_body, int desktop_width,
                 error = "mousemove event missing coordinates";
                 return false;
             }
+        } else if (kind == "mousemove_rel") {
+            spec.kind = InputEventSpec::Kind::kMouseRelative;
+            // Both deltas are mandatory: a one-axis relative event cannot be
+            // expressed without inventing the missing axis, and an invented 0
+            // would silently drop half the movement.
+            if (!IntField(element, "dx", spec.dx) ||
+                !IntField(element, "dy", spec.dy)) {
+                error = "relative mouse move missing dx/dy";
+                return false;
+            }
+            // window.h documents kRelative x/y as int16 on the wire; a wider
+            // delta would be narrowed silently and move the pointer the wrong
+            // way, so out-of-range values are rejected like a missing field.
+            constexpr int kInt16Min = -32768;
+            constexpr int kInt16Max = 32767;
+            if (spec.dx < kInt16Min || spec.dx > kInt16Max ||
+                spec.dy < kInt16Min || spec.dy > kInt16Max) {
+                error = "relative mouse delta outside int16";
+                return false;
+            }
         } else if (kind == "wheel") {
             spec.kind = InputEventSpec::Kind::kMouseWheel;
             if (!IntField(element, "wheel_delta", spec.wheel_delta)) {
                 error = "wheel event missing wheel_delta";
+                return false;
+            }
+            // window.h stores wheel_delta as int16 for the same reason as the
+            // relative deltas: the wire carries a 9-bit rotation field. A wider
+            // value would be narrowed here and multiply into the wrong scroll.
+            if (spec.wheel_delta < -32768 || spec.wheel_delta > 32767) {
+                error = "wheel delta outside int16";
                 return false;
             }
             BoolField(element, "horizontal", spec.horizontal);
@@ -498,6 +597,11 @@ bool ParseInputEvents(const std::string& json_body, int desktop_width,
             }
             std::vector<uint16_t> units;
             if (!DecodeUtf8ToUtf16(text, units, error)) return false;
+            if (decoded + units.size() * 2 > kMaxInputEvents) {
+                error = "input event count exceeds the limit";
+                return false;
+            }
+            decoded += units.size() * 2;
             for (size_t u = 0; u < units.size(); ++u) {
                 // A short pause between code units is not modelled here: the
                 // wire carries a down/up pair per unit, which is what a typed
@@ -527,6 +631,10 @@ bool ParseInputEvents(const std::string& json_body, int desktop_width,
                 return false;
             }
         }
+        if (++decoded > kMaxInputEvents) {
+            error = "input event count exceeds the limit";
+            return false;
+        }
         out.push_back(spec);
     }
     return true;
@@ -545,6 +653,13 @@ bool ToUiInputEvent(const InputEventSpec& spec, rtsc::ui::InputEvent& out) {
             out.kind = rtsc::ui::InputEvent::Kind::kMouseMove;
             out.x = static_cast<uint16_t>(spec.x);
             out.y = static_cast<uint16_t>(spec.y);
+            return true;
+        case InputEventSpec::Kind::kMouseRelative:
+            // Signed deltas: the front-end sends them as TS_FP_RELPOINTER_EVENT,
+            // not as an absolute position (which would teleport the cursor).
+            out.kind = rtsc::ui::InputEvent::Kind::kRelative;
+            out.dx = static_cast<int16_t>(spec.dx);
+            out.dy = static_cast<int16_t>(spec.dy);
             return true;
         case InputEventSpec::Kind::kMouseClick:
             // The channel calls it a "click"; the front-end calls the same

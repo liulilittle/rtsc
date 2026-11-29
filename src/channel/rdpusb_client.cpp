@@ -2,58 +2,14 @@
 
 #include "rtsc/channel/rdpusb_client.h"
 
+#include "rtsc/proto/utf16.h"
+
 #include <algorithm>
 #include <utility>
 
 namespace rtsc::channel {
 
 namespace {
-
-std::u16string Utf8ToUtf16(const std::string& in) {
-    std::u16string out;
-    size_t i = 0;
-    while (i < in.size()) {
-        const uint32_t c = static_cast<uint8_t>(in[i]);
-        uint32_t cp = c;
-        size_t extra = 0;
-        if (c < 0x80) {
-            cp = c;
-        } else if ((c & 0xE0) == 0xC0) {
-            cp = c & 0x1F;
-            extra = 1;
-        } else if ((c & 0xF0) == 0xE0) {
-            cp = c & 0x0F;
-            extra = 2;
-        } else {
-            cp = c & 0x07;
-            extra = 3;
-        }
-        ++i;
-        for (size_t k = 0; k < extra && i < in.size(); ++k, ++i) {
-            cp = (cp << 6) | (static_cast<uint8_t>(in[i]) & 0x3F);
-        }
-        out.push_back(static_cast<char16_t>(cp));
-    }
-    return out;
-}
-
-[[maybe_unused]] std::string Utf16ToUtf8(const std::u16string& in) {
-    std::string out;
-    for (const char16_t ch : in) {
-        const uint32_t cp = static_cast<uint32_t>(ch);
-        if (cp < 0x80) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp < 0x800) {
-            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        } else {
-            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        }
-    }
-    return out;
-}
 
 std::string Join(const std::vector<std::string>& parts, char sep) {
     std::string out;
@@ -156,10 +112,10 @@ void RdpUsbClient::OnChannelCreated(uint32_t channel_id) {
     add.usb_device = d.usb_device;
     if (d.device != nullptr) {
         const usb::UsbDeviceInfo& info = d.device->info();
-        add.device_instance_id = Utf8ToUtf16(info.instance_id);
-        add.hardware_ids = Utf8ToUtf16(Join(info.hardware_ids, '\0'));
-        add.compatibility_ids = Utf8ToUtf16(Join(info.compatibility_ids, '\0'));
-        add.container_id = Utf8ToUtf16(info.container_id);
+        add.device_instance_id = rtsc::proto::Utf8ToUtf16Lossy(info.instance_id);
+        add.hardware_ids = rtsc::proto::Utf8ToUtf16Lossy(Join(info.hardware_ids, '\0'));
+        add.compatibility_ids = rtsc::proto::Utf8ToUtf16Lossy(Join(info.compatibility_ids, '\0'));
+        add.container_id = rtsc::proto::Utf8ToUtf16Lossy(info.container_id);
         add.capabilities.supported_usb_version = info.supported_usb_version;
         add.capabilities.device_is_high_speed = info.high_speed ? 1 : 0;
     }
@@ -177,10 +133,51 @@ void RdpUsbClient::OnChannelData(uint32_t channel_id,
 }
 
 void RdpUsbClient::OnChannelClosed(uint32_t channel_id) {
+    if (channel_id == control_channel_) {
+        // The control channel carries the capability exchange; without it the
+        // device channels are unusable. Drop the whole session state so a later
+        // AddDevice cannot announce into a dead transport.
+        control_channel_ = 0;
+        state_ = State::kIdle;
+        version_ = 0;
+        last_device_channel_ = 0;
+        request_completion_ = 0;
+        request_completion_valid_ = false;
+        if (provider_ != nullptr) {
+            for (const auto& entry : devices_) {
+                provider_->OnDeviceRemoved(entry.first);
+            }
+        }
+        devices_.clear();
+        channel_to_device_.clear();
+        // Reset() clears the per-session capability flag and diagnostics too:
+        // the operator reads them from FormatRdpusbDiagLine, and a client reused
+        // after a reconnect must be able to open a new URBDRC channel (Start()
+        // is gated on started_).
+        started_ = false;
+        next_usb_device_ = 1;
+        channel_created_count_ = 0;
+        add_virtual_channel_count_ = 0;
+        add_device_count_ = 0;
+        transfer_in_count_ = 0;
+        transfer_out_count_ = 0;
+        urb_completion_count_ = 0;
+        no_ack_urb_count_ = 0;
+        io_control_count_ = 0;
+        io_control_completion_count_ = 0;
+        io_control_overflow_count_ = 0;
+        retract_device_count_ = 0;
+        return;
+    }
     const auto it = channel_to_device_.find(channel_id);
     if (it != channel_to_device_.end()) {
+        const uint32_t usb_device = it->second;
         devices_.erase(it->second);
         channel_to_device_.erase(it);
+        // The device channel is gone, so its handle is dropped and the device
+        // stops being redirected. The application must learn that just as it
+        // does for Reset(), the control-channel close and RemoveDevice().
+        if (provider_ != nullptr) provider_->OnDeviceRemoved(usb_device);
     }
 }
 
@@ -222,13 +219,23 @@ void RdpUsbClient::OnControlMessage(const std::vector<uint8_t>& msg) {
 
 void RdpUsbClient::OnDeviceMessage(uint32_t channel_id,
                                    const std::vector<uint8_t>& msg) {
-    (void)channel_id;
     rtsc::proto::RdpUsbHeader header;
     if (rtsc::proto::RdpUsbHeader::parse(msg.data(), msg.size(), header) !=
         rtsc::proto::Status::Ok) {
         return;
     }
     const uint32_t usb_device = header.interface_only();
+    const auto channel_it = channel_to_device_.find(channel_id);
+    const bool misrouted = channel_it != channel_to_device_.end() &&
+                           channel_it->second != usb_device &&
+                           devices_.count(usb_device) != 0;
+    if (misrouted) {
+        // A device message must arrive on the channel bound to the same USB
+        // device its InterfaceId names; a message for a different known device
+        // is misrouted and is dropped. Unknown ids keep the historical
+        // fail-closed completion path below.
+        return;
+    }
     switch (header.function_id) {
         case static_cast<uint32_t>(
             rtsc::proto::RdpUsbFunction::kRegisterRequestCallback): {
@@ -333,6 +340,30 @@ bool RdpUsbClient::AddDevice(const usb::UsbDeviceInfo& info) {
     return true;
 }
 
+bool RdpUsbClient::IsDeviceTracked(const std::string& instance_id) const {
+    for (const auto& kv : devices_) {
+        if (kv.second.instance_id == instance_id) return true;
+    }
+    return false;
+}
+
+std::vector<std::string> RdpUsbClient::TrackedInstanceIds() const {
+    std::vector<std::string> ids;
+    ids.reserve(devices_.size());
+    for (const auto& kv : devices_) {
+        ids.push_back(kv.second.instance_id);
+    }
+    return ids;
+}
+
+uint32_t RdpUsbClient::FindDeviceByInstanceId(
+    const std::string& instance_id) const {
+    for (const auto& kv : devices_) {
+        if (kv.second.instance_id == instance_id) return kv.first;
+    }
+    return 0;
+}
+
 void RdpUsbClient::RemoveDevice(uint32_t usb_device) {
     const auto it = devices_.find(usb_device);
     if (it == devices_.end()) return;
@@ -417,7 +448,15 @@ void RdpUsbClient::HandleIoControl(
     uint32_t information = 0;
     uint32_t hresult = kE_FAIL;  // unknown or unopened device
     bool ok = false;
-    if (d != nullptr && d->device != nullptr) {
+    // OutputBufferSize is a peer-supplied u32 and the STATUS_BUFFER_TOO_SMALL
+    // lane mirrors it verbatim into a buffer, so an unbounded value would make
+    // the client allocate gigabytes on one request. The completion travels on
+    // a DVC message, which cannot exceed kMaxMessageLength anyway.
+    if (req.output_buffer_size >
+        rtsc::proto::DynvcReassembler::kMaxMessageLength) {
+        hresult = kE_FAIL;
+        output.clear();
+    } else if (d != nullptr && d->device != nullptr) {
         ok = d->device->IoControl(req.io_control_code, req.input_buffer,
                                   req.output_buffer_size, output, information,
                                   hresult);
@@ -515,9 +554,18 @@ void RdpUsbClient::ExecuteUrb(Device& d, const rtsc::proto::RdpUsbTsUrb& urb,
             }
             r.interfaces.push_back(ir);
         }
-        result_body = BuildResultHeader(
-            static_cast<uint16_t>(8 + r.encode().size()), 0);
         const std::vector<uint8_t> rb = r.encode();
+        // encode() returns an empty body when a field would not fit its wire
+        // width. Writing 8 + size into the u16 result length would wrap and the
+        // peer would read a truncated body, so report the failure instead.
+        if (rb.empty()) {
+            result.usbd_status = static_cast<uint32_t>(
+                rtsc::proto::RdpUsbUsbdStatus::kRequestFailed);
+            result_body = BuildResultHeader(8, result.usbd_status);
+            return;
+        }
+        result_body = BuildResultHeader(
+            static_cast<uint16_t>(8 + rb.size()), 0);
         result_body.insert(result_body.end(), rb.begin(), rb.end());
         result.usbd_status = 0;
         return;
@@ -545,9 +593,18 @@ void RdpUsbClient::ExecuteUrb(Device& d, const rtsc::proto::RdpUsbTsUrb& urb,
         r.interface.interface_number = u.number;
         r.interface.alternate_setting = u.alternate_setting;
         r.interface.interface_handle = handle;
-        result_body = BuildResultHeader(
-            static_cast<uint16_t>(8 + r.encode().size()), 0);
         const std::vector<uint8_t> rb = r.encode();
+        // encode() returns an empty body when a field would not fit its wire
+        // width. Writing 8 + size into the u16 result length would wrap and the
+        // peer would read a truncated body, so report the failure instead.
+        if (rb.empty()) {
+            result.usbd_status = static_cast<uint32_t>(
+                rtsc::proto::RdpUsbUsbdStatus::kRequestFailed);
+            result_body = BuildResultHeader(8, result.usbd_status);
+            return;
+        }
+        result_body = BuildResultHeader(
+            static_cast<uint16_t>(8 + rb.size()), 0);
         result_body.insert(result_body.end(), rb.begin(), rb.end());
         result.usbd_status = 0;
         return;
@@ -571,9 +628,18 @@ void RdpUsbClient::ExecuteUrb(Device& d, const rtsc::proto::RdpUsbTsUrb& urb,
     if (fn == RdpUsbUrbFunction::kGetCurrentFrameNumber) {
         rtsc::proto::RdpUsbTsUrbGetCurrentFrameNumberResult r;
         r.frame_number = 0;
-        result_body = BuildResultHeader(
-            static_cast<uint16_t>(8 + r.encode().size()), 0);
         const std::vector<uint8_t> rb = r.encode();
+        // encode() returns an empty body when a field would not fit its wire
+        // width. Writing 8 + size into the u16 result length would wrap and the
+        // peer would read a truncated body, so report the failure instead.
+        if (rb.empty()) {
+            result.usbd_status = static_cast<uint32_t>(
+                rtsc::proto::RdpUsbUsbdStatus::kRequestFailed);
+            result_body = BuildResultHeader(8, result.usbd_status);
+            return;
+        }
+        result_body = BuildResultHeader(
+            static_cast<uint16_t>(8 + rb.size()), 0);
         result_body.insert(result_body.end(), rb.begin(), rb.end());
         result.usbd_status = 0;
         return;

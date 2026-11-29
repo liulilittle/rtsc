@@ -375,6 +375,11 @@ struct DecryptOutcome {
 
 Status MapShutdownStatus(SECURITY_STATUS st);
 
+// Process-wide test seam (S24-c): when set, Shutdown()'s ApplyControlToken
+// call returns this status instead of calling SChannel.
+int32_t g_forced_apply_control_token = 0;
+bool g_has_forced_apply_control_token = false;
+
 class SchannelTransport final : public TlsTransport {
 public:
     explicit SchannelTransport(const Config& config) : config_(config) {}
@@ -591,7 +596,12 @@ public:
     Error Receive(const uint8_t* ciphertext, size_t size,
                   std::vector<uint8_t>& plaintext, size_t max_out) override {
         if (closed_ && rx_buffer_.empty()) return MakeError(Status::kClosed, 0, "already closed");
-        if (terminal_) return last_error_;
+        if (terminal_) { plaintext.clear(); return last_error_; }
+
+        auto fail = [&](Status s, long code) {
+            plaintext.clear();
+            return Fail(s, code);
+        };
 
         if (size != 0 && ciphertext != nullptr) {
             rx_buffer_.insert(rx_buffer_.end(), ciphertext, ciphertext + size);
@@ -611,10 +621,10 @@ public:
             uint16_t version = 0;
             uint32_t length = 0;
             if (!ParseRecordHeader(rx_buffer_.data(), type, version, length)) {
-                return Fail(Status::kProtocolError, 0);
+                return fail(Status::kProtocolError, 0);
             }
             if (length > kMaxRecordLength) {
-                return Fail(Status::kProtocolError, 0);
+                return fail(Status::kProtocolError, 0);
             }
             const size_t record_size = kMinRecordHeader + length;
             if (rx_buffer_.size() < record_size) {
@@ -639,7 +649,7 @@ public:
                 // The record header said it was complete, so this is not "need
                 // more bytes". Pushing it back would make the buffer grow
                 // without bound, because the next call re-reads the same bytes.
-                return Fail(Status::kProtocolError, st);
+                return fail(Status::kProtocolError, st);
             }
 
             if (st == SEC_I_RENEGOTIATE) {
@@ -659,7 +669,7 @@ public:
                     FeedExtraOnce(extra_len, record, discarded);
                     continue;
                 }
-                return Fail(Status::kProtocolError, st);
+                return fail(Status::kProtocolError, st);
             }
             if (st == SEC_I_NO_RENEGOTIATION) {
                 if (NegotiatedVersion() == kTls13) {
@@ -667,7 +677,7 @@ public:
                     // is not progress.
                     continue;
                 }
-                return Fail(Status::kProtocolError, st);
+                return fail(Status::kProtocolError, st);
             }
             if (st == SEC_I_CONTEXT_EXPIRED) {
                 // Normal end of stream. Keep the plaintext decoded so far: the
@@ -676,10 +686,10 @@ public:
                 return MakeError(Status::kClosed, st, "peer closed");
             }
             if (st == SEC_E_MESSAGE_ALTERED || st == SEC_E_DECRYPT_FAILURE) {
-                return Fail(Status::kDecryptFailed, st);
+                return fail(Status::kDecryptFailed, st);
             }
             if (st == SEC_E_INVALID_TOKEN || st == SEC_E_ILLEGAL_MESSAGE) {
-                return Fail(Status::kProtocolError, st);
+                return fail(Status::kProtocolError, st);
             }
             if (st == SEC_E_OK) {
                 // Normal path: fall through to the success handling below.
@@ -687,9 +697,9 @@ public:
                 // Handshake data arrived after the handshake finished (e.g. a
                 // post-handshake auth request). Not supported: treat as a
                 // protocol violation rather than handing the bytes upwards.
-                return Fail(Status::kProtocolError, st);
+                return fail(Status::kProtocolError, st);
             } else {
-                return Fail(Status::kInternal, st);
+                return fail(Status::kInternal, st);
             }
 
             if (extra_len != 0) {
@@ -792,6 +802,14 @@ public:
 
     RecordSizes record_sizes() const override { return sizes_; }
 
+    // Test seam (S24-c): a forced ApplyControlToken status replaces the real
+    // call. A healthy SChannel context never fails here, so the failure path is
+    // otherwise unreachable in tests.
+    void SetApplyControlTokenStatusForTest(int32_t status) {
+        g_forced_apply_control_token = status;
+        g_has_forced_apply_control_token = true;
+    }
+
     // ----------------------------------------------------------------- shutdown
     Error Shutdown(std::vector<uint8_t>& out) override {
         out.clear();
@@ -803,7 +821,21 @@ public:
         DWORD shutdown_type = SCHANNEL_SHUTDOWN;
         SecBuffer token{sizeof(shutdown_type), SECBUFFER_TOKEN, &shutdown_type};
         SecBufferDesc desc{SECBUFFER_VERSION, 1, &token};
-        ApplyControlToken(&ctx_, &desc);
+        // S24-c: ApplyControlToken failure must be reported, not discarded. A
+        // failed token application leaves the context without the shutdown
+        // state, so continuing into AcceptSecurityContext would build a
+        // close_notify from a broken context. Map the status through the same
+        // shutdown mapping used for the accept/initialize result.
+        const SECURITY_STATUS act = g_has_forced_apply_control_token
+                                        ? static_cast<SECURITY_STATUS>(
+                                              g_forced_apply_control_token)
+                                        : ApplyControlToken(&ctx_, &desc);
+        if (act != SEC_E_OK) {
+            shutdown_sent_ = true;
+            const Status mapped = MapShutdownStatus(act);
+            closed_ = true;
+            return MakeError(mapped, act, "ApplyControlToken failed");
+        }
 
         DWORD out_flags = 0;
         const DWORD req = config_.role == Role::kServer
@@ -1078,7 +1110,12 @@ private:
         sizes_.overhead_actual = ExpectedActualOverhead();
 
         if (!QueryNegotiated(why)) return MakeError(Status::kInternal, 0, why);
-        if (!EnforceVersionWindow(why)) return MakeError(Status::kInternal, 0, why);
+        if (!EnforceVersionWindow(why)) {
+            // [MS-RDPBCGR]/tls.h: a negotiated version outside the configured
+            // window is a protocol error, not an internal failure (the OpenSSL
+            // backend reports kProtocolError for the same condition).
+            return MakeError(Status::kProtocolError, 0, why);
+        }
         if (config_.role == Role::kClient) {
             const Error verified = VerifyPeerCertificate();
             if (!verified.ok()) return verified;
@@ -1469,6 +1506,11 @@ Status MapShutdownStatus(SECURITY_STATUS st) {
 
 Status MapShutdownStatusForTest(int32_t s) {
     return MapShutdownStatus(static_cast<SECURITY_STATUS>(s));
+}
+
+void SetApplyControlTokenStatusForTest(int32_t status) {
+    g_forced_apply_control_token = status;
+    g_has_forced_apply_control_token = true;
 }
 
 bool DnsNameMatchesForTest(const char* pattern, const char* host) {

@@ -20,6 +20,7 @@ namespace rtsc::ui {
 enum class ConnectionBarButton : uint8_t {
     kNone = 0,
     kPin,
+    kRestore,
     kMinimize,
     kClose,
 };

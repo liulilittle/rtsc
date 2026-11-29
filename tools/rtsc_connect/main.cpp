@@ -25,6 +25,7 @@
 #include "rtsc/proto/rdp_neg.h"
 #include "rtsc/security/connection_driver.h"
 #include "rtsc/util/crash_guard.h"
+#include "rtsc/util/timer_resolution.h"
 
 namespace {
 
@@ -48,9 +49,43 @@ bool WriteAll(rtsc::net::Transport& t, const std::vector<uint8_t>& bytes) {
 
 }  // namespace
 
+// Parses a decimal port in 1..65535. std::atoi would turn "abc" into 0,
+// which then fails at connect time with "port 0" instead of naming the bad
+// argument.
+bool ParsePort(const char* text, uint16_t* out) {
+    if (text == nullptr || *text == '\0') {
+        std::printf("invalid port: empty value (expected 1..65535)\n");
+        return false;
+    }
+    long value = 0;
+    for (const char* p = text; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') {
+            std::printf("invalid port: '%s' is not a decimal number in "
+                        "1..65535\n",
+                        text);
+            return false;
+        }
+        value = value * 10 + (*p - '0');
+        if (value > 65535) {
+            std::printf("invalid port: '%s' is outside 1..65535\n", text);
+            return false;
+        }
+    }
+    if (value == 0) {
+        std::printf("invalid port: '%s' must be at least 1\n", text);
+        return false;
+    }
+    *out = static_cast<uint16_t>(value);
+    return true;
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     rtsc::util::InstallCrashGuard("rtsc_connect");
+    // batch549: the read loop's bounded transport wait is quantized to the
+    // Windows timer tick (15.6 ms), so without a raised resolution every
+    // frame read can stall for most of a tick.
+    rtsc::util::ScopedHighResolutionTimer high_resolution_timer(1);
 
     bool standard_rdp = false;
     bool tls_insecure = false;
@@ -72,9 +107,8 @@ int main(int argc, char** argv) {
     }
 
     const std::string host = args[0];
-    const uint16_t port =
-        args.size() >= 2 ? static_cast<uint16_t>(std::atoi(args[1].c_str()))
-                         : 3389;
+    uint16_t port = 3389;
+    if (args.size() >= 2 && !ParsePort(args[1].c_str(), &port)) return 2;
     const std::string domain = args.size() >= 3 ? args[2] : "";
     const std::string user = args.size() >= 4 ? args[3] : "";
     const std::string password = args.size() >= 5 ? args[4] : "";

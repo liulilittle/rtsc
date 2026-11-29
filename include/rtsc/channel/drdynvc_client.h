@@ -36,6 +36,12 @@ class IDrdynvcListener {
     // open a channel named `name`. Return true to accept the channel; the
     // default rejects it (the client answers with a failure HRESULT).
     virtual bool OnChannelCreateRequest(const std::string&) { return false; }
+    // The listener accepted a server-initiated DYNVC_CREATE_REQ: the DVC
+    // manager answered CREATE_RSP S_OK and `channel_id` (the server-chosen id,
+    // distinct from the client's own id space) is now in the active set.
+    // Delivered exactly once, when the accept response was sent. Unnamed by
+    // default to keep C4100 quiet; a consumer that uses it overrides it.
+    virtual void OnChannelCreateAccepted(uint32_t, const std::string&) {}
     // DYNVC_CREATE_RSP ([MS-RDPEDYC] 2.2.2.2) succeeded.
     virtual void OnChannelCreated(uint32_t) {}
     // A complete channel data message (DYNVC_DATA_FIRST / DYNVC_DATA).
@@ -80,7 +86,11 @@ class DrdynvcClient {
     DrdynvcClient(const DrdynvcClient&) = delete;
     DrdynvcClient& operator=(const DrdynvcClient&) = delete;
 
-    // Sends the DYNVC_CAPS_REQ PDU. Call once the static channel is joined.
+    // Starts the client half of the capability exchange. [MS-RDPEDYC] 2.2.1:
+    // the DYNVC_CAPS_VERSION1/2/3 request is sent by the DVC SERVER manager and
+    // the DVC CLIENT manager answers with DYNVC_CAPS_RSP. This client therefore
+    // sends nothing here; it waits for the server's announcement and answers it
+    // (see OnChannelData). Call once the static channel is joined.
     void Start();
 
     // Drops the per-session protocol state after the transport was replaced
@@ -107,7 +117,9 @@ class DrdynvcClient {
     bool SendChannelData(uint32_t channel_id,
                          const std::vector<uint8_t>& data);
 
-    // Closes a dynamic virtual channel.
+    // Closes a dynamic virtual channel. Refuses (sends nothing, counts the
+    // refusal) when the id is neither open nor pending: a CLOSE for an unknown
+    // id is a protocol violation, and a closed id may already be reused.
     void CloseChannel(uint32_t channel_id);
 
     // ---- diagnostics -------------------------------------------------------
@@ -131,6 +143,14 @@ class DrdynvcClient {
     }
     // Data sends refused because the channel was unknown or already closed.
     unsigned refused_data_count() const { return refused_data_count_; }
+    // Local CloseChannel calls refused for the same reason (unknown id).
+    unsigned refused_close_count() const { return refused_close_count_; }
+    // batch461: static-channel reassembly framing errors (a second FIRST while a
+    // message is open, a changed declared length, a LAST whose payload sum does
+    // not match). Before this counter the two failure paths returned silently,
+    // so a peer that desynchronised the chunk stream could drop every DVC
+    // message without leaving any trace in the diagnostics.
+    unsigned reassembly_fail_count() const { return reassembly_fail_count_; }
     size_t pending_channels() const { return pending_.size(); }
 
  private:
@@ -153,8 +173,16 @@ class DrdynvcClient {
     uint32_t next_channel_id_ = 1;
     std::map<uint32_t, std::string> pending_;
     std::set<uint32_t> open_channels_;
-    // Channels closed locally, awaiting the server's DYNVC_CLOSE response.
+    // Channels closed locally while they were open, awaiting the server's
+    // DYNVC_CLOSE response. A CLOSE for one of these is that response, so the
+    // listeners were already told when we sent it.
     std::set<uint32_t> closing_;
+    // Channels closed while their DYNVC_CREATE_REQ was still in flight. A late
+    // CREATE_RSP for one of these must be parsed as a response (never as a
+    // request) and then dropped. Kept apart from closing_ because these
+    // channels were never opened: sending the listeners OnChannelClosed for
+    // them would be an unpaired notification.
+    std::set<uint32_t> abandoned_creates_;
     rtsc::proto::DynvcReassembler dvc_reassembler_;
     // One bulk decompression context per channel ([MS-RDPEDYC] 2.2.3.3): any
     // compressed block refers only to prior data on that same channel.
@@ -169,6 +197,8 @@ class DrdynvcClient {
     unsigned compressed_data_count_ = 0;
     unsigned compressed_failure_count_ = 0;
     unsigned refused_data_count_ = 0;
+    unsigned reassembly_fail_count_ = 0;
+    unsigned refused_close_count_ = 0;
 };
 
 }  // namespace rtsc::channel

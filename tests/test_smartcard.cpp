@@ -311,7 +311,12 @@ RTSC_TEST(smartcard_establish_context_return_failure_is_result_only) {
     ret.context.bytes = {0x11, 0x22};
     const std::vector<uint8_t> got =
         EncodeScardReturn(ScardIoctl::kEstablishContext, ret);
-    CHECK(Same(got, Wrap(Le32(0x8010001Du))));
+    const std::vector<uint8_t> body = Concat({
+        Le32(0x8010001Du),
+        Le32(0),  // cbContext = 0
+        Le32(0),  // pbContext = NULL
+    });
+    CHECK(Same(got, Wrap(body)));
 }
 
 RTSC_TEST(smartcard_establish_context_return_rejects_oversized_context) {
@@ -326,26 +331,27 @@ RTSC_TEST(smartcard_establish_context_return_rejects_oversized_context) {
 // ---------------------------------------------------------------------------
 
 RTSC_TEST(smartcard_list_readers_a_call_parse) {
-    // Context {4 bytes} + groups "Readers\0" (ANSI multistring, 8 bytes).
+    // Context {4 bytes} + groups "Readers\0\0" (ANSI multistring, 9 bytes).
     const std::vector<uint8_t> body = Concat({
         Le32(4),           // cbContext
         Le32(0x00020000),  // pbContext ptr
-        Le32(8),           // cBytes of mszGroups
+        Le32(9),           // cBytes of mszGroups
         Le32(0x00020004),  // mszGroups ptr
         Le32(0),           // fmszReadersIsNULL
         Le32(0xFFFFFFFFu), // cchReaders
         Le32(4),           // context referent length
         Bytes({0x00, 0x00, 0x01, 0xCD}),
-        Le32(8),  // groups referent length
-        Bytes({'R', 'e', 'a', 'd', 'e', 'r', 's', 0}),
+        Le32(9),  // groups referent length
+        Bytes({'R', 'e', 'a', 'd', 'e', 'r', 's', 0, 0}),
     });
     const std::vector<uint8_t> buf = Wrap(body);
     ScardCall call;
     CHECK(ParseScardCall(0x00090028u, buf.data(), buf.size(), call) == Status::Ok);
     CHECK(call.code == ScardIoctl::kListReadersA);
     CHECK_EQ(call.context.bytes.size(), size_t{4});
-    CHECK_EQ(call.groups_msz.size(), size_t{8});
-    CHECK(AsString(call.groups_msz) == std::string("Readers\0", 8));
+    CHECK_EQ(call.groups_msz.size(), size_t{9});
+    CHECK(call.groups_msz[7] == 0);
+    CHECK(call.groups_msz[8] == 0);
     CHECK_EQ(call.readers_is_null, 0u);
     CHECK_EQ(call.readers_cch, 0xFFFFFFFFu);
 }
@@ -642,7 +648,7 @@ RTSC_TEST(smartcard_get_status_change_return_rejects_oversized_atr) {
 RTSC_TEST(smartcard_get_status_change_return_rejects_too_many_states) {
     ScardReturn ret;
     ret.return_code = 0;
-    ret.reader_states.resize(kScardMaxReaders + 1);
+    ret.reader_states.resize(kScardMaxStatusChangeReaders + 1);
     CHECK(EncodeScardReturn(ScardIoctl::kGetStatusChangeA, ret).empty());
 }
 
@@ -2113,4 +2119,75 @@ RTSC_TEST(smartcard_return_rejects_unsupported_ioctl) {
     CHECK(EncodeScardReturn(static_cast<ScardIoctl>(0x00090064u), ret).empty());
 }
 
+RTSC_TEST(smartcard_ioctl_names_w_variants) {
+    CHECK(std::string(ScardIoctlName(0x0009009Cu)) ==
+          std::string("SCARD_IOCTL_LOCATECARDSW"));
+    CHECK(std::string(ScardIoctlName(0x000900ECu)) ==
+          std::string("SCARD_IOCTL_LOCATECARDSBYATRW"));
+    CHECK(std::string(ScardIoctlName(0x000900F4u)) ==
+          std::string("SCARD_IOCTL_READCACHEW"));
+    CHECK(std::string(ScardIoctlName(0x000900FCu)) ==
+          std::string("SCARD_IOCTL_WRITECACHEW"));
+}
+
+RTSC_TEST(smartcard_establish_context_return_failure_writes_zero_context) {
+    ScardReturn ret;
+    ret.return_code = 0x8010001Du;  // SCARD_E_NO_SERVICE
+    ret.context.bytes = {0x11, 0x22};
+    const std::vector<uint8_t> got =
+        EncodeScardReturn(ScardIoctl::kEstablishContext, ret);
+    const std::vector<uint8_t> body = Concat({
+        Le32(0x8010001Du),
+        Le32(0),
+        Le32(0),
+    });
+    CHECK(Same(got, Wrap(body)));
+    CHECK_EQ(got.size(), Wrap(body).size());
+}
+
+RTSC_TEST(smartcard_locate_cards_return_rejects_11_states) {
+    ScardReturn ret;
+    for (int i = 0; i < 11; ++i) ret.reader_states.push_back(ScardReaderStateReturn{});
+    CHECK(EncodeScardReturn(ScardIoctl::kLocateCardsA, ret).empty());
+}
+
+RTSC_TEST(smartcard_set_attrib_call_rejects_bad_pointer) {
+    const std::vector<uint8_t> body = Concat({
+        Le32(4), Le32(0x00020000),
+        Le32(4), Le32(0x00020004),
+        Le32(0x00000007u),
+        Le32(3),
+        Le32(0xDEADBEEFu),
+        Le32(4), Bytes({0x00, 0x00, 0x01, 0xCD}),
+        Le32(4), Bytes({0x11, 0x22, 0x33, 0x44}),
+        Le32(3), Bytes({'A', 'B', 'C'}), Zeros(1),
+    });
+    const std::vector<uint8_t> buf = Wrap(body);
+    ScardCall call;
+    CHECK(ParseScardCall(0x000900DCu, buf.data(), buf.size(), call) ==
+          Status::InvalidField);
+}
+
+RTSC_TEST(smartcard_list_readers_a_call_rejects_single_nul) {
+    const std::vector<uint8_t> body = Concat({
+        Le32(4),
+        Le32(0x00020000),
+        Le32(7),
+        Le32(0x00020004),
+        Le32(0),
+        Le32(0xFFFFFFFFu),
+        Le32(4), Bytes({0x00, 0x00, 0x01, 0xCD}),
+        Le32(7), Bytes({'R', 'e', 'a', 'd', 'e', 'r', 0}), Zeros(1),
+    });
+    const std::vector<uint8_t> buf = Wrap(body);
+    ScardCall call;
+    CHECK(ParseScardCall(0x00090028u, buf.data(), buf.size(), call) ==
+          Status::InvalidField);
+}
+
+RTSC_TEST(smartcard_list_readers_return_rejects_single_nul) {
+    ScardReturn ret;
+    ret.multi_string = std::vector<uint8_t>{'R', 'e', 'a', 'd', 'e', 'r', 0};
+    CHECK(EncodeScardReturn(ScardIoctl::kListReadersA, ret).empty());
+}
 int main() { return ::rtsc::test::run_all("rtsc_smartcard_tests"); }

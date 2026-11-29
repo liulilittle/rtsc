@@ -1,4 +1,4 @@
-// RAIL ([MS-RDPERP]) client integration tests.
+﻿// RAIL ([MS-RDPERP]) client integration tests.
 //
 // Covers the "rail" static virtual channel handler (reassembly + order
 // dispatch), the RAIL capability set advertised in Confirm Active, the
@@ -9,6 +9,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -325,8 +326,41 @@ rtsc::security::ConnectionDriver MakeDriver(bool with_rail) {
 
 // Drives the driver to the active session. `four_channels` selects the Connect
 // Response with a 4th static virtual channel and the matching join confirms.
+bool DriveToActiveImpl(rtsc::security::ConnectionDriver& driver,
+                       bool four_channels, bool with_server_rail);
+
+// `server_caps` selects what the Demand Active PDU carries:
+//   kDefault       - the official capture as-is (RAIL-capable server)
+//   kAddRail       - the capture plus a TS_RAIL_CAPS set
+//   kStripRail     - the capture minus the Remote Programs / Window List sets
+enum class ServerCapsMode { kDefault, kAddRail, kStripRail };
+
+bool DriveToActiveImpl(rtsc::security::ConnectionDriver& driver,
+                       bool four_channels, ServerCapsMode server_caps);
+
 bool DriveToActive(rtsc::security::ConnectionDriver& driver,
                    bool four_channels) {
+    return DriveToActiveImpl(driver, four_channels, ServerCapsMode::kDefault);
+}
+
+// Same sequence with the Remote Programs capability set appended to the
+// server's Demand Active PDU ([MS-RDPERP] 3.3.5.1: a RAIL-capable server MUST
+// send it, together with the Window List set).
+bool DriveToActiveWithServerRail(rtsc::security::ConnectionDriver& driver,
+                                 bool four_channels) {
+    return DriveToActiveImpl(driver, four_channels, ServerCapsMode::kAddRail);
+}
+
+// Same sequence with the Remote Programs and Window List sets REMOVED from the
+// Demand Active PDU, i.e. the desktop session of a server that does not support
+// RAIL. [MS-RDPERP] 3.3.5.1 says such a server never answers an EXEC order.
+bool DriveToActiveWithoutServerRail(rtsc::security::ConnectionDriver& driver,
+                                    bool four_channels) {
+    return DriveToActiveImpl(driver, four_channels, ServerCapsMode::kStripRail);
+}
+
+bool DriveToActiveImpl(rtsc::security::ConnectionDriver& driver,
+                       bool four_channels, ServerCapsMode server_caps) {
     driver.Start();
     const auto ccf = Hex(kCcfHybridEx);
     auto step = driver.OnData(ccf.data(), ccf.size());
@@ -385,7 +419,70 @@ bool DriveToActive(rtsc::security::ConnectionDriver& driver,
     step = driver.OnData(lwire.data(), lwire.size());
     if (step.failed) return false;
 
-    auto da = Hex(kDemandActiveHex);
+auto da = Hex(kDemandActiveHex);
+    if (server_caps != ServerCapsMode::kDefault) {
+        DemandActivePdu pdu;
+        if (DemandActivePdu::parse(da.data(), da.size(), pdu) != Status::Ok) {
+            return false;
+        }
+        if (server_caps == ServerCapsMode::kAddRail) {
+            // Append a TS_RAIL_CAPS set (type 0x0017, 8 bytes total) to the
+            // Demand Active capability list so the client sees a RAIL-capable
+            // server.
+            pdu.capabilities.sets.push_back(
+                RailCapabilitySet{
+                    RailCapabilitySet::kLevelSupported |
+                    RailCapabilitySet::kLevelHandshakeExSupported}
+                    .encode());
+        } else {
+            // Strip the Remote Programs (0x0017) and Window List (0x0018)
+            // sets: a desktop session omits both.
+            std::vector<CapabilitySet> kept;
+            for (const auto& s : pdu.capabilities.sets) {
+                if (s.type == CapabilityType::kRail ||
+                    s.type == CapabilityType::kWindow) {
+                    continue;
+                }
+                kept.push_back(s);
+            }
+            pdu.capabilities.sets = std::move(kept);
+        }
+        // Rebuild the PDU from its parsed fields: totalLength(2) + pduType(2) +
+        // source(2) + shareId(4) + srcLen(2) + combined(2) + descriptor +
+        // count(2) + pad(2) + sets + sessionId(4).
+        ByteWriter w;
+        w.u16le(pdu.total_length);  // placeholder, patched below
+        w.u16le(static_cast<uint16_t>(
+            (ShareControlHeader::kProtocolVersion << 4) |
+            static_cast<uint16_t>(SharePduType::kDemandActive)));
+        w.u16le(pdu.pdu_source);
+        w.u32le(pdu.share_id);
+        w.u16le(static_cast<uint16_t>(pdu.source_descriptor.size()));
+        w.u16le(static_cast<uint16_t>(
+            4 + std::accumulate(
+                    pdu.capabilities.sets.begin(),
+                    pdu.capabilities.sets.end(), static_cast<size_t>(0),
+                    [](size_t n, const CapabilitySet& s) {
+                        return n + s.wire_size();
+                    })));
+        w.bytes(pdu.source_descriptor.data(), pdu.source_descriptor.size());
+        w.u16le(static_cast<uint16_t>(pdu.capabilities.sets.size()));
+        w.u16le(0);  // pad2Octets, MUST be ignored
+        for (const auto& s : pdu.capabilities.sets) {
+            // Each set is written as its own header (type + lengthCapability)
+            // followed by its payload; the parsed set no longer carries the
+            // original header bytes.
+            w.u16le(static_cast<uint16_t>(s.type));
+            w.u16le(static_cast<uint16_t>(s.wire_size()));
+            w.bytes(s.data.data(), s.data.size());
+        }
+        w.u32le(pdu.session_id);
+        da = w.take();
+
+        // Patch totalLength to the rebuilt size.
+        da[0] = static_cast<uint8_t>(da.size() & 0xFF);
+        da[1] = static_cast<uint8_t>((da.size() >> 8) & 0xFF);
+    }
     auto dawire = ServerIndication(da);
     step = driver.OnData(dawire.data(), dawire.size());
     if (step.failed) return false;
@@ -465,13 +562,20 @@ RTSC_TEST(rail_client_sends_handshake_and_client_status_on_start) {
     std::vector<std::vector<uint8_t>> sent;
     rtsc::channel::RailClient rail(
         [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    // [MS-RDPERP] 3.2.5.2.1: nothing is sent until the server's Handshake /
+    // HandshakeEx arrives.
     rail.Start(0x1DB0, kRailClientAllowLocalMoveSize);
+    CHECK_EQ(sent.size(), static_cast<size_t>(0));
+    CHECK_EQ(rail.send_count(), static_cast<unsigned>(0));
 
-    CHECK_EQ(sent.size(), static_cast<size_t>(2));
+    FeedRail(rail, RailHandshake{0x1DB0}.build());
+    // Handshake + ClientStatus + three System Parameters Update orders.
+    CHECK_EQ(sent.size(), static_cast<size_t>(5));
     CHECK_EQ(sent[0][0], static_cast<uint8_t>(RailHandshake::kOrderType & 0xFF));
     CHECK_EQ(sent[1][0],
              static_cast<uint8_t>(RailClientStatus::kOrderType & 0xFF));
-    CHECK_EQ(rail.send_count(), static_cast<unsigned>(2));
+    CHECK_EQ(rail.send_count(), static_cast<unsigned>(5));
+    CHECK(rail.handshake_received());
 
     RailHandshake hs;
     CHECK(RailHandshake::parse(sent[0].data(), sent[0].size(), hs) == Status::Ok);
@@ -798,12 +902,12 @@ RTSC_TEST(client_start_rail_channel_registers_and_dispatches) {
 
     const uint16_t rail_id = client.StartRailChannel(0x1DB0, 0);
     CHECK_EQ(rail_id, static_cast<uint16_t>(1007));
-    // Start() emits Handshake + ClientStatus.
-    CHECK_EQ(sent_msgs.size(), static_cast<size_t>(2));
-    CHECK_EQ(sent_ids.size(), static_cast<size_t>(2));
-    CHECK_EQ(sent_ids[0], static_cast<uint16_t>(1007));
+    // [MS-RDPERP] 3.2.5.2.1: Start() sends nothing; the server's Handshake is
+    // what triggers the client's handshake response.
+    CHECK_EQ(sent_msgs.size(), static_cast<size_t>(0));
 
-    // A chunked rail message on the rail channel reaches the handler.
+    // A chunked rail message on the rail channel reaches the handler and drives
+    // the handshake response (Handshake + ClientStatus + 3 Sysparam).
     std::vector<uint8_t> message = RailHandshake{0x1DB0}.build();
     const std::vector<uint8_t> move =
         RailWindowMove{5, 0, 0, 320, 240}.build();
@@ -817,6 +921,174 @@ RTSC_TEST(client_start_rail_channel_registers_and_dispatches) {
     CHECK_EQ(dispatched, static_cast<unsigned>(2));
     CHECK_EQ(client.rail().pdu_count(), static_cast<unsigned>(2));
     CHECK(client.rail().has_window_move());
+    CHECK_EQ(sent_msgs.size(), static_cast<size_t>(5));
+    CHECK_EQ(sent_ids.size(), static_cast<size_t>(5));
+    CHECK_EQ(sent_ids[0], static_cast<uint16_t>(1007));
+}
+
+// batch558: SPI_SETWORKAREA tells the server how much of the client is not
+// covered by the taskbar, which is what the server uses to place a maximized
+// RemoteApp window. Sending (0,0,0,0) -- the value the client shipped before
+// anything called set_work_area() -- describes an empty work area, so a
+// maximized window had nowhere to snap. The work area must reach the wire.
+RTSC_TEST(rail_client_status_sends_the_configured_work_area) {
+    auto driver = MakeDriver(true);
+    rtsc::client::Client client(std::move(driver), 16, 16);
+    CHECK(DriveToActiveWithServerRail(client.driver(), true));
+
+    std::vector<std::vector<uint8_t>> sent;
+    client.SetRailSender([&](uint16_t, const std::vector<uint8_t>& m) {
+        sent.push_back(m);
+        return true;
+    });
+    // The caller configures the work area before the session starts, exactly as
+    // a front-end that knows its taskbar geometry would.
+    client.rail().set_work_area(1920, 1040);
+    const uint16_t rail_id = client.StartRailChannel(0x1DB0, 0);
+
+    for (const auto& chunk :
+         FragmentChannelMessage(RailHandshake{0x1DB0}.build(), 4)) {
+        const auto pdu = McsSendData::build_indication(0x03EA, rail_id, chunk);
+        auto step = client.driver().OnData(pdu.data(), pdu.size());
+        CHECK(!step.failed);
+    }
+    CHECK_EQ(sent.size(), static_cast<size_t>(5));  // hs + status + 3 sysparams
+
+    // Exactly one of the three Sysparam orders is SPI_SETWORKAREA (0x2F) and it
+    // carries the configured rectangle, not zeros.
+    bool found = false;
+    for (const auto& m : sent) {
+        RailSysparamOrder order;
+        if (RailSysparamOrder::parse(m.data(), m.size(), order) !=
+                Status::Ok) {
+            continue;
+        }
+        if (order.param != kSpiSetWorkArea) continue;
+        found = true;
+        CHECK_EQ(order.rect_right, static_cast<int16_t>(1920));
+        CHECK_EQ(order.rect_bottom, static_cast<int16_t>(1040));
+        break;
+    }
+    CHECK(found);
+}
+
+// batch558: the work area must default to the session's own desktop size, not
+// to zero. Nothing in the codebase called set_work_area(), so every shipped
+// RemoteApp session advertised SPI_SETWORKAREA = (0,0,0,0): an empty work area,
+// which is what the server uses to place a maximized window. StartRailChannel
+// is the one place that knows the granted desktop size, so it must supply it.
+RTSC_TEST(start_rail_channel_defaults_work_area_to_the_desktop) {
+    auto driver = MakeDriver(true);
+    rtsc::client::Client client(std::move(driver), 320, 240);
+    CHECK(DriveToActiveWithServerRail(client.driver(), true));
+
+    std::vector<std::vector<uint8_t>> sent;
+    client.SetRailSender([&](uint16_t, const std::vector<uint8_t>& m) {
+        sent.push_back(m);
+        return true;
+    });
+    const uint16_t rail_id = client.StartRailChannel(0x1DB0, 0);
+    CHECK_EQ(rail_id, static_cast<uint16_t>(1007));
+
+    for (const auto& chunk :
+         FragmentChannelMessage(RailHandshake{0x1DB0}.build(), 4)) {
+        const auto pdu = McsSendData::build_indication(0x03EA, rail_id, chunk);
+        auto step = client.driver().OnData(pdu.data(), pdu.size());
+        CHECK(!step.failed);
+    }
+
+    bool found = false;
+    for (const auto& m : sent) {
+        RailSysparamOrder order;
+        if (RailSysparamOrder::parse(m.data(), m.size(), order) != Status::Ok) {
+            continue;
+        }
+        if (order.param != kSpiSetWorkArea) continue;
+        found = true;
+        // The granted desktop, not (0,0).
+        CHECK_EQ(order.rect_right,
+                 static_cast<int16_t>(client.desktop_width()));
+        CHECK_EQ(order.rect_bottom,
+                 static_cast<int16_t>(client.desktop_height()));
+        CHECK(order.rect_right != 0);
+        CHECK(order.rect_bottom != 0);
+        break;
+    }
+    CHECK(found);
+}
+
+// [MS-RDPERP] 3.3.5.2.2.1: the Client Execute PDU is what actually launches
+// the RemoteApp; a client that advertises RAIL caps + INFO_RAIL but never sends
+// Exec connects and shows an empty desktop. LaunchRemoteApp must emit exactly
+// one EXEC order carrying the alternate shell / working dir / arguments.
+RTSC_TEST(client_launch_remote_app_sends_exec) {
+    auto driver = MakeDriver(true);
+    rtsc::client::Client client(std::move(driver), 16, 16);
+    CHECK(DriveToActiveWithServerRail(client.driver(), true));
+
+    std::vector<std::vector<uint8_t>> sent_msgs;
+    client.SetRailSender([&](uint16_t, const std::vector<uint8_t>& m) {
+        sent_msgs.push_back(m);
+        return true;
+    });
+    const uint16_t rail_id = client.StartRailChannel(0x1DB0, 0);
+    CHECK_EQ(rail_id, static_cast<uint16_t>(1007));
+    // The handshake may not have arrived yet; LaunchRemoteApp queues the Exec.
+    CHECK(client.LaunchRemoteApp(u"C:\\Windows\\System32\\notepad.exe",
+                                 u"C:\\Windows", u"README.txt"));
+    CHECK_EQ(sent_msgs.size(), static_cast<size_t>(0));
+
+    // Drive the server handshake: response + the queued EXEC.
+    for (const auto& chunk :
+         FragmentChannelMessage(RailHandshake{0x1DB0}.build(), 4)) {
+        const auto pdu =
+            McsSendData::build_indication(0x03EA, rail_id, chunk);
+        auto step = client.driver().OnData(pdu.data(), pdu.size());
+        CHECK(!step.failed);
+    }
+    // Handshake + ClientStatus + three Sysparam + the EXEC.
+    CHECK_EQ(sent_msgs.size(), static_cast<size_t>(6));
+    // The EXEC order is a TS_RAIL_ORDER_EXEC (orderType 0x0001).
+    if (sent_msgs.size() != 6) {
+        CHECK(false);  // the exec was never emitted
+        return;
+    }
+    CHECK_EQ(sent_msgs[5][0], static_cast<uint8_t>(0x01));
+    RailClientExecute back;
+    if (RailClientExecute::parse(sent_msgs[5].data(), sent_msgs[5].size(),
+                                 back) != Status::Ok) {
+        CHECK(false);
+        return;
+    }
+    CHECK(back.exe_or_file == u"C:\\Windows\\System32\\notepad.exe");
+    CHECK(back.working_dir == u"C:\\Windows");
+    CHECK(back.arguments == u"README.txt");
+}
+
+// An empty program must be rejected without emitting anything: [MS-RDPERP]
+// requires ExeOrFile to be present.
+RTSC_TEST(client_launch_remote_app_rejects_empty_program) {
+    auto driver = MakeDriver(true);
+    rtsc::client::Client client(std::move(driver), 16, 16);
+    CHECK(DriveToActiveWithServerRail(client.driver(), true));
+    size_t sends = 0;
+    client.SetRailSender([&](uint16_t, const std::vector<uint8_t>&) {
+        ++sends;
+        return true;
+    });
+    const uint16_t rail_id = client.StartRailChannel(0x1DB0, 0);
+    CHECK_EQ(rail_id, static_cast<uint16_t>(1007));
+    // The empty program is rejected outright; nothing is queued or sent.
+    CHECK(!client.LaunchRemoteApp({}, {}, {}));
+    for (const auto& chunk :
+         FragmentChannelMessage(RailHandshake{0x1DB0}.build(), 4)) {
+        const auto pdu =
+            McsSendData::build_indication(0x03EA, rail_id, chunk);
+        auto step = client.driver().OnData(pdu.data(), pdu.size());
+        CHECK(!step.failed);
+    }
+    // Only the handshake response was emitted; the empty program added nothing.
+    CHECK_EQ(sends, static_cast<size_t>(5));
 }
 
 RTSC_TEST(client_without_rail_channel_reports_zero) {
@@ -855,6 +1127,147 @@ RTSC_TEST(rail_client_reset_clears_session_state) {
     CHECK_EQ(orders, static_cast<unsigned>(2));
     CHECK(rail.has_window_move());
     CHECK_EQ(rail.window_move().right, static_cast<int16_t>(640));
+}
+
+// A reconnect starts a new session. reset #77 fixed the counters that live in
+// proto::RailChannel, but RailClient later grew counters of its own (client
+// status, min/max, GetAppId request/response/response-ex, sent PDUs) and Reset
+// left them accumulating across sessions.
+RTSC_TEST(rail_client_reset_clears_own_session_counters) {
+    std::vector<std::vector<uint8_t>> sent;
+    rtsc::channel::RailClient rail(
+        [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+
+    rail.Start(0x1DB0, kRailClientAllowLocalMoveSize);
+    // Start() no longer sends; the handshake response does.
+    FeedRail(rail, RailHandshake{0x1DB0}.build());
+    FeedRail(rail, RailClientStatus{kRailClientAllowLocalMoveSize}.build());
+    FeedRail(rail,
+             RailMinMaxInfo{3, 1600, 900, -8, -30, 120, 40, 4096, 4096}.build());
+    FeedRail(rail, RailGetAppIdReq{0x20052}.build());
+    ByteWriter resp_body;
+    resp_body.u32le(0x20052);
+    for (size_t i = 0; i < 520; ++i) resp_body.u8(0);
+    FeedRail(rail, BuildRailPdu(
+                       static_cast<uint16_t>(RailOrderType::kGetAppIdResp),
+                       resp_body.take()));
+    RailGetAppIdRespEx ex;
+    ex.window_id = 0x20052;
+    std::string why;
+    FeedRail(rail, ex.build(why));
+
+    // Every counter this class owns is live before the reset.
+    CHECK_EQ(rail.client_status_count(), static_cast<unsigned>(1));
+    CHECK_EQ(rail.minmax_info_count(), static_cast<unsigned>(1));
+    CHECK_EQ(rail.get_app_id_req_count(), static_cast<unsigned>(1));
+    CHECK_EQ(rail.get_app_id_resp_count(), static_cast<unsigned>(1));
+    CHECK_EQ(rail.get_app_id_resp_ex_count(), static_cast<unsigned>(1));
+    CHECK_EQ(rail.send_count(), static_cast<unsigned>(6));  // hs + status + 3 sysparams + appid resp
+
+    rail.Reset();
+
+    CHECK_EQ(rail.client_status_count(), static_cast<unsigned>(0));
+    CHECK_EQ(rail.minmax_info_count(), static_cast<unsigned>(0));
+    CHECK_EQ(rail.get_app_id_req_count(), static_cast<unsigned>(0));
+    CHECK_EQ(rail.get_app_id_resp_count(), static_cast<unsigned>(0));
+    CHECK_EQ(rail.get_app_id_resp_ex_count(), static_cast<unsigned>(0));
+    CHECK_EQ(rail.send_count(), static_cast<unsigned>(0));
+    CHECK_EQ(rail.pdu_count(), static_cast<unsigned>(0));
+}
+
+// TS_RAIL_ORDER_GET_APPID_RESP.ApplicationId is a fixed 520-byte field that must
+// stay null-terminated ([MS-RDPERP] 2.2.2.8.1). A value that fills all 260 code
+// units leaves no room for the terminator, so the answer must not be sent
+// instead of emitting a longer-than-528-byte order.
+RTSC_TEST(rail_client_get_app_id_resp_rejects_oversized_value) {
+    std::vector<std::vector<uint8_t>> sent;
+    rtsc::channel::RailClient rail(
+        [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+
+    rail.SetAppUserModelId(7, std::u16string(260, u'x'));
+    FeedRail(rail, RailGetAppIdReq{7}.build());
+    CHECK_EQ(rail.get_app_id_req_count(), static_cast<unsigned>(1));
+    CHECK_EQ(rail.send_count(), static_cast<unsigned>(0));
+    CHECK(sent.empty());
+
+    rail.SetAppUserModelId(8, std::u16string(259, u'y'));
+    FeedRail(rail, RailGetAppIdReq{8}.build());
+    CHECK_EQ(rail.send_count(), static_cast<unsigned>(1));
+    CHECK_EQ(sent.size(), static_cast<size_t>(1));
+    CHECK_EQ(sent[0].size(), static_cast<size_t>(528));
+    const uint16_t order_length = static_cast<uint16_t>(sent[0][2]) |
+                                  (static_cast<uint16_t>(sent[0][3]) << 8);
+    CHECK_EQ(order_length, static_cast<uint16_t>(528));
+    const std::u16string field =
+        rtsc::proto::RailLeBytesToUtf16(sent[0].data() + 8, 520);
+    CHECK_EQ(field.size(), static_cast<size_t>(260));
+    CHECK_EQ(field[258], u'y');
+    CHECK(field[259] == u'\0');
+}
+
+// [MS-RDPERP] 3.3.5.1: only a server that advertised the Remote Programs
+// capability set will act on EXEC. A desktop session omits it and never
+// answers, so the client must refuse instead of sending into silence.
+RTSC_TEST(client_launch_remote_app_refused_without_server_rail_caps) {
+    auto driver = MakeDriver(true);
+    rtsc::client::Client client(std::move(driver), 16, 16);
+    // The stripped Demand Active carries no RAIL capability set.
+    CHECK(DriveToActiveWithoutServerRail(client.driver(), true));
+    CHECK(!client.driver().server_supports_rail());
+    size_t sends = 0;
+    client.SetRailSender([&](uint16_t, const std::vector<uint8_t>&) {
+        ++sends;
+        return true;
+    });
+    const uint16_t rail_id = client.StartRailChannel(0x1DB0, 0);
+    for (const auto& chunk :
+         FragmentChannelMessage(RailHandshake{0x1DB0}.build(), 4)) {
+        const auto pdu =
+            McsSendData::build_indication(0x03EA, rail_id, chunk);
+        auto step = client.driver().OnData(pdu.data(), pdu.size());
+        CHECK(!step.failed);
+    }
+    const size_t before = sends;  // handshake response: hs + status + 3 sysparams
+    CHECK_EQ(before, static_cast<size_t>(5));
+    CHECK(!client.LaunchRemoteApp(u"notepad.exe", {}, {}));
+    // Refusing means NOTHING was emitted: a server without RAIL caps never
+    // answers an EXEC order, so sending one would be silent protocol noise.
+    CHECK_EQ(sends, before);
+}
+
+// [MS-RDPBCGR] 1.3.1.5: a reconnect tears the RemoteApp down with the old
+// session. The client must launch it again once the new session's handshake
+// completes, or the window comes back empty.
+RTSC_TEST(rail_client_relaunches_remote_app_after_reconnect) {
+    std::vector<std::vector<uint8_t>> sent;
+    rtsc::channel::RailClient rail(
+        [&](const std::vector<uint8_t>& m) { sent.push_back(m); });
+    rail.Start(0x1DB0, kRailClientAllowLocalMoveSize);
+
+    const auto drive_handshake = [&]() {
+        FeedRail(rail, RailHandshake{0x1DB0}.build());
+    };
+    const auto count_execs = [&]() {
+        size_t n = 0;
+        for (const auto& m : sent) {
+            if (!m.empty() &&
+                m[0] == static_cast<uint8_t>(RailClientExecute::kOrderType &
+                                             0xFF)) {
+                ++n;
+            }
+        }
+        return n;
+    };
+
+    CHECK(rail.QueueLaunchRemoteApp(u"notepad.exe", u"C:\\Windows", {}));
+    drive_handshake();
+    CHECK_EQ(count_execs(), static_cast<size_t>(1));
+
+    // A reconnect: Reset() drops the handshake flag but keeps the launch config.
+    rail.Reset();
+    CHECK(!rail.handshake_received());
+    drive_handshake();
+    CHECK_EQ(count_execs(), static_cast<size_t>(2));
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_rail_client_tests"); }

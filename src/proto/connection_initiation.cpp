@@ -32,9 +32,17 @@ std::vector<uint8_t> X224ConnectionRequest::encode() const {
         const auto corr = correlation_info.encode();
         body.bytes(corr.data(), corr.size());
     }
+    // The X.224 Length Indicator counts everything after itself (6 bytes of
+    // fixed header plus this body) and is a single byte ([T123] 13.1). A
+    // longer cookie or routing token would wrap the field while the TPKT
+    // length that follows stayed correct, so the peer would read a truncated
+    // CRQ without any error on this side. 6 is the X.224 header size minus
+    // the LI byte, which is why X224Tpdu::kSize (7) is not used here.
+    constexpr size_t kLiFixedPart = 6;
+    if (body.size() > 0xFF - kLiFixedPart) return {};
 
     X224Tpdu tpdu = X224Tpdu::make_connection_request();
-    tpdu.length_indicator = static_cast<uint8_t>(6 + body.size());
+    tpdu.length_indicator = static_cast<uint8_t>(kLiFixedPart + body.size());
     const auto tpdu_bytes = tpdu.encode();
 
     const size_t total = TpktHeader::kSize + tpdu_bytes.size() + body.size();

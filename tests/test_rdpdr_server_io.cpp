@@ -287,6 +287,87 @@ RTSC_TEST(rdpdr_server_io_read_write_close_roundtrip) {
     std::filesystem::remove_all(dir, ec);
 }
 
+// R2b: a READ completion larger than one channel chunk must be reassembled by
+// the server. The client emits the payload as FIRST/middle/LAST fragments and
+// the callback must receive the whole buffer, not just the first chunk.
+RTSC_TEST(rdpdr_server_io_large_read_reassembles_fragments) {
+    const std::filesystem::path dir = MakeTempDir("frag");
+    std::error_code ec;
+    std::vector<uint8_t> content(4096, 0);
+    for (size_t i = 0; i < content.size(); ++i) {
+        content[i] = static_cast<uint8_t>(i * 31u + 7u);
+    }
+    {
+        std::ofstream out(dir / "big.bin", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(content.data()),
+                  static_cast<std::streamsize>(content.size()));
+    }
+
+    HostFileSystem fs;
+    Pair p;
+    InitPair(p, &fs, {{kDeviceId, "C:", dir.string()}});
+    Handshake(p);
+
+    uint32_t fid = 0;
+    bool created = false;
+    p.server->CreateFile(
+        kDeviceId, "\\tsclient\\C\\big.bin", kGenericReadWrite, kFileOpenIf,
+        [&](uint32_t st, const std::vector<uint8_t>& data) {
+            created = true;
+            if (st == proto::kStatusSuccess && data.size() == 4) {
+                fid = U32At(data, 0);
+            }
+        });
+    PumpPair(p);
+    CHECK(created);
+    CHECK(fid != 0);
+    if (fid == 0) {
+        std::filesystem::remove_all(dir, ec);
+        return;
+    }
+
+    bool read = false;
+    uint32_t rstatus = 0xFFFFFFFF;
+    std::vector<uint8_t> rdata;
+    const uint32_t rcid = p.server->ReadFile(
+        kDeviceId, fid, 0, static_cast<uint32_t>(content.size()),
+        [&](uint32_t st, const std::vector<uint8_t>& data) {
+            read = true;
+            rstatus = st;
+            rdata = data;
+        });
+    CHECK(rcid != 0);
+    // Custom pump: PumpPair moves the queues away, so scan the client->server
+    // chunks here to prove the completion really arrived in fragments.
+    bool saw_fragment = false;
+    for (int round = 0; round < 8; ++round) {
+        if (p.server_to_client.empty() && p.client_to_server.empty()) break;
+        const auto sc = std::move(p.server_to_client);
+        const auto cs = std::move(p.client_to_server);
+        for (const auto& chunk : sc) {
+            p.client->OnChannelData(chunk.data(), chunk.size());
+        }
+        for (const auto& chunk : cs) {
+            if (chunk.size() >= proto::ChannelPduHeader::kSize) {
+                proto::ChannelPduHeader header;
+                if (proto::ChannelPduHeader::parse(chunk.data(), chunk.size(),
+                                                   header) ==
+                        proto::Status::Ok &&
+                    (header.flags & proto::kChannelFirst) != 0 &&
+                    (header.flags & proto::kChannelLast) == 0) {
+                    saw_fragment = true;
+                }
+            }
+            p.server->OnChannelData(chunk.data(), chunk.size());
+        }
+    }
+    CHECK(read);
+    CHECK_EQ(rstatus, static_cast<uint32_t>(proto::kStatusSuccess));
+    CHECK(rdata == content);
+    CHECK(saw_fragment);
+
+    std::filesystem::remove_all(dir, ec);
+}
 // R3: QueryDirectory round-trip. The server opens the shared root as a
 // directory handle and enumerates one entry (the file created inside the share
 // before the query), receiving STATUS_SUCCESS plus the encoded directory
@@ -340,6 +421,187 @@ RTSC_TEST(rdpdr_server_io_query_directory_roundtrip) {
     std::filesystem::remove_all(dir, ec);
 }
 
+// R3b: enumeration is stateful: the initial query returns the first entry, a
+// continuation returns the next, and a third returns STATUS_NO_MORE_FILES. A
+// 255-code-unit name (the Windows component limit) must round-trip intact.
+// Write completions carry no payload: a denied write surfaces as a status only.
+RTSC_TEST(rdpdr_server_io_query_directory_continuation_and_write_denied) {
+    // Was std::filesystem::path("F:\\rtsc\\.tmp") / "q262": a hardcoded absolute
+    // path that wrote into the repository working tree (and survived an early
+    // return, since only one cleanup site existed). MakeTempDir keeps every case
+    // in the system temp directory like the rest of this suite.
+    const std::filesystem::path dir = MakeTempDir("q262");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    // The 230-code-unit name plus the temp root exceeds MAX_PATH (260). Both the
+    // creation here and HostFileSystem's own enumeration/open go through
+    // HostFileSystem::ExtendPath on the read side; a \\?\ prefix is still needed
+    // for this direct ofstream so the file actually exists before the query.
+    const auto extended = [](const std::filesystem::path& p) {
+        std::string s = p.string();
+        if (s.rfind("\\\\?\\", 0) == 0) return s;
+        if (s.rfind("\\\\", 0) == 0) return "\\\\?\\UNC\\" + s.substr(2);
+        return "\\\\?\\" + s;
+    };
+    const std::string long_name = std::string(226, 'z') + ".txt";
+    {
+        std::ofstream out(extended(dir / "a.txt"), std::ios::binary);
+        out.put('a');
+    }
+    {
+        std::ofstream out(extended(dir / long_name), std::ios::binary);
+        out.put('z');
+    }
+    HostFileSystem fs;
+    Pair p;
+    InitPair(p, &fs, {{kDeviceId, "C:", dir.string()}});
+    Handshake(p);
+
+    uint32_t fid = 0;
+    bool created = false;
+    p.server->CreateFile(
+        kDeviceId, "\\tsclient\\C\\", kGenericReadWrite, kFileOpenIf,
+        [&](uint32_t st, const std::vector<uint8_t>& data) {
+            created = true;
+            if (st == proto::kStatusSuccess && data.size() == 4) {
+                fid = U32At(data, 0);
+            }
+        });
+    PumpPair(p);
+    CHECK(created);
+    CHECK(fid != 0);
+    if (fid == 0) {
+        std::filesystem::remove_all(dir, ec);
+        return;
+    }
+
+    struct Query {
+        bool called = false;
+        uint32_t status = 0xFFFFFFFF;
+        std::vector<uint8_t> data;
+    };
+    const auto run_query = [&](bool initial, Query& q) {
+        const uint32_t cid = p.server->QueryDirectory(
+            kDeviceId, fid, 0x0C /* FileNamesInformation */, initial,
+            [&](uint32_t st, const std::vector<uint8_t>& data) {
+                q.called = true;
+                q.status = st;
+                q.data = data;
+            });
+        CHECK(cid != 0);
+        PumpPair(p);
+        CHECK(q.called);
+    };
+    const auto name_of = [](const std::vector<uint8_t>& data) {
+        std::string name;
+        if (data.size() < 12) return name;
+        const uint32_t name_len = static_cast<uint32_t>(data[8]) |
+                                  (static_cast<uint32_t>(data[9]) << 8) |
+                                  (static_cast<uint32_t>(data[10]) << 16) |
+                                  (static_cast<uint32_t>(data[11]) << 24);
+        for (size_t i = 12; i + 1 < data.size() && name.size() < name_len / 2;
+             i += 2) {
+            name.push_back(static_cast<char>(data[i]));
+        }
+        return name;
+    };
+
+    Query first;
+    run_query(true, first);
+    CHECK_EQ(first.status, static_cast<uint32_t>(proto::kStatusSuccess));
+    CHECK(name_of(first.data) == "a.txt");
+
+    Query second;
+    run_query(false, second);
+    CHECK_EQ(second.status, static_cast<uint32_t>(proto::kStatusSuccess));
+    CHECK(name_of(second.data) == long_name);
+
+    Query exhausted;
+    run_query(false, exhausted);
+    CHECK_EQ(exhausted.status, static_cast<uint32_t>(proto::kStatusNoMoreFiles));
+
+    // A read-only handle cannot be written: the completion carries the status
+    // and no payload.
+    uint32_t ro_fid = 0;
+    bool ro_created = false;
+    p.server->CreateFile(
+        kDeviceId, "\\tsclient\\C\\a.txt", 0x80000000u /* GENERIC_READ */,
+        kFileOpenIf,
+        [&](uint32_t st, const std::vector<uint8_t>& data) {
+            ro_created = true;
+            if (st == proto::kStatusSuccess && data.size() == 4) {
+                ro_fid = U32At(data, 0);
+            }
+        });
+    PumpPair(p);
+    CHECK(ro_created);
+    CHECK(ro_fid != 0);
+    if (ro_fid != 0) {
+        bool wrote = false;
+        uint32_t wstatus = 0xFFFFFFFF;
+        std::vector<uint8_t> wdata = {0xEE};
+        const uint32_t wcid = p.server->WriteFile(
+            kDeviceId, ro_fid, 0, {'x'},
+            [&](uint32_t st, const std::vector<uint8_t>& data) {
+                wrote = true;
+                wstatus = st;
+                wdata = data;
+            });
+        CHECK(wcid != 0);
+        PumpPair(p);
+        CHECK(wrote);
+        CHECK_EQ(wstatus, static_cast<uint32_t>(proto::kStatusAccessDenied));
+        CHECK(wdata.empty());
+    }
+
+    std::filesystem::remove_all(dir, ec);
+}
+// R3c: a write that the host cannot perform (a directory handle) is reported
+// as a bare failure completion: no partial length, no payload.
+RTSC_TEST(rdpdr_server_io_write_failure_has_no_partial_length) {
+    const std::filesystem::path dir = MakeTempDir("wfail");
+    std::error_code ec;
+    HostFileSystem fs;
+    Pair p;
+    InitPair(p, &fs, {{kDeviceId, "C:", dir.string()}});
+    Handshake(p);
+
+    uint32_t fid = 0;
+    bool created = false;
+    p.server->CreateFile(
+        kDeviceId, "\\tsclient\\C\\", kGenericReadWrite, kFileOpenIf,
+        [&](uint32_t st, const std::vector<uint8_t>& data) {
+            created = true;
+            if (st == proto::kStatusSuccess && data.size() == 4) {
+                fid = U32At(data, 0);
+            }
+        });
+    PumpPair(p);
+    CHECK(created);
+    CHECK(fid != 0);
+    if (fid == 0) {
+        std::filesystem::remove_all(dir, ec);
+        return;
+    }
+
+    bool wrote = false;
+    uint32_t wstatus = 0xFFFFFFFF;
+    std::vector<uint8_t> wdata = {0xEE};
+    const uint32_t wcid = p.server->WriteFile(
+        kDeviceId, fid, 0, {'x'},
+        [&](uint32_t st, const std::vector<uint8_t>& data) {
+            wrote = true;
+            wstatus = st;
+            wdata = data;
+        });
+    CHECK(wcid != 0);
+    PumpPair(p);
+    CHECK(wrote);
+    CHECK_EQ(wstatus, static_cast<uint32_t>(proto::kStatusUnsuccessful));
+    CHECK(wdata.empty());
+
+    std::filesystem::remove_all(dir, ec);
+}
 // R4a: a completion whose id belongs to a *later* request must never be
 // dispatched to an earlier one. Two creates stay outstanding; the completion
 // for the second one must wake exactly the second callback. A "fire the first

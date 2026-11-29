@@ -24,9 +24,10 @@ bool ParseDisplayControlCaps(const uint8_t* data, size_t size,
     uint32_t length = 0;
     if (!r.u32le(type) || !r.u32le(length)) return false;
     if (type != static_cast<uint32_t>(DisplayControlType::kCaps)) return false;
-    // Length includes the 8-byte header. A length below the fixed body is
-    // malformed; one above the received buffer is truncated.
-    if (length < kCapsPduSize || length > size) return false;
+    // Length includes the 8-byte header and must match the whole DVC message
+    // exactly ([MS-RDPEDISP] 2.2.1): a value below the fixed body, above the
+    // buffer, or leaving trailing bytes is malformed.
+    if (length < kCapsPduSize || length != size) return false;
     DisplayControlCaps caps;
     if (!r.u32le(caps.max_num_monitors) ||
         !r.u32le(caps.max_monitor_area_factor_a) ||

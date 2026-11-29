@@ -189,6 +189,41 @@ RTSC_TEST(cache_bitmap_rev2_rejects_truncated_data) {
           Status::NeedMoreData);
 }
 
+// [MS-RDPEGDI] 2.2.2.2.1.2.3: bitsPerPixelId has exactly four defined values
+// (CBR2_8BPP 0x3 .. CBR2_32BPP 0x6); anything else names no color depth.
+RTSC_TEST(cache_bitmap_rev2_rejects_unknown_bits_per_pixel) {
+    // bitsPerPixelId = 0x7 is undefined.
+    const uint16_t extra = static_cast<uint16_t>((0x7 << 3));
+    const std::vector<uint8_t> empty;
+    CacheBitmapRev2Order o;
+    CHECK(CacheBitmapRev2Order::parse(extra, empty.data(), empty.size(), o) ==
+          Status::InvalidField);
+}
+
+// cacheIndex is BITMAPCACHE_WAITING_LIST_INDEX (32767) if and only if
+// CBR2_DO_NOT_CACHE is set.
+RTSC_TEST(cache_bitmap_rev2_enforces_waiting_list_index) {
+    const uint16_t do_not_cache =
+        static_cast<uint16_t>(0x29 | (kCbr2DoNotCache << 7));
+    // DO_NOT_CACHE with a regular index is invalid.
+    const std::vector<uint8_t> regular = {0x0A, 0x14, 0x00, 0x05};
+    CacheBitmapRev2Order o;
+    CHECK(CacheBitmapRev2Order::parse(do_not_cache, regular.data(),
+                                      regular.size(), o) ==
+          Status::InvalidField);
+
+    // DO_NOT_CACHE with the 32767 sentinel (two-byte encoding 0xFF 0xFF) is ok.
+    const std::vector<uint8_t> sentinel = {0x0A, 0x14, 0x00, 0xFF, 0xFF};
+    CHECK(CacheBitmapRev2Order::parse(do_not_cache, sentinel.data(),
+                                      sentinel.size(), o) == Status::Ok);
+    CHECK_EQ(o.cache_index, static_cast<uint16_t>(32767));
+
+    // The sentinel without DO_NOT_CACHE is invalid.
+    const uint16_t normal = 0x29;
+    CHECK(CacheBitmapRev2Order::parse(normal, sentinel.data(), sentinel.size(),
+                                      o) == Status::InvalidField);
+}
+
 // ---------------------------------------------------------------------------
 // TS_ORDER_HEADER ([MS-RDPEGDI] 2.2.2.2.1.1.2)
 // ---------------------------------------------------------------------------
@@ -1623,6 +1658,9 @@ RTSC_TEST(cached_brush_compressed_color_alternating) {
 // is color2 and every other row is color1; without the reversal the top row
 // would be color2 instead.
 RTSC_TEST(cached_brush_compressed_color_row_order) {
+    // [MS-RDPEGDI] 2.2.2.2.1.2.7: only the BMF_1BPP mono form stores rows
+    // bottom-first; the compressed colour form is top-down (FreeRDP renders it
+    // with FREERDP_FLIP_NONE). So wire row 0 is image row 0.
     uint8_t brush[28] = {};
     brush[0] = 0x55;  // P1..P4 = 1 (01 01 01 01)
     brush[1] = 0x55;  // P5..P8 = 1
@@ -1645,9 +1683,9 @@ RTSC_TEST(cached_brush_compressed_color_row_order) {
     CHECK(ApplyPatBlt(s, o, cache) == PatBltResult::kApplied);
     uint8_t r = 0, g = 0, b = 0, a = 0;
     for (int y = 0; y < 8; ++y) {
-        // y=7 (bottom) is the wire first row (P1..P8=1 -> color2); the other
+        // y=0 (top) is the wire first row (P1..P8=1 -> color2); the other
         // rows are color1.
-        const bool color2 = (y == 7);
+        const bool color2 = (y == 0);
         for (int x = 0; x < 8; ++x) {
             CHECK(s.GetPixel(x, y, r, g, b, a));
             CHECK_EQ(r, color2 ? static_cast<uint8_t>(0x44)
@@ -1661,8 +1699,8 @@ RTSC_TEST(cached_brush_compressed_color_row_order) {
 }
 
 // Uncompressed 24BPP: iBytes = 64*3 = 192. Wire pixel i has R=i, G=0xFF-i,
-// B=i; the wire rows are bottom-first, so image (x, y) reads wire index
-// i = (7 - y) * 8 + x.
+// B=i; the wire rows are top-down (no reversal), so image (x, y) reads wire
+// index i = y * 8 + x.
 RTSC_TEST(cached_brush_uncompressed_color) {
     uint8_t brush[192];
     for (int i = 0; i < 64; ++i) {
@@ -1686,7 +1724,7 @@ RTSC_TEST(cached_brush_uncompressed_color) {
     for (int y = 0; y < 8; ++y) {
         for (int x = 0; x < 8; ++x) {
             CHECK(s.GetPixel(x, y, r, g, b, a));
-            const int i = (7 - y) * 8 + x;
+            const int i = y * 8 + x;
             CHECK_EQ(r, static_cast<uint8_t>(i));
             CHECK_EQ(g, static_cast<uint8_t>(0xFF - i));
             CHECK_EQ(b, static_cast<uint8_t>(i));
@@ -1779,3 +1817,15 @@ RTSC_TEST(cached_brush_depth_mismatch_unsupported) {
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_orders_tests"); }
+
+RTSC_TEST(order_header_unknown_type_does_not_pollute_state) {
+    OrderParserState st;
+    st.order_type = 0x00;
+    // 0xFF is not a defined order type; TS_TYPE_CHANGE carries it.
+    const std::vector<uint8_t> data = {0x09, 0xFF, 0x00, 0x00};
+    OrderHeader h;
+    size_t used = 0;
+    CHECK(ParseOrderHeader(data.data(), data.size(), st, h, used) ==
+          Status::InvalidField);
+    CHECK_EQ(st.order_type, static_cast<uint8_t>(0x00));
+}

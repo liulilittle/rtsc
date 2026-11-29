@@ -346,4 +346,198 @@ RTSC_TEST(dynvc_encode_fragmented_message_declares_total_length) {
     if (!d.messages.empty()) CHECK(d.messages[0] == payload);
 }
 
+// A standalone DYNVC_DATA is delivered as a whole message, but it must still
+// respect the reassembly cap: otherwise it bypasses kMaxMessageLength entirely
+// because no DYNVC_DATA_FIRST ever declares a length.
+RTSC_TEST(dynvc_standalone_data_respects_message_cap) {
+    DynvcReassembler r;
+    Deliveries d;
+
+    const std::vector<uint8_t> at_cap(DynvcReassembler::kMaxMessageLength, 0x5A);
+    FeedFrame(r, DataFrame(13, at_cap), d);
+    CHECK_EQ(d.messages.size(), static_cast<size_t>(1));
+    if (!d.messages.empty()) {
+        CHECK_EQ(d.messages[0].size(), DynvcReassembler::kMaxMessageLength);
+    }
+
+    const std::vector<uint8_t> over_cap(DynvcReassembler::kMaxMessageLength + 1,
+                                        0x00);
+    FeedFrame(r, DataFrame(13, over_cap), d);
+    CHECK_EQ(d.messages.size(), static_cast<size_t>(1));  // rejected
+    CHECK_EQ(r.pending_channels(), static_cast<size_t>(0));
+}
+
+// DYNVC_CAPS has no ChannelId: the two bytes after the command are Pad +
+// Version. The proto parser must frame it exactly like the bundle consumer
+// (4 bytes for VERSION1, 12 for VERSION2/3), not treat Pad/Version as a
+// ChannelId.
+RTSC_TEST(dynvc_caps_parse_matches_bundle_framing) {
+    const std::vector<uint8_t> v1 = {0x50, 0x00, 0x01, 0x00};
+    DynvcPdu pdu;
+    CHECK(DynvcPdu::parse(v1.data(), v1.size(), pdu) == Status::Ok);
+    CHECK(pdu.header.cmd == DynvcCmd::kCapability);
+    CHECK_EQ(pdu.channel_id, static_cast<uint32_t>(0));
+    CHECK_EQ(pdu.length, static_cast<uint32_t>(0));
+    CHECK_EQ(pdu.data.size(), v1.size());
+    CHECK_BYTES(pdu.data, 0x50, 0x00, 0x01, 0x00);  // includes the command byte
+
+    // A CAPS PDU is self-delimiting: trailing bundle bytes are not its data.
+    const std::vector<uint8_t> v1_trailing = {0x50, 0x00, 0x01, 0x00, 0xAA, 0xBB};
+    CHECK(DynvcPdu::parse(v1_trailing.data(), v1_trailing.size(), pdu) == Status::Ok);
+    CHECK_EQ(pdu.data.size(), static_cast<size_t>(4));
+
+    const std::vector<uint8_t> v2 = {0x50, 0x00, 0x02, 0x00,
+                                      0x10, 0x11, 0x20, 0x21,
+                                      0x30, 0x31, 0x40, 0x41};
+    CHECK(DynvcPdu::parse(v2.data(), v2.size(), pdu) == Status::Ok);
+    CHECK_EQ(pdu.channel_id, static_cast<uint32_t>(0));
+    CHECK_EQ(pdu.data.size(), v2.size());
+    CHECK_EQ(pdu.data[2], static_cast<uint8_t>(0x02));
+}
+
+// Commands with their own wire layout (CAPS has no ChannelId; compressed
+// DATA_FIRST needs a Len field; SOFT_SYNC carries no ChannelId) must not be
+// routed through the generic builder, which would emit a malformed PDU.
+RTSC_TEST(dynvc_generic_builder_rejects_special_layouts) {
+    CHECK(BuildDynvcPdu(DynvcCmd::kCapability, 0, 7, {0x01, 0x00}).empty());
+    CHECK(BuildDynvcPdu(DynvcCmd::kDataFirstCompressed, 0, 7, {0x01}).empty());
+    CHECK(BuildDynvcPdu(DynvcCmd::kSoftSyncRequest, 0, 7, {}).empty());
+    CHECK(BuildDynvcPdu(DynvcCmd::kSoftSyncResponse, 0, 7, {}).empty());
+    CHECK(!BuildDynvcPdu(DynvcCmd::kData, 0, 7, {0xAA}).empty());
+}
+
+// The chosen Len width must actually hold the declared Length; otherwise the
+// field would be silently truncated on the wire.
+RTSC_TEST(dynvc_compressed_first_length_width_is_validated) {
+    CHECK(BuildDynvcDataFirstCompressedPdu(3, 7, 1, {0xAA}).empty());
+    CHECK(BuildDynvcDataFirstCompressedPdu(0, 7, 256, {0xAA}).empty());
+    CHECK(BuildDynvcDataFirstCompressedPdu(1, 7, 0x10000, {0xAA}).empty());
+
+    const auto one = BuildDynvcDataFirstCompressedPdu(0, 7, 255, {0xAA});
+    DynvcPdu pdu;
+    CHECK(DynvcPdu::parse(one.data(), one.size(), pdu) == Status::Ok);
+    CHECK_EQ(pdu.length, static_cast<uint32_t>(255));
+
+    const auto four = BuildDynvcDataFirstCompressedPdu(2, 7, 0x12345678u, {0xAA});
+    CHECK(DynvcPdu::parse(four.data(), four.size(), pdu) == Status::Ok);
+    CHECK_EQ(pdu.length, static_cast<uint32_t>(0x12345678u));
+}
+
+// batch505: the global buffer cap drops the half-assembled message, but the
+// Feed() return value alone ("not complete") is indistinguishable from normal
+// buffering. Without the overflow flag the caller keeps feeding fragments and
+// misdelivers each as a standalone message. The flag must be raised exactly on
+// the PDU that trips the cap.
+RTSC_TEST(dynvc_buffer_overflow_raises_flag) {
+    DynvcReassembler r;
+    bool overflowed = false;
+    std::vector<uint8_t> message;
+
+    // buffered_bytes_ only grows when a message is actually fragmented (its
+    // first fragment carries fewer bytes than Length), and kMaxBufferedBytes ==
+    // kMaxMessageLength, so one channel can never trip it. Two channels each
+    // holding ~9 MiB of a declared 16 MiB message push the total past 16 MiB.
+    const size_t chunk = 9u * 1024u * 1024u;
+    const uint32_t total = 16u * 1024u * 1024u;
+    std::vector<uint8_t> big(chunk, 0x5A);
+
+    auto frame = DataFirstFrame(11, total, big);
+    DynvcPdu pdu;
+    CHECK(DynvcPdu::parse(frame.data(), frame.size(), pdu) == Status::Ok);
+    overflowed = false;
+    CHECK(!r.Feed(pdu, message, &overflowed));
+    CHECK(!overflowed);
+    CHECK_EQ(r.buffered_bytes(), chunk);
+
+    auto frame2 = DataFirstFrame(12, total, big);
+    CHECK(DynvcPdu::parse(frame2.data(), frame2.size(), pdu) == Status::Ok);
+    overflowed = false;
+    CHECK(!r.Feed(pdu, message, &overflowed));
+    CHECK(overflowed);  // 18 MiB > 16 MiB -> state dropped and signalled
+
+    // After an overflow the reassembler must not still hold the dropped channel.
+    CHECK_EQ(r.pending_channels(), static_cast<size_t>(1));
+    CHECK_EQ(r.buffered_bytes(), chunk);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_drdynvc_tests"); }
+
+// DynvcReassembler refuses any message whose Length exceeds kMaxMessageLength
+// (16 MiB, drdynvc.h:125) and drops a DYNVC_DATA_FIRST that announces more. The
+// encoder has the mirror duty: BuildDynvcDataPdus writes data.size() into the
+// 32-bit Length field, so a message larger than the limit produces fragments
+// the peer is required to discard -- the whole transfer is lost with no error at
+// either end. The encoder must refuse instead of emitting them.
+RTSC_TEST(drdynvc_build_data_pdus_rejects_an_oversized_message) {
+    const size_t limit = DynvcReassembler::kMaxMessageLength;
+    std::vector<uint8_t> too_big(limit + 1, 0x5A);
+    const auto pdus = BuildDynvcDataPdus(1, too_big);
+    if (!pdus.empty()) {
+        std::printf("  encoder produced %zu PDUs for a %zu-byte message\n",
+                    pdus.size(), too_big.size());
+    }
+    CHECK(pdus.empty());
+}
+
+// The limit itself must stay encodable: a message of exactly
+// kMaxMessageLength is still legal on the wire.
+RTSC_TEST(drdynvc_build_data_pdus_accepts_the_limit) {
+    std::vector<uint8_t> at_limit(DynvcReassembler::kMaxMessageLength, 0x5A);
+    const auto pdus = BuildDynvcDataPdus(1, at_limit, 64 * 1024);
+    CHECK(!pdus.empty());
+    // The first PDU carries the announced total length in its Length field.
+    DynvcPdu parsed;
+    CHECK(DynvcPdu::parse(pdus.front().data(), pdus.front().size(), parsed) ==
+          Status::Ok);
+    CHECK_EQ(parsed.length,
+             static_cast<uint32_t>(DynvcReassembler::kMaxMessageLength));
+}
+
+// ---- server-side DVC capability request ([MS-RDPEDYC] 2.2.1) ------------------
+
+// The DVC SERVER manager originates DYNVC_CAPS_REQ; the client answers with
+// DYNVC_CAPS_RSP and only then accepts CREATE_REQ. A server that never sends it
+// leaves the peer uninitialised (observed: caps_req=0 on the client side and no
+// graphics channel ever opened). VERSION1 is Pad+Version; VERSION2/3 add four
+// priority charges, so the PDU size depends on the version.
+RTSC_TEST(drdynvc_caps_request_version1_layout) {
+    const std::vector<uint8_t> pdu = BuildDynvcCapsRequest(1);
+    CHECK(!pdu.empty());
+    // Cmd = Capability (5) -> header byte 0x50, then Pad 0x00 + Version.
+    CHECK_EQ(pdu.size(), static_cast<size_t>(4));
+    CHECK_EQ(pdu[0], static_cast<uint8_t>(0x50));
+    CHECK_EQ(pdu[1], static_cast<uint8_t>(0));  // Pad MUST be 0x00
+    CHECK_EQ(static_cast<uint16_t>(pdu[2] | (pdu[3] << 8)),
+             static_cast<uint16_t>(1));
+
+    DynvcPdu parsed;
+    CHECK(DynvcPdu::parse(pdu.data(), pdu.size(), parsed) == Status::Ok);
+    CHECK(parsed.header.cmd == DynvcCmd::kCapability);
+    // The parser reads Pad + Version (+ charges), so the whole PDU is one body.
+    CHECK_EQ(parsed.data.size(), pdu.size());
+}
+
+RTSC_TEST(drdynvc_caps_request_version3_carries_priority_charges) {
+    const std::vector<uint8_t> pdu = BuildDynvcCapsRequest(3);
+    // header(1) + Pad(1) + Version(2) + four 16-bit PriorityCharge (8).
+    CHECK_EQ(pdu.size(), static_cast<size_t>(12));
+    CHECK_EQ(pdu[0], static_cast<uint8_t>(0x50));
+    CHECK_EQ(static_cast<uint16_t>(pdu[2] | (pdu[3] << 8)),
+             static_cast<uint16_t>(3));
+    // PriorityCharge0..3 are all zero ([MS-RDPEDYC] 2.2.1.1.2).
+    for (size_t i = 4; i < pdu.size(); ++i) {
+        CHECK_EQ(pdu[i], static_cast<uint8_t>(0));
+    }
+    DynvcPdu parsed;
+    CHECK(DynvcPdu::parse(pdu.data(), pdu.size(), parsed) == Status::Ok);
+    CHECK(parsed.header.cmd == DynvcCmd::kCapability);
+    // The parser reads Pad + Version (+ charges), so the whole PDU is one body.
+    CHECK_EQ(parsed.data.size(), pdu.size());
+}
+
+// An undefined version has no capsData layout, so emitting it would make the
+// peer misparse the exchange.
+RTSC_TEST(drdynvc_caps_request_rejects_undefined_version) {
+    CHECK(BuildDynvcCapsRequest(0).empty());
+    CHECK(BuildDynvcCapsRequest(4).empty());
+}

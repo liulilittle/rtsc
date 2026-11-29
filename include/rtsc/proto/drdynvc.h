@@ -103,16 +103,38 @@ std::vector<uint8_t> BuildDynvcDataFirstCompressedPdu(
     uint8_t len_bits, uint32_t channel_id, uint32_t total_length,
     const std::vector<uint8_t>& data);
 
+// Builds a DYNVC_CAPS_REQ ([MS-RDPEDYC] 2.2.1.1) as the DVC SERVER manager
+// sends it: Cmd=Capability + Pad(1) + Version(2) + PriorityCharge0..3(4 each).
+//
+// This is the server-side half of the exchange. The client never originates it
+// ([MS-RDPEDYC] 2.2.1: the client answers the server's request), so a server
+// that omits it leaves the peer's DVC manager uninitialised: no CAPS_RSP comes
+// back and every CREATE_REQ is ignored. `version` selects the capsData size --
+// VERSION1 is 4 bytes (Pad + Version) and VERSION2/3 are 12 bytes (plus the
+// four priority charges) -- so an out-of-range version is refused rather than
+// emitted with a length the peer will misparse.
+std::vector<uint8_t> BuildDynvcCapsRequest(uint16_t version);
+
 // Largest message payload sent as a single DYNVC_DATA PDU ([MS-RDPEDYC]
 // 2.2.3.2 / 3.1.5.2).
 inline constexpr size_t kMaxSingleDataPduPayload = 1590;
 
-// Encodes one channel message for the wire: at most 1,590 bytes becomes a
-// single DYNVC_DATA PDU; a larger message becomes DYNVC_DATA_FIRST (Length set
-// to the whole message) followed by DYNVC_DATA PDUs.
+// Encodes one channel message for the wire: at most kMaxSingleDataPduPayload
+// bytes becomes a single DYNVC_DATA PDU; a larger message becomes
+// DYNVC_DATA_FIRST (Length = the whole logical message) followed by DYNVC_DATA
+// PDUs, each carrying at most kMaxSingleDataPduPayload bytes.
+//
+// Every returned PDU is exactly what goes on the wire in ONE static virtual
+// channel chunk: DYNVC_DATA_FIRST's Length announces the LOGICAL message size,
+// so its own payload must be strictly smaller than it whenever the message is
+// fragmented ([MS-RDPEDYCYC] 2.2.2.1). Letting the first fragment fill the
+// whole announced length makes the peer's reassembler reject the sequence as
+// over-length before the continuation PDUs arrive.
+//
+// `sp` is the DYNVC_HEADER.Sp field (priority class), applied to every fragment.
 std::vector<std::vector<uint8_t>> BuildDynvcDataPdus(
     uint32_t channel_id, const std::vector<uint8_t>& data,
-    size_t max_fragment = 1500);
+    size_t max_fragment = 1500, uint8_t sp = 0);
 
 // Reassembles the fragments of one logical channel message. DYNVC_DATA_FIRST
 // starts a message on its ChannelId and DYNVC_DATA continues it; the state of
@@ -129,7 +151,13 @@ class DynvcReassembler {
     // Feeds one parsed DYNVC_DATA_FIRST / DYNVC_DATA PDU. Returns true and
     // fills `message` only when a whole channel message is available;
     // `message` is untouched otherwise. Any other command returns false.
-    bool Feed(const DynvcPdu& pdu, std::vector<uint8_t>& message);
+    // `overflowed` is set when the per-channel or global buffer cap was hit:
+    // the half-assembled message is dropped, so the caller MUST treat that as a
+    // protocol error (reset its counters) instead of waiting for more data --
+    // otherwise later fragments on the same channel are misdelivered as
+    // standalone messages.
+    bool Feed(const DynvcPdu& pdu, std::vector<uint8_t>& message,
+              bool* overflowed = nullptr);
 
     // Drops the half-assembled message of one channel, if any.
     void Reset(uint32_t channel_id);

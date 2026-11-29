@@ -199,6 +199,10 @@ struct HandshakeResult {
     // active session (input, slow-path share PDUs).
     std::unique_ptr<rtsc::net::Transport> transport;
     std::unique_ptr<FrameReader> reader;
+    // Results of the optional extra channel-join probes (see DriveToActive).
+    std::vector<McsResult> extra_join_results;
+    // True when the refused join confirm wrongly carried a granted channelId.
+    std::vector<bool> extra_join_had_channel_id;
     std::string error;
 };
 
@@ -206,7 +210,8 @@ HandshakeResult DriveToActive(uint16_t port, bool send_input = false,
                               uint16_t client_width = 64,
                               uint16_t client_height = 48,
                               bool expect_frame = true,
-                              const std::vector<uint8_t>& arc_cookie = {}) {
+                              const std::vector<uint8_t>& arc_cookie = {},
+                              const std::vector<uint16_t>& extra_join_ids = {}) {
     HandshakeResult r;
     std::string error;
     auto transport = rtsc::net::ConnectTcp("127.0.0.1", port, error);
@@ -308,6 +313,26 @@ HandshakeResult DriveToActive(uint16_t port, bool send_input = false,
         }
     }
 
+    // Optional probes: the server must reject channels that were never
+    // advertised in the Client Network Data with "no such channel" and must
+    // omit the granted channelId ([MS-RDPBCGR] 3.2.5.3).
+    for (uint16_t id : extra_join_ids) {
+        if (!WriteAll(*transport, McsChannelJoinRequest::build(r.user_channel, id))) {
+            r.error = "extra channel join write";
+            return r;
+        }
+        if (!reader->Read(frame)) {
+            r.error = "extra channel join confirm read";
+            return r;
+        }
+        McsChannelJoinConfirm cjc;
+        if (McsChannelJoinConfirm::parse(frame.data(), frame.size(), cjc) != Status::Ok) {
+            r.error = "extra channel join confirm parse";
+            return r;
+        }
+        r.extra_join_results.push_back(cjc.result);
+        r.extra_join_had_channel_id.push_back(cjc.has_channel_id);
+    }
     // 5. Client Info PDU (no encryption: Basic security header only).
     ClientInfoPdu info;
     info.security_flags = 0x0040;  // SEC_INFO_PKT
@@ -621,7 +646,10 @@ class RecordingInputSink final : public rtsc::server::DesktopInputSink {
         std::lock_guard<std::mutex> lock(mu_);
         return geometry_.height;
     }
-
+    rtsc::server::InputEvent last_event() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return last_event_;
+    }
  private:
     mutable std::mutex mu_;
     std::vector<uint32_t> inject_ids_;
@@ -1001,6 +1029,42 @@ RTSC_TEST(server_full_handshake_to_active) {
     CHECK_EQ(r.bitmap_width, 64);
     CHECK_EQ(r.bitmap_height, 48);
     CHECK_EQ(r.bitmap_pixels.size(), static_cast<size_t>(64) * 48 * 4);
+
+    server.Stop();
+    runner.join();
+}
+
+// A join request for a channel that was never advertised must be refused with
+// MCS result "no such channel" instead of being confirmed as successful.
+RTSC_TEST(server_rejects_join_for_unknown_channel) {
+    ServerConfig cfg;
+    cfg.port = 0;
+    cfg.desktop_width = 64;
+    cfg.desktop_height = 48;
+    auto pattern = rtsc::server::MakeTestPatternSource();
+    rtsc::server::DesktopSource* source = pattern.get();
+
+    RdpServer server(cfg);
+    server.SetDesktopSource(source);
+    std::string error;
+    CHECK(server.Start(error));
+
+    std::thread runner([&server]() { server.Run(); });
+
+    // 1007 is one past the three advertised static channels; 1200 is arbitrary.
+    const HandshakeResult r =
+        DriveToActive(server.bound_port(), false, 64, 48, true, {}, {1007, 1200});
+    if (!r.error.empty()) {
+        std::printf("  handshake error: %s\n", r.error.c_str());
+    }
+    CHECK(r.reached_active);
+    CHECK(r.error.empty());
+    CHECK_EQ(r.extra_join_results.size(), static_cast<size_t>(2));
+    CHECK(r.extra_join_results[0] == McsResult::kNoSuchChannel);
+    CHECK(r.extra_join_results[1] == McsResult::kNoSuchChannel);
+    CHECK_EQ(r.extra_join_had_channel_id.size(), static_cast<size_t>(2));
+    CHECK(!r.extra_join_had_channel_id[0]);
+    CHECK(!r.extra_join_had_channel_id[1]);
 
     server.Stop();
     runner.join();
@@ -2918,8 +2982,7 @@ class ScriptedSource : public rtsc::server::DesktopSource {
         std::lock_guard<std::mutex> lock(mu_);
         return last_height_;
     }
-
-  private:
+ private:
     std::atomic<Mode> mode_{Mode::kSucceed};
     mutable std::mutex mu_;
     int calls_ = 0;
@@ -4109,15 +4172,15 @@ RTSC_TEST(server_cliprdr_name_table_resolves_channel_1005) {
         CHECK_EQ(info_type, want_info_type);
     }
 
-    // Clipboard Capabilities, Monitor Ready, Format List, in order, all on the
-    // cliprdr channel (1005), never on 1004 (rdpdr) or 1006 (rdpsnd).
+    // Clipboard Capabilities, then Monitor Ready, in order, all on the
+    // cliprdr channel (1005), never on 1004 (rdpdr) or 1006 (rdpsnd). The
+    // server's Format List follows the client's capabilities, so the
+    // negotiated long/short variant is known ([MS-RDPECLIP] 3.3.1.1).
     CliprdrPdu pdu;
     CHECK(ReadCliprdrPdu(r, pdu));
     CHECK(pdu.header.msg_type == CliprdrMsgType::kClipCaps);
     CHECK(ReadCliprdrPdu(r, pdu));
     CHECK(pdu.header.msg_type == CliprdrMsgType::kMonitorReady);
-    CHECK(ReadCliprdrPdu(r, pdu));
-    CHECK(pdu.header.msg_type == CliprdrMsgType::kFormatList);
 
     server.Stop();
     runner.join();
@@ -5028,6 +5091,145 @@ RTSC_TEST(server_rejects_unknown_reconnect_cookie) {
         DriveToActive(server.bound_port(), false, 64, 48, true, forged);
     CHECK(!r.reached_active);
     CHECK(!r.error.empty());
+
+    server.Stop();
+    runner.join();
+}
+
+RTSC_TEST(server_ignores_a_compressed_suppress_output) {
+    // [MS-RDPBCGR] 3.2.5.2: the compression usage information in the share data
+    // header MUST be examined, and compressed data MUST be decompressed before it
+    // is processed. This server has no slow-path decompression, so a PDU that
+    // declares PACKET_COMPRESSED must be ignored rather than acted on: otherwise
+    // a "compressed" Suppress Output whose first byte decodes as allow=0 would
+    // silently stop the desktop refresh, and one whose bytes decode as allow=1
+    // would resume it -- both from bytes the receiver never decompressed. The
+    // client path (client.cpp:218) and SlowPathGraphicsUpdate::parse
+    // (output.cpp:277) already reject such a PDU; this server branch did not.
+    ServerConfig cfg;
+    cfg.port = 0;
+    cfg.desktop_width = 64;
+    cfg.desktop_height = 48;
+    auto pattern = rtsc::server::MakeTestPatternSource();
+    RdpServer server(cfg);
+    server.SetDesktopSource(pattern.get());
+    std::string error;
+    CHECK(server.Start(error));
+    std::thread runner([&server]() { server.Run(); });
+
+    HandshakeResult r = DriveToActive(server.bound_port());
+    CHECK(r.reached_active);
+
+    // A Suppress Output whose body says allowDisplayUpdates=0, but whose header
+    // declares the payload compressed. Built by hand because BuildSlowPathDataPdu
+    // always writes compressed_type = 0.
+    rtsc::proto::ShareDataHeader hdr;
+    const std::vector<uint8_t> body = {0x00, 0x00, 0x00, 0x00};
+    hdr.control.total_length =
+        static_cast<uint16_t>(rtsc::proto::ShareDataHeader::kSize + body.size());
+    hdr.control.type = SharePduType::kData;
+    hdr.control.pdu_version = rtsc::proto::ShareControlHeader::kProtocolVersion;
+    hdr.control.pdu_source = r.user_channel;
+    hdr.share_id = r.share_id;
+    hdr.stream_id = 0x01;
+    hdr.uncompressed_length = static_cast<uint16_t>(body.size());
+    hdr.pdu_type2 = ShareDataPduType::kSuppressOutput;
+    hdr.compressed_type = rtsc::proto::kPacketCompressed;
+    hdr.compressed_length = 0;
+    ByteWriter w;
+    hdr.write(w);
+    w.bytes(body.data(), body.size());
+    CHECK(WriteAll(*r.transport,
+                    McsSendData::build_request(r.user_channel, r.io_channel,
+                                               w.take())));
+
+    // The PDU was ignored, so the ~1 s periodic refresh keeps running: a frame
+    // arrives well inside 2 s. If the server had acted on it, output_suppressed_
+    // would be true and nothing would arrive for the whole interval.
+    FrameReader reader(*r.transport, std::chrono::milliseconds(1900));
+    std::vector<uint8_t> frame;
+    CHECK(reader.Read(frame));
+    McsSendData sd;
+    CHECK(McsSendData::parse(frame.data(), frame.size(), sd) == Status::Ok);
+    SlowPathGraphicsUpdate upd;
+    CHECK(SlowPathGraphicsUpdate::parse(sd.user_data.data(), sd.user_data.size(),
+                                        upd) == Status::Ok);
+
+    server.Stop();
+    runner.join();
+}
+
+RTSC_TEST(server_ignores_a_compressed_refresh_rect) {
+    // The same [MS-RDPBCGR] 3.2.5.2 guard must cover the other body-parsing
+    // branch of this server's slow path: a Refresh Rect that declares its payload
+    // compressed is ignored, so it cannot trigger an immediate desktop resend
+    // decoded from bytes this receiver never decompressed.
+    ServerConfig cfg;
+    cfg.port = 0;
+    cfg.desktop_width = 64;
+    cfg.desktop_height = 48;
+    auto pattern = rtsc::server::MakeTestPatternSource();
+    RdpServer server(cfg);
+    server.SetDesktopSource(pattern.get());
+    std::string error;
+    CHECK(server.Start(error));
+    std::thread runner([&server]() { server.Run(); });
+
+    HandshakeResult r = DriveToActive(server.bound_port(), false, 64, 48,
+                                      /*expect_frame=*/false);
+    CHECK(r.reached_active);
+
+    // DriveToActive stopped at active with the activation frame still unread, and
+    // ActiveLoop sends one frame unconditionally on entry (server.cpp:1982).
+    // Drain that first so a frame arriving below can only come from the PDU
+    // under test.
+    std::vector<uint8_t> activation;
+    CHECK(r.reader->Read(activation));
+    // Also drain the periodic refresh (1 s cadence) so the silence window below
+    // is not ended by an unrelated frame.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    FrameReader drain(*r.transport, std::chrono::milliseconds(300));
+    std::vector<uint8_t> periodic;
+    while (drain.Read(periodic)) {
+    }
+
+    // numberOfAreas(1) + pad3(3) + one full-desktop rectangle.
+    const std::vector<uint8_t> body = {0x01, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0x00, 0x00,
+                                       0x3f, 0x00, 0x2f, 0x00};
+    rtsc::proto::ShareDataHeader hdr;
+    hdr.control.total_length =
+        static_cast<uint16_t>(rtsc::proto::ShareDataHeader::kSize + body.size());
+    hdr.control.type = SharePduType::kData;
+    hdr.control.pdu_version = rtsc::proto::ShareControlHeader::kProtocolVersion;
+    hdr.control.pdu_source = r.user_channel;
+    hdr.share_id = r.share_id;
+    hdr.stream_id = 0x01;
+    hdr.uncompressed_length = static_cast<uint16_t>(body.size());
+    hdr.pdu_type2 = ShareDataPduType::kRefreshRect;
+    hdr.compressed_type = rtsc::proto::kPacketCompressed;
+    hdr.compressed_length = 0;
+    ByteWriter w;
+    hdr.write(w);
+    w.bytes(body.data(), body.size());
+    CHECK(WriteAll(*r.transport,
+                    McsSendData::build_request(r.user_channel, r.io_channel,
+                                               w.take())));
+
+    // The PDU was ignored, therefore no immediate resend: an uncompressed
+    // Refresh Rect would have put a frame on the wire within milliseconds
+    // (see server_refresh_rect_triggers_immediate_resend), so a 200 ms silence
+    // is a real discriminator.
+    FrameReader short_reader(*r.transport, std::chrono::milliseconds(200));
+    std::vector<uint8_t> early;
+    CHECK(!short_reader.Read(early));
+
+    // And the session stays healthy: the periodic refresh still arrives.
+    FrameReader reader(*r.transport, std::chrono::milliseconds(1900));
+    std::vector<uint8_t> frame;
+    CHECK(reader.Read(frame));
+    McsSendData sd;
+    CHECK(McsSendData::parse(frame.data(), frame.size(), sd) == Status::Ok);
 
     server.Stop();
     runner.join();

@@ -88,6 +88,17 @@ RTSC_TEST(disp_caps_rejects_short_or_truncated_length) {
     CHECK(!ParseDisplayControlCaps(nullptr, 0, caps));
 }
 
+// A display-control DVC message carries exactly one PDU: Length must equal the
+// message size. Trailing bytes inside the same message are malformed and must
+// not be ignored ([MS-RDPEDISP] 2.2.1).
+RTSC_TEST(disp_caps_rejects_trailing_bytes) {
+    std::vector<uint8_t> pdu(kCapsPdu, kCapsPdu + sizeof(kCapsPdu));
+    pdu.push_back(0xAA);
+    pdu.push_back(0xBB);  // Length still declares the original 20 bytes.
+    DisplayControlCaps caps;
+    CHECK(!ParseDisplayControlCaps(pdu.data(), pdu.size(), caps));
+}
+
 RTSC_TEST(disp_layout_encodes_header_and_monitor) {
     const auto pdu = EncodeDisplayControlMonitorLayout(
         {MakeValidMonitor(1280, 1024)});

@@ -48,6 +48,10 @@ enum RdpdrDeviceType : uint32_t {
     kRdpdrDtypParallel = 0x00000002,
     kRdpdrDtypPrint = 0x00000004,
     kRdpdrDtypFilesystem = 0x00000008,
+    // RDPEAI audio input: the client offers a capture device (microphone) that
+    // the server may open through the AUDIO_INPUT dynamic channel. Constant
+    // value from [MS-RDPEFS] 2.2.1.3's device-type set.
+    kRdpdrDtypAudioInput = 0x00000010,
     kRdpdrDtypSmartcard = 0x00000020,
 };
 
@@ -92,6 +96,9 @@ enum RdpdrStatus : uint32_t {
     kStatusLockNotGranted = 0xC0000055,
     kStatusRangeNotLocked = 0xC000007E,
     kStatusNotADirectory = 0xC0000103,
+    // [MS-ERREF] 2.3 STATUS_FILE_IS_A_DIRECTORY: FILE_NON_DIRECTORY_FILE
+    // asked for a directory or a directory-only operation hit a file.
+    kStatusFileIsADirectory = 0xC00000BA,
     kStatusUnsuccessful = 0xC0000001,
     kStatusNotSupported = 0xC00000BB,
     // [MS-ERREF] 2.3 STATUS_INVALID_DEVICE_REQUEST: a directory-control request
@@ -162,6 +169,7 @@ enum RdpdrExtraFlags1 : uint32_t {
 enum RdpdrInformation : uint8_t {
     kFileSuperseded = 0x00,
     kFileOpened = 0x01,
+    kFileCreated = 0x02,
     kFileOverwritten = 0x03,
 };
 
@@ -551,6 +559,10 @@ std::vector<uint8_t> BuildRdpdrPdu(uint16_t packet_id,
 
 // Decodes a NUL-terminated UTF-16LE field into UTF-8. Used for the client name
 // and the redirect paths.
+// True when a NUL code unit is followed by a non-NUL unit:
+// RdpdrDecodeUtf16 stops at the first NUL, so such a name would be silently
+// shortened. Trailing NUL padding is legal.
+bool Utf16HasEmbeddedNul(const uint8_t* data, size_t size);
 std::string RdpdrDecodeUtf16(const uint8_t* data, size_t size);
 
 // Encodes a UTF-8 string as NUL-terminated UTF-16LE.

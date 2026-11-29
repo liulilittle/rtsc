@@ -66,6 +66,12 @@ class RdpsndClient {
     // Wave/Wave2 samples dropped because wFormatNo indexed outside the
     // client format list (malformed server input).
     unsigned format_reject_count() const { return format_reject_count_; }
+    // Wave/Wave2 samples dropped because their payload length is not a whole
+    // number of sample frames for the selected format (malformed server audio).
+    unsigned wave_reject_count() const { return wave_reject_count_; }
+    // Framing/parse errors on the client side: short blocks, bad channel
+    // headers, reassembly failures, trailing fragments, malformed PDUs.
+    unsigned malformed_pdu_count() const { return malformed_pdu_count_; }
     size_t bytes_played() const { return bytes_played_; }
     bool audio_received() const { return audio_received_; }
     uint16_t server_version() const { return server_version_; }
@@ -78,13 +84,22 @@ class RdpsndClient {
         uint16_t time_stamp = 0;
         uint16_t format_no = 0;
         uint8_t block_no = 0;
+        // WaveInfo BodySize: WaveInfo packet plus the Wave data, minus the
+        // 4-byte RDPSND header. It is 8 bytes more than the whole sample.
+        uint16_t body_size = 0;
         std::vector<uint8_t> data;
     };
 
     void OnMessage(const std::vector<uint8_t>& message);
     void OnPdu(const rtsc::proto::SndProlog& prolog,
                const std::vector<uint8_t>& body);
-    void OnWavePdu(const std::vector<uint8_t>& message, size_t offset);
+    // Consumes one SNDC_WAVE packet at `offset` and advances it. Returns false
+    // when the packet is malformed or truncated.
+    bool HandleWavePdu(const std::vector<uint8_t>& message, size_t& offset);
+    // Consumes the headerless Wave PDU that continues a WaveInfo
+    // ([MS-RDPEA] 2.2.3.4). Returns false when it is truncated.
+    bool HandleWaveContinuation(const std::vector<uint8_t>& message,
+                              size_t& offset);
     void OnServerFormats(const std::vector<uint8_t>& body);
     void OnWave2(const std::vector<uint8_t>& body);
     void OnTraining(const std::vector<uint8_t>& body);
@@ -108,8 +123,13 @@ class RdpsndClient {
     rtsc::proto::ChannelReassembler reassembler_;
     std::optional<PendingWave> pending_wave_;
     // A rejected WaveInfo still has a Wave continuation PDU on the wire; that
-    // payload must be swallowed, not parsed as a fresh WaveInfo.
-    bool skip_wave_continuation_ = false;
+    // payload must be swallowed, not parsed as a fresh WaveInfo. The stored
+    // BodySize gives the continuation's exact length ([MS-RDPEA] 2.2.3.4).
+    std::optional<uint16_t> skip_wave_body_size_;
+    // Set by SNDC_CLOSE: the client MUST NOT render audio received afterwards;
+    // only Training (answered) and Server Audio Formats (protocol restart) are
+    // allowed ([MS-RDPEA] 3.2.5.2.1.7).
+    bool close_received_ = false;
 
     std::vector<rtsc::proto::SndAudioFormat> server_formats_;
     std::vector<rtsc::proto::SndAudioFormat> client_formats_;
@@ -124,6 +144,8 @@ class RdpsndClient {
     unsigned training_confirm_count_ = 0;
     unsigned close_count_ = 0;
     unsigned format_reject_count_ = 0;
+    unsigned wave_reject_count_ = 0;
+    unsigned malformed_pdu_count_ = 0;
     size_t bytes_played_ = 0;
     bool audio_received_ = false;
 };

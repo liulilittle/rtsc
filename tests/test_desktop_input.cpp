@@ -1904,6 +1904,25 @@ RTSC_TEST(desktop_input_periodic_line_is_empty_until_a_counter_moves) {
     CHECK(PeriodicInputStatsLine(&moved, base).empty() == false);
 }
 
+// batch533: the server's PROTOCOL-level input counters (malformed PDU, unknown
+// event code, release failure) live on Server, not on DesktopInputSink::Stats,
+// so they were absent from every stats line. Assert the pure formatter the host
+// now writes alongside FormatInputStats.
+RTSC_TEST(server_input_counter_line_reports_every_field) {
+    const std::string line =
+        rtsc::server::FormatServerInputCounters(7, 8, 9, 10);
+    CHECK(line.find("malformed_pdu=7") != std::string::npos);
+    CHECK(line.find("unknown_event=8") != std::string::npos);
+    CHECK(line.find("release_failure=9") != std::string::npos);
+    CHECK(line.find("lease_denied=10") != std::string::npos);
+}
+
+RTSC_TEST(server_input_counter_line_has_a_stable_prefix) {
+    // The token is what a log filter keys on; it must not drift with values.
+    CHECK(rtsc::server::FormatServerInputCounters(0, 0, 0, 0)
+              .compare(0, 14, "server_input: ") == 0);
+}
+
 RTSC_TEST(desktop_input_null_sink_stats_count_injections) {
     // This test target links the null sink on every platform (see
     // CMakeLists.txt), so Stats() accounting is asserted without touching the

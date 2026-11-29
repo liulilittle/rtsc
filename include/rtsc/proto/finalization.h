@@ -131,6 +131,11 @@ struct PersistentKeyListPdu {
     // Parses the PDU and validates that the entry counts match the length.
     static Status parse(const uint8_t* data, size_t size,
                         PersistentKeyListPdu& out);
+
+    // Builds the 24-byte fixed field followed by the entries. `bit_mask` must be
+    // kPersistFirstPdu | kPersistLastPdu when this is the only PDU of a batch;
+    // a multi-PDU batch splits the keys and sets the first/last flags per PDU.
+    void write(ByteWriter& w, const ShareDataHeader& header) const;
 };
 
 // Builds a fully framed slow-path data PDU: share data header (with totalLength

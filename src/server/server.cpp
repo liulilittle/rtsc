@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,7 +37,9 @@
 #include <vector>
 
 #include "rtsc/channel/cliprdr_server.h"
+#include "rtsc/channel/drdynvc_server.h"
 #include "rtsc/channel/rdpdr_server.h"
+#include "rtsc/channel/rdpgfx_server.h"
 #include "rtsc/channel/rdpsnd_server.h"
 #include "rtsc/clipboard/clipboard.h"
 #include "rtsc/clipboard/file_list.h"
@@ -112,6 +115,11 @@ constexpr size_t kReadChunk = 16384;
 // counter) froze the desktop whenever the client streamed input faster than
 // the idle threshold could expire.
 constexpr std::chrono::milliseconds kRefreshInterval{1000};
+// [MS-RDPEGFX] 3.2.1.2: how many frames may be outstanding before the server
+// holds one back. The client acknowledges each decoded frame, so a peer that
+// stops acknowledging (or decodes slower than the refresh cadence) would
+// otherwise accumulate unbounded in-flight frames.
+constexpr uint32_t kRdpGfxMaxFramesInFlight = 8;
 
 // ---- teardown failure injection (test-only) --------------------------------
 // RdpServer::Stop() has two steps that can only fail under a real
@@ -422,6 +430,18 @@ std::vector<uint8_t> BuildChannelJoinConfirm(uint16_t initiator, uint16_t reques
     body.u16be(channel);
     return BuildMcsFrame(body.take());
 }
+// Channel Join Confirm for a refused join: result = no-such-channel (3) and no
+// granted channelId (the has-channelId bit stays clear) ([MS-RDPBCGR] 3.2.5.3).
+std::vector<uint8_t> BuildChannelJoinReject(uint16_t initiator, uint16_t requested) {
+    const uint8_t result = static_cast<uint8_t>(proto::McsResult::kNoSuchChannel);
+    ByteWriter body;
+    body.u8(static_cast<uint8_t>((proto::mcs::kChannelJoinConfirm << 2) |
+                                 ((result >> 3) & 0x01)));
+    body.u8(static_cast<uint8_t>((result & 0x07) << 5));
+    body.u16be(static_cast<uint16_t>(initiator - proto::mcs::kMinDynamicChannelId));
+    body.u16be(requested);
+    return BuildMcsFrame(body.take());
+}
 
 // Extracts the GCC user data blocks from a Connect Initial's T.124 ConnectData.
 bool ExtractGccBlocks(const std::vector<uint8_t>& gcc, proto::GccUserData& out) {
@@ -498,7 +518,7 @@ std::vector<uint8_t> BuildDemandActive(uint16_t pdu_source, uint32_t share_id,
     ByteWriter caps;
     uint16_t count = 0;
     uint16_t combined = 0;
-    proto::WriteCapabilitySets(caps, sets, count, combined);
+    if (!proto::WriteCapabilitySets(caps, sets, count, combined)) return {};
 
     const size_t src_len = source_descriptor.size();
     const size_t total = 18 + src_len + combined;
@@ -832,21 +852,55 @@ class RdpSession {
                     });
             }
         }
+        // The drdynvc static virtual channel ([MS-RDPEDYC] 2.2): the transport
+        // every dynamic channel rides on. Created whenever the client advertised
+        // the "drdynvc" name; the channel id is resolved later in
+        // DoConnectResponse, so the send lambda reads it at send time like the
+        // other handlers.
+        if (config.enable_drdynvc) {
+            drdynvc_ = std::make_unique<rtsc::channel::DrdynvcServer>(
+                [this](const std::vector<uint8_t>& message) {
+                    if (drdynvc_channel_id_ == 0) return;
+                    SendMcsUserData(drdynvc_channel_id_, message);
+                });
+        }
+        // The RDPGFX server rides the same transport; its capture reuses the
+        // session's DesktopSource so both output routes show the same desktop.
+        // Created only when configured: with enable_rdpgfx off the legacy bitmap
+        // route stays the only output, exactly as before.
+        if (config.enable_rdpgfx && config.enable_drdynvc && source != nullptr) {
+            rdpgfx_ = std::make_unique<rtsc::channel::RdpGfxServer>(
+                *drdynvc_,
+                [source](uint16_t width, uint16_t height,
+                         std::vector<uint8_t>& rgba) {
+                    return source->Capture(width, height, rgba);
+                });
+        }
     }
 
     // Serves the connection until the peer disconnects or Stop() is called.
     void Run() {
-        if (!DoX224()) return;
+        if (!DoX224()) { LogStep("x224"); return; }
         if (secure_requested_) {
-            if (!DoSecureHandshake()) return;
+            if (!DoSecureHandshake()) { LogStep("secure-handshake"); return; }
         }
-        if (!DoConnectResponse()) return;
-        if (!DoChannelJoin()) return;
-        if (!DoSecurityAndClientInfo()) return;
-        if (!DoLicensing()) return;
-        if (!DoDemandActive()) return;
-        if (!DoFinalization()) return;
+        if (!DoConnectResponse()) { LogStep("connect-response"); return; }
+        if (!DoChannelJoin()) { LogStep("channel-join"); return; }
+        if (!DoSecurityAndClientInfo()) { LogStep("security-client-info"); return; }
+        if (!DoLicensing()) { LogStep("licensing"); return; }
+        if (!DoDemandActive()) { LogStep("demand-active"); return; }
+        if (!DoFinalization()) { LogStep("finalization"); return; }
         ActiveLoop();
+    }
+
+    // Names the handshake step that failed. Every Do* returns false on a
+    // protocol/transport failure; without this the session thread silently
+    // drops the connection and the operator cannot tell which stage broke.
+    void LogStep(const char* step) const {
+        std::fprintf(stderr, "[rtsc-server] session %u failed at %s%s%s\n",
+                     session_id_, step,
+                     last_error_.empty() ? "" : ": ",
+                     last_error_.c_str());
     }
 
     // Unblocks a pending Read() so the session thread can exit. This is the
@@ -857,6 +911,39 @@ class RdpSession {
     void Stop() {
         stop_requested_.store(true, std::memory_order_relaxed);
         if (transport_) transport_->Close();
+    }
+
+    // batch545: publish this session's channel counters for
+    // RdpServer::SnapshotSessions(). Called on this session's own thread only;
+    // the result is read under diag_mutex_ by the host.
+    void PublishDiag() {
+        diag::SessionDiagSample s;
+        s.session_id = session_id_;
+        if (cliprdr_ != nullptr) {
+            s.has_cliprdr = true;
+            diag::FillCliprdrCounters(*cliprdr_, s.cliprdr);
+        }
+        if (rdpdr_ != nullptr) {
+            s.has_rdpdr = true;
+            diag::FillRdpdrCounters(*rdpdr_, s.rdpdr);
+        }
+        if (rdpsnd_ != nullptr) {
+            s.has_rdpsnd = true;
+            diag::FillRdpsndCounters(*rdpsnd_, s.rdpsnd);
+        }
+        if (rdpgfx_ != nullptr) {
+            s.has_rdpgfx = true;
+            diag::FillRdpGfxServerCounters(*rdpgfx_, *drdynvc_, s.rdpgfx);
+        }
+        std::lock_guard<std::mutex> lock(diag_mutex_);
+        diag_sample_ = s;
+    }
+
+    // batch545: read the last published snapshot. Safe from any thread: the
+    // session thread is the only writer and this takes the same mutex.
+    diag::SessionDiagSample DiagSnapshot() const {
+        std::lock_guard<std::mutex> lock(diag_mutex_);
+        return diag_sample_;
     }
 
     // Releases the desktop input lease and every key/button this session still
@@ -1359,6 +1446,7 @@ class RdpSession {
                 cliprdr_channel_id_ = 0;
                 rdpdr_channel_id_ = 0;
                 rdpsnd_channel_id_ = 0;
+                drdynvc_channel_id_ = 0;
                 for (uint32_t i = 0; i < count; ++i) {
                     // Each entry is name[8] + options(4). A truncated name
                     // table aborts the parse: nothing further is consumed and
@@ -1387,6 +1475,14 @@ class RdpSession {
                     if (rdpsnd_channel_id_ == 0 &&
                         name[0] != '\0' && std::strcmp(name, "rdpsnd") == 0) {
                         rdpsnd_channel_id_ =
+                            static_cast<uint16_t>(kFirstStaticChannelId + i);
+                    }
+                    // The drdynvc static virtual channel carries the dynamic
+                    // channels ([MS-RDPEDYC] 2.2): without its id no RDPGFX /
+                    // Display Control / URBDRC channel can be opened.
+                    if (drdynvc_channel_id_ == 0 &&
+                        name[0] != '\0' && std::strcmp(name, "drdynvc") == 0) {
+                        drdynvc_channel_id_ =
                             static_cast<uint16_t>(kFirstStaticChannelId + i);
                     }
                 }
@@ -1483,6 +1579,12 @@ class RdpSession {
         return true;
     }
 
+    bool IsJoinableChannel(uint16_t id) const {
+        if (id == kUserChannelId || id == kIoChannelId) return true;
+        return std::find(requested_channels_.begin(), requested_channels_.end(),
+                         id) != requested_channels_.end();
+    }
+
     bool DoChannelJoin() {
         // The client sends Erect Domain Request then Attach User Request.
         bool sent_attach_confirm = false;
@@ -1515,7 +1617,16 @@ class RdpSession {
                 Status::Ok) {
                 return false;
             }
-            Send(BuildChannelJoinConfirm(req.initiator, req.channel_id, req.channel_id));
+            // Only the client's user channel, the I/O channel, and the static
+            // channels announced in the Client Network Data may be joined
+            // ([MS-RDPBCGR] 2.2.1.3.4 / 3.2.5.3). Confirming an unadvertised id
+            // made the server claim a channel it never assigned.
+            if (IsJoinableChannel(req.channel_id)) {
+                Send(BuildChannelJoinConfirm(req.initiator, req.channel_id,
+                                             req.channel_id));
+            } else {
+                Send(BuildChannelJoinReject(req.initiator, req.channel_id));
+            }
         }
     }
 
@@ -1531,7 +1642,7 @@ class RdpSession {
             std::vector<uint8_t> frame;
             if (!ReadFrame(frame)) return false;
             proto::McsSendData sd;
-            if (proto::McsSendData::parse(frame.data(), frame.size(), sd) != Status::Ok) {
+            if (proto::McsSendData::parse_request(frame.data(), frame.size(), sd) != Status::Ok) {
                 return false;
             }
             std::vector<uint8_t> ud = sd.user_data;
@@ -1636,7 +1747,7 @@ class RdpSession {
             std::vector<uint8_t> frame;
             if (!ReadFrame(frame)) return false;
             proto::McsSendData sd;
-            if (proto::McsSendData::parse(frame.data(), frame.size(), sd) != Status::Ok) {
+            if (proto::McsSendData::parse_request(frame.data(), frame.size(), sd) != Status::Ok) {
                 return false;
             }
             std::vector<uint8_t> payload;
@@ -1742,6 +1853,26 @@ class RdpSession {
 
     bool SendFrame() {
         if (!source_) return false;
+        // When the client completed its RDPGFX capability exchange, the desktop
+        // is streamed through the Graphics channel instead of the legacy bitmap
+        // route: the frames below are WIRE_TO_SURFACE_1 PDUs, which the client's
+        // graphics pipeline composites onto its output surface. The legacy route
+        // stays for a session whose exchange never completed (or never started),
+        // so an RDPGFX-capable client cannot leave the surface black.
+        if (rdpgfx_ != nullptr && rdpgfx_->ready()) {
+            // [MS-RDPEGFX] 3.2.1.2: a frame may only be sent while the client is
+            // keeping up. The window is the project's own conservative default;
+            // the desktop refresh cadence already paces the stream, so holding
+            // one frame back costs nothing and stops a lagging client from being
+            // flooded with frames it can only drop.
+            if (!rdpgfx_->ShouldBackpressure(kRdpGfxMaxFramesInFlight)) {
+                if (!rdpgfx_->SendFrame(desktop_width_, desktop_height_)) {
+                    last_error_ = "RDPGFX frame send failed";
+                    return false;
+                }
+            }
+            return true;
+        }
         // The framebuffer size is computed (and checked for overflow) before
         // the source allocates anything. desktop_width_/desktop_height_ are
         // already clamped to the server limit; this keeps the path safe on its
@@ -1825,6 +1956,39 @@ class RdpSession {
         // capture device (a real WASAPI backend would otherwise record the
         // console's audio for a client that will never hear it).
         if (rdpsnd_ != nullptr && rdpsnd_channel_id_ != 0) rdpsnd_->Start();
+        // The drdynvc transport speaks next: Start() sends DYNVC_CAPS_REQ, which
+        // the client must answer before any dynamic channel can be created. It
+        // is gated on the channel id, so a peer that never advertised "drdynvc"
+        // gets no DVC traffic at all.
+        if (drdynvc_ != nullptr && drdynvc_channel_id_ != 0) {
+            drdynvc_->Start();
+            // The RDPGFX server creates its Graphics channel immediately; the
+            // client answers with CAPS_ADVERTISE and the exchange completes
+            // before the first frame.
+            if (rdpgfx_ != nullptr) {
+                rdpgfx_->Start();
+                // The Graphics Output Buffer size and monitor layout come from
+                // the session's negotiated geometry ([MS-RDPEGFX] 2.2.2.14).
+                // RESET_GRAPHICS itself is sent when the capability exchange
+                // completes, because no graphics PDU may precede it
+                // ([MS-RDPEGFX] 1.7) -- see RdpGfxServer::HandleMessage.
+                const uint32_t w = desktop_width_;
+                const uint32_t h = desktop_height_;
+                rdpgfx_->set_geometry_provider([w, h]() {
+                    rtsc::proto::MonitorDef mon;
+                    mon.left = 0;
+                    mon.top = 0;
+                    mon.right = static_cast<int32_t>(w) - 1;  // inclusive
+                    mon.bottom = static_cast<int32_t>(h) - 1;
+                    mon.flags = rtsc::proto::MonitorDef::kPrimary;
+                    rtsc::channel::RdpGfxServer::Geometry g;
+                    g.width = static_cast<uint16_t>(w);
+                    g.height = static_cast<uint16_t>(h);
+                    g.monitors.push_back(mon);
+                    return g;
+                });
+            }
+        }
         SendFrame();
         // The single frame sent at active can race the client's Confirm Active
         // processing (mstsc drops updates that arrive before its surface is
@@ -1851,9 +2015,17 @@ class RdpSession {
             if (rdpdr_ != nullptr && rdpdr_->outstanding_count() != 0) {
                 rdpdr_->Poll(std::chrono::steady_clock::now());
             }
+            // batch545: refresh the published diagnostic snapshot on the same
+            // cadence as the desktop refresh, so a periodic host sample sees the
+            // session's channel counters without touching them itself.
+            if (next_diag_publish_ <= std::chrono::steady_clock::now()) {
+                PublishDiag();
+                next_diag_publish_ = std::chrono::steady_clock::now() +
+                                     kRefreshInterval;
+            }
             if (!ReadFrame(frame, &next_refresh)) break;
             proto::McsSendData sd;
-            if (proto::McsSendData::parse(frame.data(), frame.size(), sd) != Status::Ok) {
+            if (proto::McsSendData::parse_request(frame.data(), frame.size(), sd) != Status::Ok) {
                 continue;
             }
             // Three-way dispatch on the MCS channel id (design §3.2 / MCS
@@ -1892,6 +2064,13 @@ class RdpSession {
             } else if (rdpsnd_ != nullptr && rdpsnd_channel_id_ != 0 &&
                        sd.channel_id == rdpsnd_channel_id_) {
                 rdpsnd_->OnChannelData(payload.data(), payload.size());
+            } else if (drdynvc_ != nullptr && drdynvc_channel_id_ != 0 &&
+                       sd.channel_id == drdynvc_channel_id_) {
+                // [MS-RDPEDYC] 2.2: the static channel carries DYNVC_CAPS_RSP /
+                // CREATE_RSP / DATA / CLOSE for every dynamic channel, including
+                // the Graphics channel's capability exchange and frame
+                // acknowledgements.
+                drdynvc_->OnChannelData(payload.data(), payload.size());
             }
             // Other channels: decrypted (keeps the RC4 stream in sync) but
             // otherwise ignored.
@@ -1934,6 +2113,17 @@ class RdpSession {
             return true;
         }
         if (handled != nullptr) *handled = true;
+        // [MS-RDPBCGR] 3.2.5.2: the compression usage information in the share
+        // data header MUST be examined, and compressed data MUST be decompressed
+        // before it is processed. This server has no slow-path decompression, so
+        // a PDU that declares PACKET_COMPRESSED is ignored rather than acted on:
+        // otherwise a "compressed" Suppress Output whose first byte decodes as
+        // allowDisplayUpdates=0 would silently stop the desktop refresh (and one
+        // decoding as 1 would resume it), both from bytes this receiver never
+        // decompressed. The client path (client.cpp:218),
+        // SlowPathGraphicsUpdate::parse (output.cpp:277) and SessionSetupMachine
+        // (session_setup.cpp:616) reject such a PDU; this branch did not.
+        if ((hdr.compressed_type & proto::kPacketCompressed) != 0) return true;
         if (hdr.pdu_type2 == proto::ShareDataPduType::kRefreshRect) {
             proto::RefreshRectPdu refresh;
             if (proto::RefreshRectPdu::parse(payload.data() +
@@ -2298,6 +2488,11 @@ class RdpSession {
     // resolved the same way (1004 + index of the "rdpsnd" name). 0 when the
     // client did not advertise the rdpsnd channel.
     uint16_t rdpsnd_channel_id_ = 0;
+    // The MCS channel id of the client's drdynvc static virtual channel,
+    // resolved the same way (1004 + index of the "drdynvc" name). 0 when the
+    // client did not advertise it, in which case no dynamic channel exists and
+    // RDPGFX / Display Control / URBDRC are all disabled for this session.
+    uint16_t drdynvc_channel_id_ = 0;
 
     uint32_t chosen_method_ = 0;
     uint32_t encryption_level_ = 0;
@@ -2325,9 +2520,29 @@ class RdpSession {
     // ServerConfig::enable_rdpsnd is false or no audio_source_factory is
     // installed; created with the session and started in ActiveLoop.
     std::unique_ptr<rtsc::channel::RdpsndServer> rdpsnd_;
+    // The per-session drdynvc transport ([MS-RDPEDYC] 2.2), the carrier of every
+    // dynamic channel. Null when ServerConfig::enable_drdynvc is false; its
+    // channel id is resolved later in DoConnectResponse, so both the send lambda
+    // and Start() are gated on it.
+    std::unique_ptr<rtsc::channel::DrdynvcServer> drdynvc_;
+    // The per-session RDPGFX server ([MS-RDPEGFX] 2.2). Created only when the
+    // client advertised the drdynvc static virtual channel AND the session is
+    // configured to stream graphics over it; otherwise the legacy fast-path /
+    // slow-path bitmap route stays the only output, exactly as before.
+    std::unique_ptr<rtsc::channel::RdpGfxServer> rdpgfx_;
     // Deadline of the next cliprdr local-clipboard change poll (~1 s cadence,
     // set at ActiveLoop entry).
     std::chrono::steady_clock::time_point next_clipboard_poll_{};
+    // batch545: per-session diagnostic snapshot. Published by this session's own
+    // thread from PublishDiag() and read by RdpServer::SnapshotSessions(); the
+    // mutex is what makes that cross-thread read legal, because cliprdr_/
+    // rdpdr_/rdpsnd_ are otherwise touched only here.
+    diag::SessionDiagSample diag_sample_;
+    mutable std::mutex diag_mutex_;
+    // Deadline of the next PublishDiag(). Separate from next_clipboard_poll_:
+    // that one is advanced by the clipboard poll too, which would otherwise
+    // starve the diagnostic publish.
+    std::chrono::steady_clock::time_point next_diag_publish_{};
     Credentials credentials_;
     // Cookies issued by this server, shared across its sessions so a reconnect
     // accepted by another RdpSession can resume the previous logon id.
@@ -2846,11 +3061,6 @@ void RdpServer::Stop() {
     // live session, then waits for their threads). Detached threads cannot be
     // joined, so the wait is on the registry's live count -- the same
     // guarantee the join used to give.
-    // Ask every live session to stop, then wait until their detached threads
-    // have actually finished (server.h: Stop() closes the listener and every
-    // live session, then waits for their threads). Detached threads cannot be
-    // joined, so the wait is on the registry's live count -- the same
-    // guarantee the join used to give.
     //
     // Two invariants this function must never break:
     //
@@ -2992,6 +3202,18 @@ void RdpServer::Stop() {
 size_t RdpServer::session_count() const {
     std::lock_guard<std::mutex> lock(impl_->registry->mu);
     return impl_->registry->live;
+}
+
+std::vector<diag::SessionDiagSample> RdpServer::SnapshotSessions() const {
+    std::vector<diag::SessionDiagSample> out;
+    const auto registry = impl_->registry;
+    std::lock_guard<std::mutex> lock(registry->mu);
+    out.reserve(registry->sessions.size());
+    for (const auto& session : registry->sessions) {
+        if (!session) continue;
+        out.push_back(session->DiagSnapshot());
+    }
+    return out;
 }
 
 uint16_t RdpServer::bound_port() const { return impl_->bound_port; }

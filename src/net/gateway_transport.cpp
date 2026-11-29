@@ -773,6 +773,11 @@ bool BuildNtlmType3(const credssp::ChallengeMessage& chg,
     in.client_challenge = std::move(client_challenge);
     in.timestamp = std::move(timestamp);
     in.target_info = EncodeAvPairsNoEol(chg.av_pairs);
+    // [MS-NLMP] 2.2.2.7: the client-challenge AvPairs end with MsvAvEOL.
+    in.target_info.push_back(0x00);
+    in.target_info.push_back(0x00);
+    in.target_info.push_back(0x00);
+    in.target_info.push_back(0x00);
 
     credssp::NtlmV2Output computed;
     const credssp::Error e = credssp::ComputeNtlmV2(in, computed);
@@ -883,33 +888,43 @@ bool RdgspTransport::HandleChallenge(const proto::HttpMessage& response,
         config_.auth_scheme != RdgspTransport::AuthScheme::kUnsupported;
     bool saw_ntlm = false;
     bool saw_basic = false;
+    bool saw_negotiate = false;
     const proto::RdgAuthChallenge* chosen = nullptr;
     for (const auto& c : challenges) {
-        if (c.scheme == "NTLM") {
+        if (AsciiEqualsIgnoreCase(c.scheme, "NTLM")) {
             saw_ntlm = true;
             if (ntlm_allowed && chosen == nullptr) chosen = &c;
-        } else if (c.scheme == "Basic") {
+        } else if (AsciiEqualsIgnoreCase(c.scheme, "Basic")) {
             saw_basic = true;
             if (basic_allowed && chosen == nullptr) chosen = &c;
+        } else if (AsciiEqualsIgnoreCase(c.scheme, "Negotiate")) {
+            // HTTP Negotiate ([MS-TSGU] 3.3.5.1): the server picks NTLM or
+            // Kerberos. RTSC implements the NTLM leg; the token it sends is an
+            // NTLM NEGOTIATE/AUTHENTICATE message, which is what the Negotiate
+            // wrapper carries when Kerberos is unavailable.
+            saw_negotiate = true;
+            if (ntlm_allowed && chosen == nullptr) chosen = &c;
         }
     }
     if (chosen == nullptr) {
-        if (saw_ntlm || saw_basic) {
+        if (saw_ntlm || saw_basic || saw_negotiate) {
             Fail("server offered only a disabled authentication scheme", 0);
         } else {
-            // Negotiate / other schemes are not implemented in this batch:
-            // explicit failure, never a silent skip (design stage-2 section 3).
             Fail("unsupported authentication scheme", 0x80004001);
         }
         return false;
     }
     const proto::RdgAuthChallenge& c = *chosen;
-    if (c.scheme == "Basic") {
+    if (AsciiEqualsIgnoreCase(c.scheme, "Basic")) {
         const std::string raw = config_.user_name + ":" + config_.password;
         authorization = "Basic " + proto::EncodeBase64(raw);
         return true;
     }
-    if (c.scheme == "NTLM") {
+    // Both NTLM and Negotiate use the NTLM message flow; only the Authorization
+    // scheme prefix differs.
+    const bool negotiate =
+        AsciiEqualsIgnoreCase(c.scheme, "Negotiate");
+    if (negotiate || AsciiEqualsIgnoreCase(c.scheme, "NTLM")) {
         if (c.token.empty()) {
             // First 401: server asked for the client's NEGOTIATE (type 1).
             credssp::NegotiateMessage neg;
@@ -919,7 +934,8 @@ bool RdgspTransport::HandleChallenge(const proto::HttpMessage& response,
                 Fail("NTLM type-1 encode failed: " + e.message, 0);
                 return false;
             }
-            authorization = "NTLM " + proto::EncodeBase64(AsString(raw));
+            authorization = (negotiate ? "Negotiate " : "NTLM ") +
+                            proto::EncodeBase64(AsString(raw));
             return true;
         }
         // Second 401: carries the base64 CHALLENGE (type 2); answer with
@@ -941,7 +957,8 @@ bool RdgspTransport::HandleChallenge(const proto::HttpMessage& response,
             Fail(why, 0);
             return false;
         }
-        authorization = "NTLM " + proto::EncodeBase64(AsString(type3));
+        authorization = (negotiate ? "Negotiate " : "NTLM ") +
+                        proto::EncodeBase64(AsString(type3));
         return true;
     }
     Fail("unexpected challenge scheme", 0);
@@ -1216,7 +1233,7 @@ int RdgspTransport::ReadChunked(uint8_t* buf, size_t size) {
     }
 }
 
-void RdgspTransport::ExtendFrames(
+bool RdgspTransport::ExtendFrames(
     const std::vector<proto::WebSocketFrame>& frames) {
     for (const auto& f : frames) {
         // Only data frames carry RDP bytes. Ping/pong/close are consumed here
@@ -1225,9 +1242,27 @@ void RdgspTransport::ExtendFrames(
         if (f.opcode == proto::WebSocketOpcode::kContinuation ||
             f.opcode == proto::WebSocketOpcode::kText ||
             f.opcode == proto::WebSocketOpcode::kBinary) {
+            const size_t cap = config_.max_pending_frame_bytes;
+            // Backpressure (batch449, same family as cliprdr batch445): the queue
+            // must be bounded even when the application reads slowly; otherwise
+            // a peer that floods data frames can grow memory without limit. The
+            // queue is recomputed (the payload of a partially-consumed head frame
+            // was erased in place) so no accounting drifts across reads. A frame
+            // that does not fit is a hard failure: dropping it would silently
+            // desynchronise the RDP byte stream.
+            size_t queued = 0;
+            for (size_t i = pending_frame_index_; i < pending_frames_.size();
+                 ++i) {
+                queued += pending_frames_[i].payload.size();
+            }
+            if (cap != 0 && queued + f.payload.size() > cap) {
+                ++frame_backlog_reject_count_;
+                return false;
+            }
             pending_frames_.push_back(f);
         }
     }
+    return true;
 }
 
 int RdgspTransport::ReadUpgraded(uint8_t* buf, size_t size) {
@@ -1240,7 +1275,10 @@ int RdgspTransport::ReadUpgraded(uint8_t* buf, size_t size) {
             Fail("RDGSP WebSocket frame failed to decode", 0);
             return -1;
         }
-        ExtendFrames(frames);
+        if (!ExtendFrames(frames)) {
+            Fail("RDGSP WebSocket frame backlog exceeded the configured cap", 0);
+            return -1;
+        }
     }
     for (;;) {
         // Deliver a queued data frame's payload before touching the network.
@@ -1283,7 +1321,10 @@ int RdgspTransport::ReadUpgraded(uint8_t* buf, size_t size) {
             Fail("RDGSP WebSocket frame failed to decode", 0);
             return -1;
         }
-        ExtendFrames(frames);
+        if (!ExtendFrames(frames)) {
+            Fail("RDGSP WebSocket frame backlog exceeded the configured cap", 0);
+            return -1;
+        }
     }
 }
 

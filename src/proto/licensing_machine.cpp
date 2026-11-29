@@ -96,7 +96,7 @@ LicenseStep LicensingMachine::OnPdu(const uint8_t* data, size_t size) {
     }
 
     McsSendData sd;
-    if (McsSendData::parse(data, size, sd) != Status::Ok) {
+    if (McsSendData::parse_indication(data, size, sd) != Status::Ok) {
         return Fail("malformed MCS Send Data PDU");
     }
     if (sd.user_data.size() < 4) return Fail("licensing PDU is too short");

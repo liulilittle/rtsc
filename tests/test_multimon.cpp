@@ -618,6 +618,304 @@ RTSC_TEST(multimon_dirty_render_touches_only_the_affected_monitor) {
     CHECK(!hit_right);
 }
 
+// batch564: RenderMonitorTo is what a per-monitor window presents, but it only
+// memcpy's the virtual desktop and never composites the Surface to Output
+// mapping. RenderTo does composite it ([MS-RDPEGFX] 3.3.1.8), so with a
+// multi-monitor layout a server that draws into an offscreen surface and maps
+// it to the output showed an empty screen -- the primary surface is never
+// painted by that server. RenderTo and RenderMonitorTo must agree on what the
+// output buffer contains.
+RTSC_TEST(multimon_render_composites_the_mapped_surface) {
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout(MakeMonitors());
+    g.surface().FillRect(0, 0, 8, 4, 0x11, 0x11, 0x11, 0xFF);
+
+    proto::RdpGfxCreateSurface cs;
+    cs.surface_id = 3;
+    cs.width = 4;
+    cs.height = 4;
+    cs.pixel_format = 0x20;
+    g.ApplyRdpGfxCreateSurface(cs);
+    proto::RdpGfxSolidFill f;
+    f.surface_id = 3;
+    f.fill_pixel = {0x00, 0x00, 0xFF, 0xFF};  // opaque red
+    f.fill_rects.push_back({0, 0, 4, 4});
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(f), 1);
+
+    proto::RdpGfxMapSurfaceToOutput m;
+    m.surface_id = 3;
+    m.output_origin_x = 4;  // right monitor
+    m.output_origin_y = 0;
+    CHECK(g.ApplyRdpGfxMapSurfaceToOutput(m));
+
+    ui::Surface right(4, 4);
+    client::Rect local;
+    CHECK(g.RenderMonitorTo(1, right, client::Rect{4, 0, 8, 4}, local));
+
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(right.GetPixel(0, 0, r, gg, b, a));
+    CHECK_EQ(r, static_cast<uint8_t>(0xFF));
+    CHECK_EQ(gg, static_cast<uint8_t>(0x00));
+}
+
+// The full-monitor variant has its own copy of the composite call, so it needs
+// its own case: a mutation that drops the call from one overload leaves the
+// other green (measured -- dropping it from the full variant survived until
+// this test existed).
+RTSC_TEST(multimon_full_render_composites_the_mapped_surface) {
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout(MakeMonitors());
+    g.surface().FillRect(0, 0, 8, 4, 0x11, 0x11, 0x11, 0xFF);
+
+    proto::RdpGfxCreateSurface cs;
+    cs.surface_id = 3;
+    cs.width = 4;
+    cs.height = 4;
+    cs.pixel_format = 0x20;
+    g.ApplyRdpGfxCreateSurface(cs);
+    proto::RdpGfxSolidFill f;
+    f.surface_id = 3;
+    f.fill_pixel = {0x00, 0x00, 0xFF, 0xFF};
+    f.fill_rects.push_back({0, 0, 4, 4});
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(f), 1);
+
+    proto::RdpGfxMapSurfaceToOutput m;
+    m.surface_id = 3;
+    m.output_origin_x = 4;  // right monitor
+    m.output_origin_y = 0;
+    CHECK(g.ApplyRdpGfxMapSurfaceToOutput(m));
+
+    ui::Surface right(4, 4);
+    g.RenderMonitorTo(1, right);
+
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(right.GetPixel(0, 0, r, gg, b, a));
+    CHECK_EQ(r, static_cast<uint8_t>(0xFF));
+    CHECK_EQ(gg, static_cast<uint8_t>(0x00));
+    CHECK(right.GetPixel(3, 3, r, gg, b, a));
+    CHECK_EQ(r, static_cast<uint8_t>(0xFF));
+}
+
+// batch565: the dirty overload reports `dst_dirty`, and the GUI presents
+// exactly that rectangle (tools/rtsc_gui/main.cpp:3331). The composite draws
+// the mapped surface over the whole mapping rectangle, which can be far larger
+// than the memcpy'd region, so reporting only the memcpy rectangle leaves the
+// rest of the mapping unpainted on screen. Here the dirty rectangle covers
+// monitor-local x 0..1 while the mapping fills x 0..4: the reported rectangle
+// has to reach the mapping's right edge, or the window keeps stale pixels.
+RTSC_TEST(multimon_dirty_render_reports_the_composite_extent) {
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout(MakeMonitors());
+    g.surface().FillRect(0, 0, 8, 4, 0x11, 0x11, 0x11, 0xFF);
+
+    proto::RdpGfxCreateSurface cs;
+    cs.surface_id = 3;
+    cs.width = 4;
+    cs.height = 4;
+    cs.pixel_format = 0x20;
+    g.ApplyRdpGfxCreateSurface(cs);
+    proto::RdpGfxSolidFill f;
+    f.surface_id = 3;
+    f.fill_pixel = {0x00, 0x00, 0xFF, 0xFF};
+    f.fill_rects.push_back({0, 0, 4, 4});
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(f), 1);
+
+    proto::RdpGfxMapSurfaceToOutput m;
+    m.surface_id = 3;
+    m.output_origin_x = 0;
+    m.output_origin_y = 0;
+    CHECK(g.ApplyRdpGfxMapSurfaceToOutput(m));
+
+    ui::Surface left(4, 4);
+    client::Rect local;
+    // Dirty only the first column of the left monitor.
+    CHECK(g.RenderMonitorTo(0, left, client::Rect{0, 0, 1, 4}, local));
+
+    // The composite repainted the whole 4x4 mapping, so the reported
+    // destination rectangle must be exactly the union of the memcpy'd column
+    // (x 0..1) and the painted mapping (0..4). Asserting `>=` would accept an
+    // over-wide report, which makes the window repaint pixels that did not
+    // change -- the opposite defect, and one a `>=` assertion cannot see.
+    CHECK_EQ(local.left, 0);
+    CHECK_EQ(local.top, 0);
+    CHECK_EQ(local.right, 4);
+    CHECK_EQ(local.bottom, 4);
+}
+
+// batch567: the previous case maps onto a rectangle that fills the whole
+// monitor, so `x0 - 1` and `x1 + 1` are both clamped back by the dst bounds and
+// an off-by-one in the reported extent is invisible (measured: three different
+// ±1 mutations all survived). An interior mapping makes the reported edges
+// reachable, so the exact extent -- not just "covers at least" -- is asserted.
+RTSC_TEST(multimon_dirty_render_reports_an_interior_mapping_exactly) {
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout(MakeMonitors());
+    g.surface().FillRect(0, 0, 8, 4, 0x11, 0x11, 0x11, 0xFF);
+
+    proto::RdpGfxCreateSurface cs;
+    cs.surface_id = 3;
+    cs.width = 2;
+    cs.height = 2;
+    cs.pixel_format = 0x20;
+    g.ApplyRdpGfxCreateSurface(cs);
+    proto::RdpGfxSolidFill f;
+    f.surface_id = 3;
+    f.fill_pixel = {0x00, 0x00, 0xFF, 0xFF};
+    f.fill_rects.push_back({0, 0, 2, 2});
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(f), 1);
+
+    // 2x2 surface mapped at virtual (2,1) onto the left monitor: interior on
+    // every side (dst is 4x4), so no clamping hides an off-by-one.
+    proto::RdpGfxMapSurfaceToOutput m;
+    m.surface_id = 3;
+    m.output_origin_x = 2;
+    m.output_origin_y = 1;
+    CHECK(g.ApplyRdpGfxMapSurfaceToOutput(m));
+
+    ui::Surface left(4, 4);
+    client::Rect local;
+    CHECK(g.RenderMonitorTo(0, left, client::Rect{0, 0, 1, 4}, local));
+
+    // The memcpy band covers the full height (dirty rect y 0..4), so the union
+    // is exactly (0,0)-(4,4); the mapping's interior edges only constrain x.
+    CHECK_EQ(local.left, 0);
+    CHECK_EQ(local.top, 0);
+    CHECK_EQ(local.right, 4);
+    CHECK_EQ(local.bottom, 4);
+}
+
+// batch568: the case above dirties the full monitor height, so the memcpy band
+// already covers y 0..4 and an off-by-one in the mapping's vertical extent is
+// invisible. batch567 measured exactly that on the horizontal axis: three ±1
+// mutations survived while the mapping hugged the destination bounds. Here the
+// dirty rectangle is a narrow band across the top and the mapping sits strictly
+// below it, so the reported bottom edge comes solely from the mapping and an
+// off-by-one there changes the result.
+RTSC_TEST(multimon_dirty_render_reports_a_vertical_band_exactly) {
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout(MakeMonitors());
+    g.surface().FillRect(0, 0, 8, 4, 0x11, 0x11, 0x11, 0xFF);
+
+    proto::RdpGfxCreateSurface cs;
+    cs.surface_id = 3;
+    cs.width = 2;
+    cs.height = 2;
+    cs.pixel_format = 0x20;
+    g.ApplyRdpGfxCreateSurface(cs);
+    proto::RdpGfxSolidFill f;
+    f.surface_id = 3;
+    f.fill_pixel = {0x00, 0x00, 0xFF, 0xFF};
+    f.fill_rects.push_back({0, 0, 2, 2});
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(f), 1);
+
+    // Mapping occupies virtual (1,1)-(3,3): strictly inside the 4x4 monitor, so
+    // neither edge is clamped.
+    proto::RdpGfxMapSurfaceToOutput m;
+    m.surface_id = 3;
+    m.output_origin_x = 1;
+    m.output_origin_y = 1;
+    CHECK(g.ApplyRdpGfxMapSurfaceToOutput(m));
+
+    ui::Surface left(4, 4);
+    client::Rect local;
+    // Dirty band x 0..4, y 0..1: the memcpy covers the top row only, so the
+    // reported bottom edge (3) comes solely from the mapping.
+    CHECK(g.RenderMonitorTo(0, left, client::Rect{0, 0, 4, 1}, local));
+
+    CHECK_EQ(local.left, 0);
+    CHECK_EQ(local.top, 0);
+    CHECK_EQ(local.right, 4);
+    CHECK_EQ(local.bottom, 3);
+}
+
+// batch569: in the cases above the memcpy band always pinned one of the
+// reported vertical edges, so an off-by-one in the MAPPING's own top edge was
+// invisible (measured: `mv.y + 1` survived twice). The only way the mapping owns
+// the reported top edge is for the dirty band to sit strictly BELOW it, so this
+// case dirties the bottom row and puts the mapping above.
+RTSC_TEST(multimon_dirty_render_reports_the_mapping_top_edge) {
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout(MakeMonitors());
+    g.surface().FillRect(0, 0, 8, 4, 0x11, 0x11, 0x11, 0xFF);
+
+    proto::RdpGfxCreateSurface cs;
+    cs.surface_id = 3;
+    cs.width = 2;
+    cs.height = 2;
+    cs.pixel_format = 0x20;
+    g.ApplyRdpGfxCreateSurface(cs);
+    proto::RdpGfxSolidFill f;
+    f.surface_id = 3;
+    f.fill_pixel = {0x00, 0x00, 0xFF, 0xFF};
+    f.fill_rects.push_back({0, 0, 2, 2});
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(f), 1);
+
+    // Mapping at virtual (1,1)-(3,3): strictly inside the monitor.
+    proto::RdpGfxMapSurfaceToOutput m;
+    m.surface_id = 3;
+    m.output_origin_x = 1;
+    m.output_origin_y = 1;
+    CHECK(g.ApplyRdpGfxMapSurfaceToOutput(m));
+
+    ui::Surface left(4, 4);
+    client::Rect local;
+    // Dirty band y 3..4 lies strictly BELOW the mapping, so the reported top
+    // edge (1) can only come from the mapping.
+    CHECK(g.RenderMonitorTo(0, left, client::Rect{0, 3, 4, 4}, local));
+
+    CHECK_EQ(local.left, 0);
+    CHECK_EQ(local.top, 1);
+    CHECK_EQ(local.right, 4);
+    CHECK_EQ(local.bottom, 4);
+}
+
+// batch566: the multi-monitor composite has to honour a SCALED mapping too.
+// CompositeMappedSurface derives its own ViewTransform from output_mapping_,
+// independently of RenderTo's code path, so the scale ratio has to be applied
+// here as well: a 4x4 surface mapped onto an 8x8 target must fill 8 output
+// pixels on the monitor, not 4. The mapping origin is also in output-buffer
+// coordinates and has to be translated by the monitor's own origin, which the
+// right monitor makes non-zero.
+RTSC_TEST(multimon_render_scales_a_scaled_mapping) {
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout(MakeMonitors());
+    g.surface().FillRect(0, 0, 8, 4, 0x11, 0x11, 0x11, 0xFF);
+
+    proto::RdpGfxCreateSurface cs;
+    cs.surface_id = 3;
+    cs.width = 4;
+    cs.height = 4;
+    cs.pixel_format = 0x20;
+    g.ApplyRdpGfxCreateSurface(cs);
+    proto::RdpGfxSolidFill f;
+    f.surface_id = 3;
+    f.fill_pixel = {0x00, 0x00, 0xFF, 0xFF};
+    f.fill_rects.push_back({0, 0, 4, 4});
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(f), 1);
+
+    // Destination rect 4x4 inside the right monitor (virtual x 4..7), but the
+    // source is 8x8, so the mapping is a 2x downscale.
+    proto::RdpGfxMapSurfaceToScaledOutput m;
+    m.surface_id = 3;
+    m.output_origin_x = 4;  // right monitor's virtual origin
+    m.output_origin_y = 0;
+    m.target_width = 4;
+    m.target_height = 4;
+    CHECK(g.ApplyRdpGfxMapSurfaceToScaledOutput(m));
+
+    ui::Surface right(4, 4);
+    client::Rect local;
+    CHECK(g.RenderMonitorTo(1, right, client::Rect{4, 0, 8, 4}, local));
+
+    // The whole right monitor is covered by the mapping (origin 4..8), so
+    // every pixel must be the filled colour, not just the left half.
+    for (int x = 0; x < 4; ++x) {
+        uint8_t r = 0, gg = 0, b = 0, a = 0;
+        CHECK(right.GetPixel(x, 2, r, gg, b, a));
+        CHECK_EQ(r, static_cast<uint8_t>(0xFF));
+    }
+}
+
 RTSC_TEST(multimon_dirty_render_clips_a_rect_spanning_both_monitors) {
     // A rectangle straddling the monitor boundary must be clipped to each
     // monitor, and each half reported in monitor-local coordinates.
@@ -659,6 +957,118 @@ RTSC_TEST(multimon_dirty_render_maps_a_negative_origin_rect) {
     // The primary (index 0) is not covered by virtual rows 0..2.
     ui::Surface lower(4, 4);
     CHECK(!g.RenderMonitorTo(0, lower, client::Rect{0, 0, 4, 2}, local));
+}
+
+// A server layout is only usable when every monitor is non-degenerate and the
+// union fits the client's 16-bit surface dimensions; otherwise truncating the
+// union to uint16 lets a monitor's render rectangle address outside the
+// virtual surface.
+RTSC_TEST(multimon_layout_representable_bounds) {
+    CHECK(MonitorLayoutRepresentable(MakeMonitors()));
+
+    MonitorDef huge{0, 0, 100000, 100, MonitorDef::kPrimary};
+    CHECK(!MonitorLayoutRepresentable({huge}));
+
+    MonitorDef reversed{100, 0, 0, 10, MonitorDef::kPrimary};
+    CHECK(!MonitorLayoutRepresentable({reversed}));
+
+    // Exactly 65535 columns is representable; 65536 is not.
+    MonitorDef widest{0, 0, 65534, 10, MonitorDef::kPrimary};
+    CHECK(MonitorLayoutRepresentable({widest}));
+    widest.right = 65535;
+    CHECK(!MonitorLayoutRepresentable({widest}));
+
+    // The union can exceed the limit even when each monitor is small.
+    std::vector<MonitorDef> apart(2);
+    apart[0] = {0, 0, 3, 3, MonitorDef::kPrimary};
+    apart[1] = {66000, 0, 66003, 3, 0};
+    CHECK(!MonitorLayoutRepresentable(apart));
+}
+
+// "Representable" must mean "usable", not merely "fits in uint16". A 65535 x
+// 65535 union is expressible but is 4.29e9 pixels -- far past the surface
+// memory budget -- so set_monitor_layout() drops it. A predicate that still
+// says true lets the GUI announce and size a layout the pipeline refuses,
+// leaving the window and the painted desktop disagreeing.
+RTSC_TEST(multimon_layout_representable_respects_the_pixel_budget) {
+    // MonitorDef::width() is right - left + 1, so a 8192-wide union is
+    // {0, 0, 8191, 8191}. Exactly at the budget must be accepted.
+    MonitorDef at_budget{0, 0, 8191, 8191, MonitorDef::kPrimary};
+    CHECK(MonitorLayoutRepresentable({at_budget}));
+
+    // One pixel past it on each axis: 8193 x 8192 and 8192 x 8193.
+    MonitorDef past_w{0, 0, 8192, 8191, MonitorDef::kPrimary};
+    CHECK(!MonitorLayoutRepresentable({past_w}));
+    MonitorDef past_h{0, 0, 8191, 8192, MonitorDef::kPrimary};
+    CHECK(!MonitorLayoutRepresentable({past_h}));
+
+    // A shape that fits uint16 but not the budget: 65535 x 65535.
+    MonitorDef square{0, 0, 65534, 65534, MonitorDef::kPrimary};
+    CHECK(!MonitorLayoutRepresentable({square}));
+
+    // Two monitors whose union crosses the budget while each one fits.
+    std::vector<MonitorDef> spread(2);
+    spread[0] = {0, 0, 7999, 7999, MonitorDef::kPrimary};
+    spread[1] = {8000, 0, 15999, 19, 0};
+    CHECK(!MonitorLayoutRepresentable(spread));
+
+    // The pipeline and the predicate must agree on the same input.
+    client::GraphicsPipeline g(4, 4);
+    g.set_monitor_layout({square});
+    CHECK_EQ(g.monitor_count(), static_cast<size_t>(0));
+
+    // And on a layout both accept: the pipeline keeps the monitors.
+    client::GraphicsPipeline ok(4, 4);
+    ok.set_monitor_layout({at_budget});
+    CHECK_EQ(ok.monitor_count(), static_cast<size_t>(1));
+    CHECK_EQ(ok.virtual_width(), 8192);
+    CHECK_EQ(ok.virtual_height(), 8192);
+}
+
+RTSC_TEST(multimon_pipeline_ignores_unrepresentable_layout) {
+    client::GraphicsPipeline g(4, 4);
+    MonitorDef huge{0, 0, 100000, 100, MonitorDef::kPrimary};
+    g.set_monitor_layout({huge});
+    // The truncated layout must not be applied; the single-surface desktop
+    // keeps its original dimensions.
+    CHECK_EQ(g.monitor_count(), static_cast<size_t>(0));
+    CHECK_EQ(g.virtual_width(), 4);
+    CHECK_EQ(g.virtual_height(), 4);
+    CHECK_EQ(g.origin_x(), 0);
+    CHECK_EQ(g.origin_y(), 0);
+}
+
+RTSC_TEST(session_setup_ignores_unrepresentable_monitor_layout) {
+    SessionSetupMachine m(MakeSessionConfig());
+    m.Start();
+    const auto da = BuildDemandActive();
+    m.OnPdu(ServerPdu(da).data(), ServerPdu(da).size());
+    CHECK(m.state().phase == SessionPhase::kFinalizing);
+
+    MonitorLayoutPdu layout;
+    layout.monitors.push_back(
+        MonitorDef{0, 0, 100000, 100, MonitorDef::kPrimary});
+    const auto ml =
+        ServerDataPdu(ShareDataPduType::kMonitorLayout, layout.encode_body());
+    const auto step = m.OnPdu(ml.data(), ml.size());
+    CHECK(!step.failed);
+    CHECK(!m.state().has_monitor_layout);
+    CHECK_EQ(m.state().monitors.size(), static_cast<size_t>(0));
+}
+
+RTSC_TEST(monitor_layout_pdu_rejects_total_length_mismatch) {
+    MonitorLayoutPdu pdu;
+    pdu.monitors = MakeMonitors();
+    const auto wire = pdu.encode(0x03EA, 0x000103EA);
+    MonitorLayoutPdu back;
+    CHECK(MonitorLayoutPdu::parse(wire.data(), wire.size(), back) == Status::Ok);
+
+    auto bad = wire;
+    const uint16_t declared = static_cast<uint16_t>(wire.size() + 1);
+    bad[0] = static_cast<uint8_t>(declared & 0xFF);
+    bad[1] = static_cast<uint8_t>(declared >> 8);
+    CHECK(MonitorLayoutPdu::parse(bad.data(), bad.size(), back) ==
+          Status::InvalidLength);
 }
 
 int main() { return rtsc::test::run_all("rtsc_multimon_tests"); }

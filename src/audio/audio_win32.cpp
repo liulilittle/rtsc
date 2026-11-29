@@ -11,6 +11,7 @@
 // from the server's list, so no sample conversion is needed.
 
 #include "rtsc/audio/audio_sink.h"
+#include "rtsc/audio/sink_queue.h"
 
 #if defined(_WIN32)
 
@@ -65,14 +66,13 @@ class WaveOutPlayer final : public AudioSink {
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (stopping_.load()) return;
-            if (!have_format_ || format_.channels != format.channels ||
-                format_.samples_per_sec != format.samples_per_sec ||
-                format_.bits_per_sample != format.bits_per_sample) {
-                format_ = format;
-                have_format_ = true;
-                reopen_ = true;
-            }
-            queue_.push_back(pcm);
+            const bool format_changed =
+                !queue_.have_format() ||
+                queue_.format().channels != format.channels ||
+                queue_.format().samples_per_sec != format.samples_per_sec ||
+                queue_.format().bits_per_sample != format.bits_per_sample;
+            queue_.Submit(pcm, format);
+            if (format_changed) reopen_ = true;
             start_thread = !started_;
             started_ = true;
         }
@@ -114,21 +114,19 @@ class WaveOutPlayer final : public AudioSink {
                     // wait out kDeviceRetryInterval before trying again, so a
                     // missing / busy device cannot spin the worker.
                     if (next_retry_ && now < *next_retry_) {
-                        queue_.clear();
-                        have_format_ = false;
+                        queue_.Clear();
                         reopen_ = false;
                         continue;
                     }
                     {
                         std::lock_guard<std::mutex> dk(device_mu_);
                         CloseDeviceLocked();
-                        if (!OpenDeviceLocked()) {
+                        if (!OpenDeviceLocked(queue_.format())) {
                             // Failure keeps the worker resident (no `return`,
                             // no detach): the queue is dropped, the format is
                             // forgotten so the next Submit re-arms reopen_,
                             // and the retry is postponed.
-                            queue_.clear();
-                            have_format_ = false;
+                            queue_.Clear();
                             next_retry_ = now + kDeviceRetryInterval;
                             reopen_ = false;
                             continue;
@@ -137,7 +135,7 @@ class WaveOutPlayer final : public AudioSink {
                     next_retry_.reset();
                     reopen_ = false;
                 }
-                local.swap(queue_);
+                local = queue_.Take();
             }
             for (auto& bytes : local) {
                 if (stopping_.load()) return;
@@ -147,19 +145,19 @@ class WaveOutPlayer final : public AudioSink {
         }
     }
 
-    bool OpenDeviceLocked() {
-        if (format_.bits_per_sample != 16 || format_.channels == 0 ||
-            format_.channels > 8) {
+    bool OpenDeviceLocked(const PcmFormat& format) {
+        if (format.bits_per_sample != 16 || format.channels == 0 ||
+            format.channels > 8) {
             return false;
         }
         WAVEFORMATEX wf{};
         wf.wFormatTag = WAVE_FORMAT_PCM;
-        wf.nChannels = format_.channels;
-        wf.nSamplesPerSec = format_.samples_per_sec;
+        wf.nChannels = format.channels;
+        wf.nSamplesPerSec = format.samples_per_sec;
         wf.wBitsPerSample = 16;
         wf.nBlockAlign =
-            static_cast<WORD>(format_.channels * (16 / 8));
-        wf.nAvgBytesPerSec = format_.samples_per_sec * wf.nBlockAlign;
+            static_cast<WORD>(format.channels * (16 / 8));
+        wf.nAvgBytesPerSec = format.samples_per_sec * wf.nBlockAlign;
         wf.cbSize = 0;
 
         HWAVEOUT wo = nullptr;
@@ -214,9 +212,7 @@ class WaveOutPlayer final : public AudioSink {
     bool started_ = false;
     std::atomic<bool> stopping_{false};
     bool reopen_ = false;
-    bool have_format_ = false;
-    PcmFormat format_{2, 44100, 16};
-    std::vector<std::vector<uint8_t>> queue_;
+    SinkQueue queue_;
     // Earliest time at which a new device-open attempt may run (design D12).
     // Guarded by mu_; set after an OpenDeviceLocked() failure, reset on a
     // successful open.

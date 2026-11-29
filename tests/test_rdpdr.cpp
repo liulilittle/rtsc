@@ -3,6 +3,7 @@
 #include "rtsc/proto/rdpdr.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "test_framework.h"
@@ -143,6 +144,37 @@ RTSC_TEST(rdpdr_devicelist_remove_rejects_truncated_ids) {
           Status::NeedMoreData);
 }
 
+RTSC_TEST(rdpdr_devicelist_remove_rejects_trailing_bytes) {
+    RdpdrDeviceListRemove remove;
+    remove.device_count = 1;
+    remove.device_ids = {7};
+    std::vector<uint8_t> encoded = remove.encode();
+    encoded.push_back(0);  // trailing byte
+    RdpdrDeviceListRemove parsed;
+    CHECK(RdpdrDeviceListRemove::parse(encoded, parsed) ==
+          Status::InvalidLength);
+}
+
+RTSC_TEST(rdpdr_devicelist_announce_rejects_trailing_bytes) {
+    RdpdrDeviceListAnnounce list;
+    RdpdrDeviceAnnounce device;
+    device.device_type = 2;  // RDPDR_DTYP_FILESYSTEM
+    device.device_id = 7;
+    device.device_data_length = 0;
+    list.devices.push_back(device);
+    list.device_count = 1;
+    std::vector<uint8_t> encoded = list.encode();
+    encoded.push_back(0);  // trailing byte
+    RdpdrDeviceListAnnounce parsed;
+    CHECK(RdpdrDeviceListAnnounce::parse(encoded, parsed) ==
+          Status::InvalidLength);
+
+    // The unmodified encoding still parses.
+    encoded.pop_back();
+    parsed = RdpdrDeviceListAnnounce{};
+    CHECK(RdpdrDeviceListAnnounce::parse(encoded, parsed) == Status::Ok);
+    CHECK_EQ(parsed.devices.size(), static_cast<size_t>(1));
+}
 RTSC_TEST(rdpdr_query_volume_req_parses) {
     RdpdrDeviceIoRequest req;
     req.device_id = 7;
@@ -361,4 +393,264 @@ RTSC_TEST(rdpdr_printer_announce_encodes) {
              static_cast<uint32_t>((pnp.size() + 1) * 2));
 }
 
+// UTF-16LE surrogate pairs decode to one 4-byte UTF-8 sequence (valid UTF-8),
+// not to two 3-byte CESU-8 halves.
+RTSC_TEST(rdpdr_decode_utf16_decodes_surrogate_pair) {
+    const uint8_t data[] = {0x3D, 0xD8, 0x00, 0xDE, 0x00, 0x00};
+    CHECK(RdpdrDecodeUtf16(data, sizeof data) ==
+          std::string("\xF0\x9F\x98\x80"));
+}
+
+// RdpdrEncodeUtf16 emits UTF-16LE code units, not one unit per UTF-8 byte:
+// "é" (C3 A9) is the single unit U+00E9 followed by the NUL terminator.
+RTSC_TEST(rdpdr_encode_utf16_encodes_non_ascii) {
+    const std::vector<uint8_t> out = RdpdrEncodeUtf16("\xC3\xA9");
+    const std::vector<uint8_t> want = {0xE9, 0x00, 0x00, 0x00};
+    CHECK(out == want);
+}
+
+// A non-BMP code point becomes a surrogate pair in UTF-16LE.
+RTSC_TEST(rdpdr_encode_utf16_encodes_surrogate_pair) {
+    const std::vector<uint8_t> out = RdpdrEncodeUtf16("\xF0\x9F\x98\x80");
+    const std::vector<uint8_t> want = {0x3D, 0xD8, 0x00, 0xDE, 0x00, 0x00};
+    CHECK(out == want);
+}
+
+// Malformed UTF-8 cannot be represented; it becomes U+FFFD so the field is
+// still a well-formed UTF-16 string.
+RTSC_TEST(rdpdr_encode_utf16_replaces_malformed_utf8) {
+    const std::vector<uint8_t> out = RdpdrEncodeUtf16("\xFF");
+    const std::vector<uint8_t> want = {0xFD, 0xFF, 0x00, 0x00};
+    CHECK(out == want);
+}
+
+namespace {
+
+std::vector<uint8_t> CreateReqBody(uint32_t path_length,
+                                   const std::vector<uint8_t>& path) {
+    RdpdrDeviceIoRequest req;
+    req.device_id = 1;
+    req.file_id = 2;
+    req.completion_id = 3;
+    ByteWriter w;
+    const std::vector<uint8_t> head = req.encode();
+    w.bytes(head.data(), head.size());
+    w.u32le(0);  // desired access
+    const uint8_t zeros[8] = {};
+    w.bytes(zeros, sizeof zeros);  // allocation size
+    w.u32le(0);  // attributes
+    w.u32le(0);  // shared access
+    w.u32le(0);  // disposition
+    w.u32le(0);  // options
+    w.u32le(path_length);
+    if (!path.empty()) w.bytes(path.data(), path.size());
+    return w.take();
+}
+
+std::vector<uint8_t> QueryDirReqBody(uint32_t path_length,
+                                     const std::vector<uint8_t>& path) {
+    RdpdrDeviceIoRequest req;
+    req.device_id = 1;
+    req.file_id = 2;
+    req.completion_id = 3;
+    ByteWriter w;
+    const std::vector<uint8_t> head = req.encode();
+    w.bytes(head.data(), head.size());
+    w.u32le(0);  // FsInformationClass
+    w.u8(0);     // InitialQuery
+    w.u32le(path_length);
+    const uint8_t pad[23] = {};
+    w.bytes(pad, sizeof pad);
+    if (!path.empty()) w.bytes(path.data(), path.size());
+    return w.take();
+}
+
+}  // namespace
+
+// [MS-RDPEFS] 2.2.1.4.1: PATH is NUL-terminated UTF-16LE and PathLength counts
+// the terminator, so an odd/zero length or a missing terminator is malformed.
+RTSC_TEST(rdpdr_create_req_rejects_malformed_path) {
+    RdpdrCreateReq out;
+    const auto odd = CreateReqBody(3, {'A', 0, 0});
+    CHECK(RdpdrCreateReq::parse(odd, out) == Status::InvalidLength);
+    const auto unterminated = CreateReqBody(4, {'A', 0, 'B', 0});
+    CHECK(RdpdrCreateReq::parse(unterminated, out) == Status::InvalidField);
+    const auto valid = CreateReqBody(4, {'A', 0, 0, 0});
+    CHECK(RdpdrCreateReq::parse(valid, out) == Status::Ok);
+}
+
+// A NUL unit before the end is an embedded terminator: the remaining units
+// would be silently dropped by the decoder, so the name could differ from the
+// one the server asked for. Trailing NUL padding stays legal.
+RTSC_TEST(rdpdr_create_req_rejects_embedded_nul) {
+    RdpdrCreateReq out;
+    const auto embedded = CreateReqBody(8, {'A', 0, 0, 0, 'B', 0, 0, 0});
+    CHECK(RdpdrCreateReq::parse(embedded, out) == Status::InvalidField);
+    const auto padded = CreateReqBody(6, {'A', 0, 0, 0, 0, 0});
+    CHECK(RdpdrCreateReq::parse(padded, out) == Status::Ok);
+}
+RTSC_TEST(rdpdr_query_dir_req_rejects_malformed_path) {
+    RdpdrQueryDirectoryReq out;
+    const auto odd = QueryDirReqBody(3, {'A', 0, 0});
+    CHECK(RdpdrQueryDirectoryReq::parse(odd, out) == Status::InvalidLength);
+    const auto unterminated = QueryDirReqBody(4, {'A', 0, 'B', 0});
+    CHECK(RdpdrQueryDirectoryReq::parse(unterminated, out) ==
+          Status::InvalidField);
+    const auto valid = QueryDirReqBody(4, {'A', 0, 0, 0});
+    CHECK(RdpdrQueryDirectoryReq::parse(valid, out) == Status::Ok);
+}
+
+// [MS-RDPEFS] 2.2.2.4: ComputerName is a NUL-terminated string and
+// ComputerNameLen counts the terminator; Unicode mode is UTF-16LE.
+RTSC_TEST(rdpdr_client_name_rejects_malformed_name) {
+    RdpdrClientNameRequest req;
+    req.unicode_flag = 1;
+    req.code_page = 0;
+    RdpdrClientNameRequest out;
+
+    req.computer_name = {'A', 0, 0};  // odd length
+    req.computer_name_len = 3;
+    auto pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::InvalidLength);
+
+    req.computer_name = {'A', 0, 'B', 0};  // no terminator
+    req.computer_name_len = 4;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::InvalidField);
+
+    req.computer_name = {'A', 0, 0, 0};  // "A" + NUL
+    req.computer_name_len = 4;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::Ok);
+
+    req.unicode_flag = 0;                 // ANSI: single-byte terminator
+    req.computer_name = {'A', 0};
+    req.computer_name_len = 2;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::Ok);
+
+    req.computer_name = {'A'};  // ANSI without terminator
+    req.computer_name_len = 1;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::InvalidField);
+
+    // CodePage MUST be 0 ([MS-RDPEFS] 2.2.2.4).
+    req.unicode_flag = 1;
+    req.code_page = 1252;
+    req.computer_name = {'A', 0, 0, 0};
+    req.computer_name_len = 4;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::InvalidField);
+
+    // Only the least significant bit of UnicodeFlag is valid; the upper bits
+    // are ignored, so 0x2 is ASCII and 0x3 is Unicode.
+    req.code_page = 0;
+    req.unicode_flag = 0x2;
+    req.computer_name = {'A', 0};
+    req.computer_name_len = 2;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::Ok);
+
+    // Odd length is fine for ASCII (the upper bits do not make it UTF-16).
+    req.computer_name = {'A', 0, 0};
+    req.computer_name_len = 3;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::Ok);
+
+    req.unicode_flag = 0x3;
+    req.computer_name = {'A', 0, 0};
+    req.computer_name_len = 3;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::InvalidLength);
+
+    req.computer_name = {'A', 0, 0, 0};
+    req.computer_name_len = 4;
+    pdu = req.encode();
+    CHECK(RdpdrClientNameRequest::parse(pdu, out) == Status::Ok);
+}
+
+// RdpdrDeviceAnnounce.encode writes device_data_length into a u32 and then
+// emits device_data.size() bytes. RdpdrDeviceListAnnounce.parse advances by
+// device_data_length, so a mismatch shifts every following device record.
+// The two must agree and the field must not wrap.
+RTSC_TEST(rdpdr_device_announce_encode_derives_length_from_payload) {
+    RdpdrDeviceAnnounce d;
+    d.device_type = 1;
+    d.device_id = 2;
+    d.device_data = {0xAA, 0xBB, 0xCC};
+    d.device_data_length = 99;  // contradicts device_data
+    const auto bytes = d.encode();
+    // 8 (type+id) + 8 (dos name) + 4 (length) + 3 (data)
+    CHECK_EQ(bytes.size(), static_cast<size_t>(23));
+    CHECK_EQ(U32At(bytes, 16), static_cast<uint32_t>(3));
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_rdpdr_tests"); }
+
+// ---- 批614: RdpdrCoreCapability must not wrap its capability count --------
+//
+// The core capability carries NumCapabilities in a u16 but each set has its own
+// length field, so a wrapped count leaves sets on the wire that the peer never
+// walks. Its parser also stops at NumCapabilities with no bound on the declared
+// length, so the count and the payload must agree.
+RTSC_TEST(rdpdr_core_capability_rejects_a_count_that_does_not_fit_u16) {
+    RdpdrCoreCapability caps;
+    caps.capabilities.resize(0x10000);
+    CHECK(caps.encode().empty());
+}
+
+RTSC_TEST(rdpdr_core_capability_accepts_the_u16_limit) {
+    RdpdrCoreCapability caps;
+    caps.capabilities.resize(0xFFFF);
+    const std::vector<uint8_t> bytes = caps.encode();
+    CHECK(!bytes.empty());
+    // header(4) + numCapabilities(2) + padding(2), then one 8-byte
+    // RDPDR_CAPABILITY_HEADER per default-constructed set.
+    CHECK_EQ(bytes.size(), static_cast<size_t>(8 + 8 * 0xFFFF));
+    CHECK_EQ(static_cast<uint16_t>(bytes[4] | (bytes[5] << 8)),
+             static_cast<uint16_t>(0xFFFF));
+}
+// DR_READ_RSP carries Length(4) followed by Length bytes of Data. The encoder
+// wrote Length from the caller-supplied `length` field and then appended
+// data.size() bytes, so the two could disagree: a receiver that trusts Length
+// (rdpdr_server.cpp OnDeviceIoCompletion) would slice the payload short and
+// leave the tail on the wire as the next message.
+RTSC_TEST(rdpdr_read_rsp_length_is_derived_from_the_payload) {
+    RdpdrReadRsp rsp;
+    rsp.completion.device_id = 1;
+    rsp.completion.completion_id = 2;
+    rsp.completion.io_status = kStatusSuccess;
+    rsp.data = {0xAA, 0xBB, 0xCC};
+    rsp.length = 0;  // deliberately inconsistent with the payload
+    const std::vector<uint8_t> wire = rsp.encode();
+    // RDPDR_HEADER(4) + DeviceIoCompletion(12) + Length(4) then 3 payload bytes.
+    CHECK_EQ(wire.size(), static_cast<size_t>(4 + 12 + 4 + 3));
+    const size_t len_off = 4 + 12;
+    const uint32_t on_wire = static_cast<uint32_t>(wire[len_off]) |
+                             (static_cast<uint32_t>(wire[len_off + 1]) << 8) |
+                             (static_cast<uint32_t>(wire[len_off + 2]) << 16) |
+                             (static_cast<uint32_t>(wire[len_off + 3]) << 24);
+    CHECK_EQ(on_wire, static_cast<uint32_t>(3));
+}
+
+// ComputerNameLen is authoritative: RdpdrClientNameRequest::parse reads exactly
+// that many bytes and requires the name to be NUL-terminated. The encoder wrote
+// the caller-supplied computer_name_len and then the whole computer_name, so a
+// stale field would make the peer read a short name and leave the tail on the
+// wire as the next message.
+RTSC_TEST(rdpdr_client_name_len_is_derived_from_the_name) {
+    RdpdrClientNameRequest req;
+    req.unicode_flag = 1;
+    req.code_page = 0;
+    req.computer_name = {0x52, 0x00, 0x00, 0x00};  // "R" plus terminator
+    req.computer_name_len = 0;  // deliberately inconsistent with the payload
+    const std::vector<uint8_t> wire = req.encode();
+    // RDPDR_HEADER(4) + UnicodeFlag(4) + CodePage(4) + ComputerNameLen(4) + 4.
+    CHECK_EQ(wire.size(), static_cast<size_t>(4 + 4 + 4 + 4 + 4));
+    const size_t len_off = 4 + 4 + 4;
+    const uint32_t on_wire = static_cast<uint32_t>(wire[len_off]) |
+                             (static_cast<uint32_t>(wire[len_off + 1]) << 8) |
+                             (static_cast<uint32_t>(wire[len_off + 2]) << 16) |
+                             (static_cast<uint32_t>(wire[len_off + 3]) << 24);
+    CHECK_EQ(on_wire, static_cast<uint32_t>(4));
+}

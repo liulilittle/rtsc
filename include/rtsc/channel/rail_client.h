@@ -77,13 +77,54 @@ class RailClient {
     bool SendSyscommand(uint32_t window_id, uint16_t command);
     bool SendSysmenu(uint32_t window_id, int16_t left, int16_t top);
     bool SendGetAppIdReq(uint32_t window_id);
-    // The ApplicationId field is a fixed 512-byte null-terminated UTF-16 string
-    // ([MS-RDPERP] 2.2.2.8.1); orderLength is 520.
+    // The ApplicationId field is a fixed 520-byte null-terminated UTF-16 string
+    // ([MS-RDPERP] 2.2.2.8.1); orderLength is 528. A value that cannot keep
+    // its terminator inside the field is rejected (returns false).
     bool SendGetAppIdResp(uint32_t window_id, const std::u16string& app_id);
     bool SendActivate(uint32_t window_id, bool enabled);
     bool SendLangbarInfo(uint32_t status);
     bool SendSysparam(const rtsc::proto::RailSysparamOrder& order);
     bool SendLocalMoveSize(const rtsc::proto::RailLocalMoveSize& order);
+
+    // Queues the RemoteApp launch to be sent as soon as the server's Handshake /
+    // HandshakeEx arrives ([MS-RDPERP] 3.2.5.2.1: no order before the
+    // handshake). Returns false immediately when the program is empty; returns
+    // true when the request was queued or already sent.
+    bool QueueLaunchRemoteApp(const std::u16string& program,
+                              const std::u16string& working_dir,
+                              const std::u16string& arguments);
+
+    // Re-arms the launch for a new session after a reconnect. A deactivation /
+    // reactivation sequence ([MS-RDPBCGR] 1.3.1.5) tears the RemoteApp down, so
+    // the application must be launched again once the server's handshake
+    // completes; without this the window comes back empty. Empty program = no
+    // relaunch (a desktop session).
+    void set_relaunch_on_handshake(bool on) { relaunch_on_handshake_ = on; }
+    bool relaunch_on_handshake() const { return relaunch_on_handshake_; }
+
+    // The build number reported in the client's Handshake response. Set by the
+    // front-end before Start(); zero means "the platform default".
+    void set_build_number(uint32_t build) { build_number_ = build; }
+    uint32_t build_number() const { return build_number_; }
+
+    // True once the server's Handshake / HandshakeEx has been received, i.e.
+    // the RAIL session is past the handshake ([MS-RDPERP] 1.3.2.4). No Exec /
+    // Sysparam order may be sent before this.
+    bool handshake_received() const { return handshake_received_; }
+
+    // Work area for SPI_SETWORKAREA (client window size). Until this is called
+    // the work area follows the session's granted desktop size (Client::
+    // StartRailChannel); an explicit call always wins, including a deliberate
+    // (0,0) from a front-end that knows better.
+    void set_work_area(int16_t right, int16_t bottom) {
+        work_area_right_ = right;
+        work_area_bottom_ = bottom;
+        work_area_explicit_ = true;
+    }
+    bool work_area_explicit() const { return work_area_explicit_; }
+    // Back to "follow the session default". The defaulting code sets and clears
+    // this around its own assignment so a later explicit call still wins.
+    void clear_work_area_explicit() { work_area_explicit_ = false; }
 
     // The AppUserModelID this client reports for `window_id` when it answers a
     // GetAppIdReq. Empty means an empty (null-terminated) ApplicationId.
@@ -143,12 +184,28 @@ class RailClient {
     void OnPdu(const rtsc::proto::RailPdu& pdu);
     bool SendRaw(const std::vector<uint8_t>& pdu);
 
+    // Sends the handshake response the server's Handshake / HandshakeEx
+    // triggers ([MS-RDPERP] 3.2.5.2.1).
+    void CompleteHandshake();
+
     rtsc::proto::RailChannel channel_;
     SendFn send_;
     OrderHandler handler_;
 
     bool auto_respond_get_app_id_ = true;
     std::map<uint32_t, std::u16string> app_ids_;
+    uint32_t build_number_ = 0;
+    bool handshake_received_ = false;
+    uint32_t client_flags_ = 0;
+    int16_t work_area_right_ = 0;
+    int16_t work_area_bottom_ = 0;
+    bool work_area_explicit_ = false;
+    // RemoteApp launch queued before the server's handshake arrived.
+    bool pending_exec_queued_ = false;
+    rtsc::proto::RailClientExecute pending_exec_;
+    // Re-launch after a reconnect (the app was torn down with the session).
+    bool relaunch_on_handshake_ = false;
+    rtsc::proto::RailClientExecute relaunch_exec_;
 
     bool has_window_move_ = false;
     rtsc::proto::RailWindowMove window_move_{};

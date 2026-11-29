@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "rtsc/channel/drdynvc_client.h"
+#include "rtsc/channel/rdpgfx_client.h"
 #include "rtsc/channel/rdpusb_client.h"
 #include "rtsc/client/client.h"
 #include "rtsc/net/transport.h"
@@ -399,6 +400,124 @@ RTSC_TEST(gui_send_drdynvc_hookup_reaches_urbdrc_ready) {
             std::vector<uint8_t> user_data;
             CHECK(FindChannelWrite(transport, drdynvc_id, &user_data));
             CHECK(user_data.size() > payload.size());
+        }
+
+        transport.Close();
+    }
+
+    server.Stop();
+    runner.join();
+}
+// RDPGFX wiring verification: the GUI-style hookup (DrdynvcClient ->
+// RdpGfxClient -> GraphicsPipeline callbacks) must drive a WIRE_TO_SURFACE_1
+// PDU from the dynamic channel onto the surface. This is the production path
+// the GUI installs in tools/rtsc_gui/main.cpp.
+RTSC_TEST(gui_send_rdpgfx_hookup_lands_pixels) {
+    rtsc::server::ServerConfig scfg;
+    scfg.port = 0;
+    scfg.desktop_width = 32;
+    scfg.desktop_height = 32;
+    auto source = rtsc::server::MakeTestPatternSource();
+    rtsc::server::RdpServer server(scfg);
+    server.SetDesktopSource(source.get());
+
+    std::string error;
+    CHECK(server.Start(error));
+    const uint16_t port = server.bound_port();
+    std::thread runner([&server]() { server.Run(); });
+
+    auto socket = rtsc::net::ConnectTcp("127.0.0.1", port, error);
+    CHECK(socket != nullptr);
+    if (socket != nullptr) {
+        RecordingTransport transport(std::move(socket));
+        rtsc::client::Client client(MakeGuiDriver(), 32, 32);
+        CHECK(client.Connect(transport, error));
+        CHECK(client.active());
+
+        const uint16_t drdynvc_id = client.driver().ChannelIdForName("drdynvc");
+        CHECK(drdynvc_id != 0);
+        if (drdynvc_id != 0) {
+            std::vector<std::vector<uint8_t>> drdynvc_sent;
+            const auto send_drdynvc = [&](const std::vector<uint8_t>& message) {
+                drdynvc_sent.push_back(message);
+                client.SendChannelPdu(transport, drdynvc_id, message, error);
+            };
+            rtsc::channel::DrdynvcClient drdynvc(nullptr, send_drdynvc);
+            client.RegisterChannel(drdynvc_id,
+                                   [&](const uint8_t* d, size_t sz) {
+                                       drdynvc.OnChannelData(d, sz);
+                                   });
+            // The GUI installs the RDPGFX client on the same transport and
+            // forwards every decoded PDU into the graphics pipeline.
+            rtsc::channel::RdpGfxClient rdpgfx(drdynvc);
+            rdpgfx.set_wire_callback(
+                [&](const rtsc::proto::RdpGfxWireToSurface1& p) {
+                    client.graphics().ApplyRdpGfxWireToSurface(p);
+                });
+            rdpgfx.set_wire2_callback(
+                [&](const rtsc::proto::RdpGfxWireToSurface2& p) {
+                    client.graphics().ApplyRdpGfxWireToSurface(p);
+                });
+            drdynvc.Start();
+            CHECK(rdpgfx.Start());
+
+            const auto feed_dvc = [&](const std::vector<uint8_t>& dvc_pdu) {
+                for (const auto& chunk :
+                     rtsc::proto::FragmentChannelMessage(dvc_pdu)) {
+                    drdynvc.OnChannelData(chunk.data(), chunk.size());
+                }
+            };
+            feed_dvc({0x50, 0x00, 0x01, 0x00});  // DYNVC_CAPS_RSP VERSION1
+            // 批378: the server opens the Graphics DVC ([MS-RDPEDYC] 2.2.2.1),
+            // not the client. Feed the server's DYNVC_CREATE_REQ naming
+            // "Microsoft::Windows::RDS::Graphics" on channel id 7; the client
+            // adopts that id and answers CAPS_ADVERTISE.
+            {
+                std::vector<uint8_t> create_req = {0x10, 0x07};
+                for (char c :
+                     std::string("Microsoft::Windows::RDS::Graphics")) {
+                    create_req.push_back(static_cast<uint8_t>(c));
+                }
+                create_req.push_back(0);
+                feed_dvc(create_req);
+            }
+            CHECK(rdpgfx.channel_opened());
+            CHECK_EQ(rdpgfx.advertise_count(), static_cast<unsigned>(1));
+
+            // CAPS_CONFIRM: one VERSION8 set with the THINCLIENT flag.
+            std::vector<uint8_t> confirm = {
+                0x13, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00};
+            auto push32 = [&confirm](uint32_t v) {
+                confirm.push_back(static_cast<uint8_t>(v & 0xFF));
+                confirm.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+                confirm.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+                confirm.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+            };
+            push32(rtsc::proto::kRdpGfxCapVersion8);
+            push32(4);
+            push32(1);  // THINCLIENT
+            feed_dvc(rtsc::proto::BuildDynvcPdu(
+                rtsc::proto::DynvcCmd::kDataFirst, 0, rdpgfx.channel_id(),
+                confirm));
+            CHECK(rdpgfx.ready());
+            // WIRE_TO_SURFACE_1: 2x2 uncompressed RGBA at destRect (2,6).
+            // header(8) + surfaceId(2) + codecId(2) + pixelFormat(1) +
+            // destRect(8) + bitmapDataLength(4) + bitmapData(16) = 41.
+            std::vector<uint8_t> pdu = {
+                0x01, 0x00, 0x00, 0x00, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x20, 0x02, 0x00, 0x06, 0x00, 0x04, 0x00, 0x08,
+                0x00, 0x10, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x11,
+                0x22, 0x33, 0x44, 0x11, 0x22, 0x33, 0x44, 0x11, 0x22, 0x33,
+                0x44};
+            feed_dvc(rtsc::proto::BuildDynvcPdu(
+                rtsc::proto::DynvcCmd::kDataFirst, 0, rdpgfx.channel_id(),
+                pdu));
+            uint8_t r = 0, g = 0, b = 0, a = 0;
+            CHECK(client.graphics().surface().GetPixel(2, 6, r, g, b, a));
+            CHECK_EQ(r, static_cast<uint8_t>(0x11));
+            CHECK_EQ(g, static_cast<uint8_t>(0x22));
+            CHECK_EQ(b, static_cast<uint8_t>(0x33));
+            CHECK(client.graphics().dirty());
         }
 
         transport.Close();

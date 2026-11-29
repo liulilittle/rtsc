@@ -61,6 +61,27 @@ class ConnectionDriver {
         tls_for_test_ = std::move(tls);
     }
 
+    // Test hook: pretend the server's Demand Active PDU advertised these input
+    // capability flags. The override is consulted even before a session exists,
+    // so a capability-gated encoder can be unit-tested without a handshake peer.
+    void SetServerInputFlagsForTest(uint16_t flags) {
+        server_input_flags_override_ = flags;
+        server_input_flags_override_valid_ = true;
+    }
+
+    // Test hook: put the driver in the post-attach, pre-active state in which
+    // SendApplicationPdu/SendChannelPdu accept data (both channel ids are
+    // non-zero). Without it those senders correctly refuse, and a unit test of
+    // the encoder contract would see zero writes. Production never sets it.
+    void SetChannelIdsForTest(uint16_t user_channel_id,
+                              uint16_t io_channel_id) {
+        machine_.state().user_channel_id = user_channel_id;
+        machine_.state().io_channel_id = io_channel_id;
+        // The senders read the cached member, not the machine state, so both
+        // must move together.
+        io_channel_id_ = io_channel_id;
+    }
+
     // Emits the X.224 Connection Request (plaintext).
     DriverStep Start();
 
@@ -70,6 +91,14 @@ class ConnectionDriver {
     proto::ConnectMachine& machine() { return machine_; }
     SecurityLayer* security() { return security_.get(); }
     bool security_active() const { return security_ != nullptr; }
+
+    // batch795: the licensing phase. Licensing runs before the session can go
+    // active, so a failure here is the first thing an operator needs when a
+    // session never comes up. Null before the machine is created (pre-Client
+    // Info); callers must treat that as "not started".
+    const proto::LicenseState* licensing_state() const {
+        return licensing_ ? &licensing_->state() : nullptr;
+    }
     const std::string& phase_name() const;
 
     // Standard RDP Security (PROTOCOL_RDP) is selected instead of the external
@@ -78,10 +107,11 @@ class ConnectionDriver {
     StandardRdpSecurity* standard_security() { return standard_.get(); }
 
     // Wraps an application-level PDU for the post-active data plane (e.g. a
-    // Fast-Path input PDU). Under TLS the PDU goes through the security layer
-    // unchanged, matching the historical behaviour. Under Standard RDP
-    // Security it is placed in an MCS Send Data Request (the in-tree server
-    // expects input inside MCS) and then RC4-encrypted when enabled.
+    // Fast-Path input PDU). Both security models place it in an MCS Send Data
+    // Request on the I/O channel; under Standard RDP Security the request is
+    // then RC4-encrypted when enabled, under TLS/CredSSP it goes through the
+    // security layer framed the same way. Returns empty when the session is not
+    // ready.
     std::vector<uint8_t> SendApplicationPdu(const std::vector<uint8_t>& pdu);
 
     // Wraps a static virtual channel message for the post-active data plane.
@@ -111,6 +141,22 @@ class ConnectionDriver {
         std::function<void(const uint8_t*, size_t)> handler) {
         channel_handlers_[channel_id] = std::move(handler);
     }
+
+    // Test hook: deliver one static virtual-channel message to the registered
+    // handler, exactly as OnData does for a post-active MCS Send Data PDU.
+    void DeliverChannelPduForTest(uint16_t channel_id,
+                                  const std::vector<uint8_t>& user_data) {
+        auto it = channel_handlers_.find(channel_id);
+        if (it == channel_handlers_.end() || !it->second) return;
+        it->second(user_data.data(), user_data.size());
+    }
+
+    // Test hook: the MCS channel ids assigned to the advertised static virtual
+    // channels, in advertisement order. Production reads them from the Server
+    // Network Data during the join; a unit test that never joined has none.
+    void SeedStaticChannelsForTest(std::vector<uint16_t> ids) {
+        machine_.state().static_virtual_channels = std::move(ids);
+    }
     size_t unrouted_channel_count() const { return unrouted_channel_count_; }
 
     // Maps a static virtual channel name (as advertised in the Client Network
@@ -121,6 +167,15 @@ class ConnectionDriver {
     // id.
     uint16_t ChannelIdForName(const std::string& name) const;
 
+    // The MCS user channel id the server assigned in the Attach User Confirm
+    // ([MS-RDPBCGR] 2.2.5.1.1.1). Zero before the attach user exchange
+    // completes; outbound Send Channel PDUs (SendChannelPdu) are dropped while
+    // it is still zero, so a diagnostics print of this value separates a
+    // "join never completed" gap from a "security-layer drop".
+    uint16_t user_channel_id() const {
+        return machine_.state().user_channel_id;
+    }
+
     bool session_active() const { return session_ != nullptr && session_->active(); }
 
     // Whether the server advertised INPUT_FLAG_MOUSE_HWHEEL (0x0100) in the
@@ -130,6 +185,73 @@ class ConnectionDriver {
         if (session_ == nullptr) return false;
         return (session_->state().server_input_flags &
                 proto::InputCapabilitySet::kInputFlagMouseHWheel) != 0;
+    }
+
+    // Whether the server advertised INPUT_FLAG_FASTPATH_INPUT2 in its Input
+    // Capability Set. [MS-RDPBCGR] 2.2.7.1.4: a client that does not support
+    // this flag "will not be able to use fast-path input"; a server that did
+    // not set it expects the slow-path TS_INPUT_EVENT framing instead, so the
+    // client must encode its keyboard/pointer events that way.
+    bool server_supports_fastpath_input() const {
+        if (session_ == nullptr) return false;
+        return (session_->state().server_input_flags &
+                proto::InputCapabilitySet::kInputFlagFastPathInput2) != 0;
+    }
+
+    // Whether the server advertised INPUT_FLAG_MOUSEX (0x0004) in its Input
+    // Capability Set. X1/X2 buttons exist only in the Extended Mouse Event, so a
+    // server that did not set this flag cannot decode them; the encoder must drop
+    // those events. False before the Demand Active PDU is processed.
+    bool server_supports_mousex() const {
+        if (session_ == nullptr && !server_input_flags_override_valid_) {
+            return false;
+        }
+        const uint16_t flags = server_input_flags_override_valid_
+                                   ? server_input_flags_override_
+                                   : session_->state().server_input_flags;
+        return (flags & proto::InputCapabilitySet::kInputFlagMouseX) != 0;
+    }
+
+    // Whether the server advertised INPUT_FLAG_MOUSE_RELATIVE (0x0080) in its
+    // Input Capability Set. False before the Demand Active PDU is processed;
+    // [MS-RDPBCGR] forbids sending relative pointer deltas otherwise.
+    bool server_supports_relative_mouse() const {
+        if (session_ == nullptr && !server_input_flags_override_valid_) {
+            return false;
+        }
+        const uint16_t flags = server_input_flags_override_valid_
+                                   ? server_input_flags_override_
+                                   : session_->state().server_input_flags;
+        return (flags & proto::InputCapabilitySet::kInputFlagMouseRelative) != 0;
+    }
+
+    // Whether the server advertised INPUT_FLAG_UNICODE (0x0010) in its Input
+    // Capability Set. [MS-RDPBCGR] 2.2.7.1.6: that flag "indicates support for
+    // Unicode Keyboard Event notifications"; a server that did not set it can
+    // only decode scancodes, so a TS_UNICODE_KEYBOARD_EVENT would be read as an
+    // unknown event code and dropped. False before the Demand Active PDU is
+    // processed. Same test-hook semantics as server_supports_mousex().
+    bool server_supports_unicode() const {
+        if (session_ == nullptr && !server_input_flags_override_valid_) {
+            return false;
+        }
+        const uint16_t flags = server_input_flags_override_valid_
+                                   ? server_input_flags_override_
+                                   : session_->state().server_input_flags;
+        return (flags & proto::InputCapabilitySet::kInputFlagUnicode) != 0;
+    }
+
+    // Whether the server advertised the Remote Programs capability set in the
+    // Demand Active PDU. [MS-RDPERP] 3.3.5.1: a RAIL-capable server MUST include
+    // it (together with the Window List set); a desktop session omits both, and
+    // sending TS_RAIL_ORDER_EXEC there is answered by silence.
+    bool server_supports_rail() const {
+        if (session_ == nullptr) return false;
+        const auto& sets = session_->state().server_capabilities.sets;
+        for (const auto& set : sets) {
+            if (set.type == proto::CapabilityType::kRail) return true;
+        }
+        return false;
     }
 
     // The desktop size the server granted, taken from the Demand Active bitmap
@@ -147,6 +269,13 @@ class ConnectionDriver {
             return session_->state().desktop_height;
         }
         return static_cast<uint16_t>(machine_config_.desktop_height);
+    }
+
+    // The persistent bitmap cache directory the client advertised. Exposed so
+    // the graphics pipeline can write received tiles back to the same location
+    // the session setup machine reads on the next connection.
+    const std::string& bitmap_cache_dir() const {
+        return machine_config_.bitmap_cache_dir;
     }
 
     // The multi-monitor layout the server reported (Monitor Layout PDU,
@@ -220,6 +349,10 @@ class ConnectionDriver {
     // static virtual channel handlers. io_channel_id_ is latched once the MCS
     // connection response has been parsed.
     uint16_t io_channel_id_ = 0;
+    // Test-only override for the server input capability flags (see
+    // SetServerInputFlagsForTest). Production never sets it.
+    uint16_t server_input_flags_override_ = 0;
+    bool server_input_flags_override_valid_ = false;
     std::map<uint16_t, std::function<void(const uint8_t*, size_t)>> channel_handlers_;
     size_t unrouted_channel_count_ = 0;
 

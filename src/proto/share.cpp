@@ -299,7 +299,11 @@ size_t FastPathInputEventSize(FastPathInputEventCode code) {
 std::vector<uint8_t> RefreshRectPdu::encode() const {
     ByteWriter w;
     // numberOfAreas(1) + pad3Octets(3): the count comes FIRST, the padding
-    // follows it. numberOfAreas is a u8 (max 255 areas; see share.h).
+    // follows it. numberOfAreas is a u8 (max 255 areas; see share.h), and
+    // parse reads exactly that many 8-byte rects. Narrowing without a bound
+    // would wrap the count while every rectangle is still written, so the peer
+    // would parse an empty list.
+    if (rectangles.size() > 0xFF) return {};
     w.u8(static_cast<uint8_t>(rectangles.size()));
     w.u8(0);
     w.u8(0);

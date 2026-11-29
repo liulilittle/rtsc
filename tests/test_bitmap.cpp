@@ -222,4 +222,56 @@ RTSC_TEST(raw_32bpp_multiple_pixels_use_four_bytes) {
     CHECK(Hex(bm.pixels) == "332211ff776655ff");
 }
 
+// A compressed stream must not force the decoder to allocate by width*height
+// before the stream is known to be valid: 8193 x 8192 is one pixel over the
+// project's 8192 x 8192 decoder bound.
+RTSC_TEST(bitmap_rle_rejects_dimensions_above_alloc_bound) {
+    std::vector<uint8_t> palette(768, 0);
+    const std::vector<uint8_t> data = {0xF3, 0x02, 0x00, 0x00};
+    DecodedBitmap bm;
+    CHECK(DecodeRleBitmap(data.data(), data.size(), 8193, 8192, 8, bm,
+                          &palette) == Status::InvalidField);
+}
+
+// DecodeRleBitmap rejects a width*height past kMaxBitmapPixels before it
+// allocates (bitmap.cpp:176); DecodeRawBitmap has the same signature, the same
+// allocation shape (`width * height * bytes_per_pixel`, bitmap.cpp:127) and no
+// such check. A 1bpp-encoded header is not needed to reach it: any raw stream
+// whose stride*height fits the payload passes the length check at bitmap.cpp:124
+// and then allocates from the declared dimensions.
+//
+// 16385 x 8192 at 8 bpp is exactly two pixels over the bound on one axis while
+// its stride*height (134,348,800 bytes) is what the payload must carry, so the
+// case cannot be cheapened. The dimension check must therefore happen before
+// the size check, which is what the fix does; the fixed decoder rejects on the
+// dimensions and never looks at the payload length.
+RTSC_TEST(raw_bitmap_rejects_dimensions_above_alloc_bound) {
+    std::vector<uint8_t> palette(768, 0);
+    // Two bytes cannot satisfy stride*height for a real decode, so "rejected"
+    // alone would prove nothing. The assertion that matters is that the
+    // rejection is InvalidField for dimensions, which is the only outcome the
+    // fixed decoder can produce from this payload; the unfixed decoder reaches
+    // the allocation and throws length before it can allocate.
+    const std::vector<uint8_t> data = {0x00, 0x00};
+    DecodedBitmap bm;
+    const Status st =
+        DecodeRawBitmap(data.data(), data.size(), 16385, 8192, 8, bm,
+                        &palette);
+    CHECK(st == Status::InvalidField);
+}
+
+RTSC_TEST(raw_bitmap_accepts_the_alloc_bound_dimensions) {
+    // 8192 x 8192 is exactly kMaxBitmapPixels and must stay decodable: without
+    // this the guard could reject every large raw bitmap and the case above
+    // would still pass. The payload is short, so the only status this can
+    // return once the dimension check passes is NeedMoreData.
+    std::vector<uint8_t> palette(768, 0);
+    const std::vector<uint8_t> data = {0x00, 0x00};
+    DecodedBitmap bm;
+    const Status st =
+        DecodeRawBitmap(data.data(), data.size(), 8192, 8192, 8, bm,
+                        &palette);
+    CHECK(st == Status::NeedMoreData);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_bitmap_tests"); }

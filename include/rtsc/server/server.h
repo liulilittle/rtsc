@@ -46,6 +46,7 @@
 #include "rtsc/clipboard/clipboard.h"
 #include "rtsc/clipboard/file_list.h"
 #include "rtsc/net/tls.h"
+#include "rtsc/server/session_diag.h"
 
 namespace rtsc::server {
 
@@ -133,6 +134,23 @@ struct ServerConfig {
     using AudioSourceFactory =
         std::function<std::unique_ptr<rtsc::audio::AudioCaptureSource>()>;
     AudioSourceFactory audio_source_factory;
+
+    // Server-side drdynvc ([MS-RDPEDYC] 2.2): when the client advertised the
+    // "drdynvc" static virtual channel, every session runs a DrdynvcServer so
+    // the RDPGFX / Display Control / URBDRC dynamic channels can be opened.
+    // Enabled by default: with no handler consuming it the transport only
+    // completes the capability exchange, which costs one PDU and changes no
+    // other observable behaviour.
+    bool enable_drdynvc = true;
+
+    // Server-side RDPGFX output ([MS-RDPEGFX]): stream the desktop through the
+    // Graphics dynamic channel once the client completes its capability
+    // exchange. Off by default for the same reason the client's own RDPGFX gate
+    // is off: a server that advertises SUPPORT_DYNVC_GFX_PROTOCOL on a client
+    // that never confirms the exchange leaves the session with no graphics at
+    // all, while a client that does confirm renders the frames below. The frame
+    // source is the same DesktopSource the legacy bitmap route uses.
+    bool enable_rdpgfx = false;
 
     // Desktop input injection. When false (the default) the server only
     // observes input through SetInputCallback; even an installed
@@ -396,8 +414,14 @@ class RdpServer {
     // connection flood) does not inflate the count. Monotonic; never reset.
     // Use this for "how many sessions has this server launched" and
     // session_count() for "how many are connected now".
-    size_t total_session_count() const;
-    const std::string& last_error() const { return last_error_; }
+   size_t total_session_count() const;
+   // batch545: a snapshot of every live session's cliprdr/rdpdr/rdpsnd
+   // counters. Each RdpSession publishes its own copy from its own thread (the
+   // only writer) and this reads them under the session registry lock, so the
+   // per-session handlers are never touched from the host thread. Empty when no
+   // session is live.
+   std::vector<diag::SessionDiagSample> SnapshotSessions() const;
+   const std::string& last_error() const { return last_error_; }
 
     // Number of fast-path input events rejected because their eventCode is not
     // one of the known types, over the life of this server (monotonic, never

@@ -23,6 +23,22 @@ enum UsbTransferType : uint8_t {
     kTransferInterrupt = 3,
 };
 
+
+// Pipe ids a CANCEL_REQUEST (URB_FUNCTION_ABORT_PIPE) must abort. WinUSB names a
+// pipe by its endpoint address: 0x01..0x0F for OUT and 0x81..0x8F for IN
+// ([USB2.0] 9.6.6 bEndpointAddress bit 7 = direction). Aborting only the OUT
+// half leaves an in-flight bulk read on an IN pipe running, so the cancelled
+// URB still completes later and the server sees a completion for a request it
+// already gave up on. Aborting an unused address is harmless: WinUSB merely
+// reports INVALID_HANDLE for a pipe that was never opened.
+inline std::vector<uint8_t> UsbPipeIdsForCancel() {
+    std::vector<uint8_t> ids;
+    for (uint16_t p = 0x01; p <= 0x0F; ++p) {
+        ids.push_back(static_cast<uint8_t>(p));
+        ids.push_back(static_cast<uint8_t>(p | 0x80));
+    }
+    return ids;
+}
 struct UsbEndpointInfo {
     uint8_t address = 0;
     uint8_t type = kTransferControl;
@@ -47,10 +63,35 @@ struct UsbDeviceInfo {
     std::string container_id;
     uint16_t vendor_id = 0;
     uint16_t product_id = 0;
+    // [USB-VIDEO] / USB Device Class Definition for Video Devices: the
+    // interface class code (0x0E) identifies a camera. Enumeration fills it from
+    // the interface descriptor; the id strings are kept as a fallback because
+    // some cameras only advertise "USB\Class_0E" there.
     uint8_t device_class = 0;
     bool high_speed = false;
     uint32_t supported_usb_version = 0x0200;
 };
+
+// True when the device is a USB video class (UVC) camera, i.e. something RDP
+// redirects so the remote session can bind its camera driver over URBDRC. The
+// decision is made from the static description only, because the share gate runs
+// before any device handle exists.
+inline bool IsCameraDevice(const UsbDeviceInfo& info) {
+    if (info.device_class == 0x0E) return true;
+    for (const std::string& id : info.hardware_ids) {
+        if (id.find("Class_0E") != std::string::npos ||
+            id.find("CLASS_0E") != std::string::npos) {
+            return true;
+        }
+    }
+    for (const std::string& id : info.compatibility_ids) {
+        if (id.find("Class_0E") != std::string::npos ||
+            id.find("CLASS_0E") != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Outcome of one URB execution.
 struct UrbResult {

@@ -184,6 +184,34 @@ RTSC_TEST(rdpusb_add_device_rejects_bad_capability_size) {
           Status::InvalidField);
 }
 
+// [MS-RDPEUSB] 2.2.4.2: each string's cch counts its NUL terminator. A field
+// with no terminator (or cch == 0) is malformed and must be rejected.
+RTSC_TEST(rdpusb_add_device_requires_terminated_strings) {
+    const auto build = [](uint32_t cch, const std::u16string& text) {
+        ByteWriter w;
+        SinkHeader(RdpUsbFunction::kAddDevice).write(w);
+        w.u32le(1);  // num_usb_device
+        w.u32le(7);  // usb_device
+        w.u32le(cch);
+        for (char16_t c : text) w.u16le(static_cast<uint16_t>(c));
+        w.u32le(1); w.u16le(0);  // hardware_ids
+        w.u32le(1); w.u16le(0);  // compatibility_ids
+        w.u32le(1); w.u16le(0);  // container_id
+        RdpUsbDeviceCapabilities cap;
+        cap.write(w);
+        return w.take();
+    };
+
+    RdpUsbAddDevice out;
+    const std::vector<uint8_t> unterminated = build(3, u"USB");
+    CHECK(RdpUsbAddDevice::parse(unterminated.data(), unterminated.size(),
+                                 out) == Status::InvalidLength);
+
+    const std::vector<uint8_t> empty = build(0, u"");
+    CHECK(RdpUsbAddDevice::parse(empty.data(), empty.size(), out) ==
+          Status::InvalidLength);
+}
+
 RTSC_TEST(rdpusb_retract_device_round_trip) {
     RdpUsbRetractDevice r;
     r.header = SinkHeader(RdpUsbFunction::kRetractDevice);
@@ -643,12 +671,37 @@ size_t FindLineIn(const std::vector<std::string>& lines, const char* needle) {
 
 }  // namespace
 
-RTSC_TEST(drdynvc_start_sends_caps_request) {
+// [MS-RDPEDYC] 2.2.1: DYNVC_CAPS_VERSION1/2/3 PDUs are sent by the DVC SERVER
+// manager; the DVC CLIENT manager answers with DYNVC_CAPS_RSP. The client
+// never sends a CAPS request on its own - doing so is a role inversion that
+// makes the server answer a request it did not receive. Start() must send
+// nothing and stay at kRead until the server announces its version.
+RTSC_TEST(drdynvc_client_does_not_send_unsolicited_caps_request) {
     CapturedSend cap;
     rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
         cap.Add(c);
     });
     t.Start();
+    CHECK(cap.chunks.empty());
+    CHECK(!t.ready());
+    CHECK_EQ(t.caps_request_count(), static_cast<unsigned>(0));
+    CHECK_EQ(t.caps_response_count(), static_cast<unsigned>(0));
+    // A channel the client opens still waits for the server: without a CAPS
+    // exchange the server has not agreed to any version yet.
+    const uint32_t id = t.CreateChannel("URBDRC");
+    CHECK_EQ(t.pending_channels(), static_cast<size_t>(1));
+    CHECK(id != 0);
+}
+
+RTSC_TEST(drdynvc_start_sends_caps_request) {
+    // [MS-RDPEDYC] 2.2.1.1.1: the VERSION1 CAPS request is built by the server
+    // and read by the client; the client's response is a 4-byte CAPS_RSP.
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+        cap.Add(c);
+    });
+    const std::vector<uint8_t> server_caps_v1 = {0x50, 0x00, 0x01, 0x00};
+    FeedDvc(t, server_caps_v1);
     CHECK_EQ(cap.chunks.size(), static_cast<size_t>(1));
     const std::vector<uint8_t> dvc =
         cap.chunks[0].size() > rtsc::proto::ChannelPduHeader::kSize
@@ -659,11 +712,11 @@ RTSC_TEST(drdynvc_start_sends_caps_request) {
     CHECK_EQ(dvc.size(), static_cast<size_t>(4));
     CHECK_EQ(dvc[0], static_cast<uint8_t>(0x50));  // Cmd=CAPABILITY, cbId=0
     CHECK_EQ(dvc[1], static_cast<uint8_t>(0x00));  // Pad, MUST be 0
-    // VERSION1 CAPS_REQ ([MS-RDPEDYC] 2.2.1.1.1) = header + Pad + Version,
+    // VERSION1 CAPS_RSP ([MS-RDPEDYC] 2.2.1.2) = header + Pad + Version,
     // with NO PriorityCharge fields.
     CHECK_EQ(static_cast<uint16_t>(dvc[2] | (dvc[3] << 8)),
              static_cast<uint16_t>(0x0001));
-    CHECK_EQ(t.caps_request_count(), static_cast<unsigned>(1));
+    CHECK_EQ(t.caps_response_count(), static_cast<unsigned>(1));
 }
 
 RTSC_TEST(drdynvc_caps_response_version_read_at_offset_2) {
@@ -717,7 +770,8 @@ RTSC_TEST(drdynvc_caps_response_is_capped_by_client_maximum) {
         cap.Add(c);
     });
     // VERSION3 request (12 bytes) from a server that supports version 3: the
-    // client now implements RDP 8.0 Lite decompression, so it answers 3.
+    // client implements RDP 8.0 Lite decompression, so it answers 3 and, per
+    // [MS-RDPEDYC] 2.2.1.1.2, carries the four priority charges (12 bytes).
     const std::vector<uint8_t> server_caps_v3 = {0x50, 0x00, 0x03, 0x00,
                                                  0x01, 0x00, 0x02, 0x00,
                                                  0x03, 0x00, 0x04, 0x00};
@@ -728,9 +782,12 @@ RTSC_TEST(drdynvc_caps_response_is_capped_by_client_maximum) {
         const std::vector<uint8_t> dvc(
             response->begin() + rtsc::proto::ChannelPduHeader::kSize,
             response->end());
-        CHECK_EQ(dvc.size(), static_cast<size_t>(4));
+        CHECK_EQ(dvc.size(), static_cast<size_t>(12));
         CHECK_EQ(static_cast<uint16_t>(dvc[2] | (dvc[3] << 8)),
                  static_cast<uint16_t>(0x0003));
+        for (size_t i = 4; i < dvc.size(); ++i) {
+            CHECK_EQ(dvc[i], static_cast<uint8_t>(0));
+        }
     }
     CHECK_EQ(t.negotiated_version(), static_cast<uint16_t>(3));
 }
@@ -931,6 +988,87 @@ RTSC_TEST(drdynvc_close_unknown_channel_is_ignored) {
     CHECK_EQ(listener.closed, static_cast<unsigned>(0));
 }
 
+// Closing a channel whose CREATE_RSP has not arrived yet must cancel the
+// request, not just forget it. Otherwise the late CREATE_RSP re-inserts the id
+// into the active set and the channel comes back to life after the caller
+// already closed it, with inbound data resuming on a channel nobody owns.
+RTSC_TEST(drdynvc_local_close_of_a_pending_channel_cancels_the_create) {
+    struct Listener final : rtsc::channel::IDrdynvcListener {
+        unsigned created = 0;
+        unsigned data = 0;
+        unsigned closed = 0;
+        void OnChannelCreated(uint32_t) override { ++created; }
+        void OnChannelData(uint32_t, const std::vector<uint8_t>&) override {
+            ++data;
+        }
+        void OnChannelClosed(uint32_t) override { ++closed; }
+    } listener;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(&listener,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    const uint32_t id = t.CreateChannel("URBDRC");
+    CHECK_EQ(t.pending_channels(), static_cast<size_t>(1));
+
+    t.CloseChannel(id);
+    CHECK_EQ(t.pending_channels(), static_cast<size_t>(0));
+
+    // The server answers the CREATE we already gave up on: the channel must
+    // stay closed, and the stale response must not be mistaken for a new
+    // CREATE_REQ (which would make us answer it with a bogus rejection).
+    const size_t sent_before = cap.chunks.size();
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kCreate, 0, id, {0, 0, 0, 0}));
+    CHECK_EQ(listener.created, static_cast<unsigned>(0));
+    CHECK_EQ(cap.chunks.size(), sent_before);
+
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kDataFirst, 0, id, {1, 2}));
+    CHECK_EQ(listener.data, static_cast<unsigned>(0));
+
+    // A CLOSE for that id must not produce OnChannelClosed either: the
+    // listener was never told this channel opened, so the pair would be
+    // unpaired.
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(rtsc::proto::DynvcCmd::kClose, 0,
+                                          id, {}));
+    CHECK_EQ(listener.closed, static_cast<unsigned>(0));
+}
+
+// A local CloseChannel on an id the client never opened must not emit a CLOSE
+// PDU: the server has no such channel, so the message would be a protocol
+// violation that also wastes a round trip. The refusal is observable.
+// Reset() restarts every per-session diagnostic this class exposes; the
+// refused-close counter must restart with it. Leaving it behind makes the
+// post-reconnect total mix two sessions.
+RTSC_TEST(drdynvc_reset_clears_refused_close_count) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    t.CloseChannel(99);
+    CHECK_EQ(t.refused_close_count(), static_cast<unsigned>(1));
+
+    t.Reset();
+    CHECK_EQ(t.refused_close_count(), static_cast<unsigned>(0));
+}
+
+RTSC_TEST(drdynvc_local_close_refused_for_unknown_channel) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    t.CloseChannel(99);
+    CHECK_EQ(cap.chunks.size(), static_cast<size_t>(0));
+    CHECK_EQ(t.refused_close_count(), static_cast<unsigned>(1));
+    // A second attempt is refused again (no state was created by the first).
+    t.CloseChannel(99);
+    CHECK_EQ(t.refused_close_count(), static_cast<unsigned>(2));
+    CHECK_EQ(cap.chunks.size(), static_cast<size_t>(0));
+}
+
 // [MS-RDPEDYC] 2.2.3.3: DYNVC_DATA_FIRST_COMPRESSED header bits 2-3 are Len,
 // not Sp; Len selects a 1-, 2- or 4-byte Length field.
 RTSC_TEST(drdynvc_parse_data_first_compressed_len2) {
@@ -1074,6 +1212,60 @@ RTSC_TEST(drdynvc_client_compressed_unknown_channel_ignored) {
     CHECK_EQ(t.compressed_data_count(), static_cast<unsigned>(0));
     CHECK_EQ(t.compressed_failure_count(), static_cast<unsigned>(0));
 }
+
+// [MS-RDPEDYC] 2.2.3.3/2.2.3.4: compressed DVC data is RDP 8.0 Lite only. A
+// segment carrying PACKET_COMPR_TYPE_RDP8 (0x04) is not valid on this transport
+// and must be rejected, not silently decoded with the full RDP 8.0 limits.
+RTSC_TEST(drdynvc_client_rejects_full_rdp8_compressed_segment) {
+    CountingListener listener;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(&listener,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    FeedDvc(t, {0x50, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00,
+                0x04, 0x00});
+    const uint32_t id = t.CreateChannel("URBDRC");
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kCreate, 0, id, {0, 0, 0, 0}));
+
+    // Same "unencoded run" bitstream as BulkRawRun, but with header type 0x04
+    // instead of the Lite 0x06 the DVC transport requires.
+    std::vector<uint8_t> payload = BulkRawRun({0x41, 0x42, 0x43});
+    payload[1] = 0x24;  // PACKET_COMPRESSED | PACKET_COMPR_TYPE_RDP8
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kDataCompressed, 0, id, payload));
+    CHECK_EQ(t.compressed_data_count(), static_cast<unsigned>(0));
+    CHECK_EQ(t.compressed_failure_count(), static_cast<unsigned>(1));
+    CHECK_EQ(listener.data, static_cast<unsigned>(0));
+}
+
+// [MS-RDPEDYC] 2.2.3.3/2.2.3.4: compressed DVC data carries a single
+// RDP8_BULK_ENCODED_DATA segment. A MULTIPART RDP_SEGMENTED_DATA is not valid
+// on this transport and must be rejected.
+RTSC_TEST(drdynvc_client_rejects_multipart_compressed_segment) {
+    CountingListener listener;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(&listener,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    FeedDvc(t, {0x50, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00,
+                0x04, 0x00});
+    const uint32_t id = t.CreateChannel("URBDRC");
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kCreate, 0, id, {0, 0, 0, 0}));
+
+    // MULTIPART descriptor with one unencoded segment carrying 'A','B','C'.
+    const std::vector<uint8_t> payload = {
+        0xE1, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00,
+        0x00, 0x06, 0x41, 0x42, 0x43};
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kDataCompressed, 0, id, payload));
+    CHECK_EQ(t.compressed_data_count(), static_cast<unsigned>(0));
+    CHECK_EQ(t.compressed_failure_count(), static_cast<unsigned>(1));
+    CHECK_EQ(listener.data, static_cast<unsigned>(0));
+}
 RTSC_TEST(drdynvc_send_refused_for_unknown_channel) {
     CapturedSend cap;
     rtsc::channel::DrdynvcClient t(nullptr,
@@ -1107,6 +1299,32 @@ RTSC_TEST(drdynvc_send_refused_after_local_close) {
                                           id, {}));
     CHECK(!t.SendChannelData(id, {0x43}));
     CHECK_EQ(t.refused_data_count(), static_cast<unsigned>(2));
+}
+
+RTSC_TEST(drdynvc_send_refused_when_the_message_does_not_fit_the_wire) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    const uint32_t id = t.CreateChannel("URBDRC");
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kCreate, 0, id, {0, 0, 0, 0}));
+    const size_t after_create = cap.chunks.size();
+    // DynvcReassembler::kMaxMessageLength is the largest message the peer will
+    // reassemble; one byte past it makes BuildDynvcDataPdus emit nothing. The
+    // send used to report success anyway, so the caller believed the payload
+    // went out while the wire stayed silent.
+    const std::vector<uint8_t> too_big(
+        rtsc::proto::DynvcReassembler::kMaxMessageLength + 1, 0x41);
+    CHECK(!t.SendChannelData(id, too_big));
+    CHECK_EQ(cap.chunks.size(), after_create);
+    CHECK_EQ(t.refused_data_count(), static_cast<unsigned>(1));
+    // The largest message that still fits is accepted and actually fragments.
+    const std::vector<uint8_t> at_limit(
+        rtsc::proto::DynvcReassembler::kMaxMessageLength, 0x42);
+    CHECK(t.SendChannelData(id, at_limit));
+    CHECK(cap.chunks.size() > after_create);
 }
 
 RTSC_TEST(drdynvc_send_allowed_while_pending) {
@@ -1527,6 +1745,35 @@ RTSC_TEST(rdpusb_client_transfer_in_completes) {
     CHECK(rtsc::proto::RdpUsbUrbCompletionNoData::parse(
               payload.data(), payload.size(), done) == Status::Ok);
     CHECK_EQ(done.request_id, static_cast<uint32_t>(0));
+}
+
+RTSC_TEST(rdpusb_client_tracks_announced_device) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    MakeUsbClientReady(transport, client);
+
+    rtsc::usb::UsbDeviceInfo info;
+    info.instance_id = "USB\\VID_1234&PID_0001\\HOTPLUG";
+    CHECK(!client.IsDeviceTracked(info.instance_id));
+    CHECK_EQ(client.FindDeviceByInstanceId(info.instance_id),
+             static_cast<uint32_t>(0));
+
+    CHECK(client.AddDevice(info));
+    CHECK(client.IsDeviceTracked(info.instance_id));
+    CHECK(client.FindDeviceByInstanceId(info.instance_id) != 0);
+    const auto ids = client.TrackedInstanceIds();
+    CHECK_EQ(ids.size(), static_cast<size_t>(1));
+    if (!ids.empty()) CHECK(ids[0] == info.instance_id);
+
+    client.RemoveDevice(client.FindDeviceByInstanceId(info.instance_id));
+    CHECK(!client.IsDeviceTracked(info.instance_id));
+    CHECK_EQ(client.FindDeviceByInstanceId(info.instance_id),
+             static_cast<uint32_t>(0));
 }
 
 RTSC_TEST(rdpusb_client_retract_removes_device) {
@@ -2638,6 +2885,55 @@ RTSC_TEST(gui_main_advertises_drdynvc_only_when_needed) {
 #endif
 }
 
+// 批377: BuildStaticChannelNames advertises the "drdynvc" static channel
+// whenever graphics=true (the RDPGFX pipeline), but the transport that
+// instantiates the RdpGfxClient used to be gated on
+// `UsbGateEnabled(usb_spec) || disp_enabled` only. A graphics-only desktop
+// session (no USB, no --disp) therefore advertised the channel with no
+// consumer, so a server that switched to RDPGFX streaming had nowhere to send
+// frames and the surface stayed black. The gate must delegate to the shared
+// predicate NeedsDynamicChannelTransport so the channel advertisement and its
+// consumer stay in sync by construction.
+RTSC_TEST(gui_main_drdynvc_gate_covers_rdpgfx_consumer) {
+#ifdef RTSC_SOURCE_DIR
+    const std::filesystem::path src =
+        std::filesystem::path(RTSC_SOURCE_DIR) / "tools" / "rtsc_gui" /
+        "main.cpp";
+    std::ifstream in(src, std::ios::binary);
+    CHECK(in.is_open());
+    if (!in.is_open()) {
+        std::printf("  FAIL: cannot open %s\n", src.string().c_str());
+        return;
+    }
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(in, line)) lines.push_back(line);
+
+    const size_t gate = FindLineIn(lines, "dynamic_channels_needed");
+    CHECK(gate != std::string::npos);
+    // The gate assignment (and the few lines that follow it, in case the
+    // call is wrapped) must reference the shared predicate.
+    bool gate_uses_predicate = false;
+    if (gate != std::string::npos) {
+        for (size_t i = gate; i < lines.size() && i <= gate + 4; ++i) {
+            if (lines[i].find("NeedsDynamicChannelTransport") !=
+                std::string::npos) {
+                gate_uses_predicate = true;
+            }
+        }
+    }
+    CHECK(gate_uses_predicate);
+    // The predicate must actually be present in the GUI main (not just in a
+    // sibling tool), so a regression that inlines the old two-flag gate back
+    // in is a red mutation.
+    const size_t pred = FindLineIn(lines, "NeedsDynamicChannelTransport");
+    CHECK(pred != std::string::npos);
+#else
+    std::printf("  FAIL: RTSC_SOURCE_DIR not defined; cannot locate main.cpp\n");
+    CHECK(false);
+#endif
+}
+
 // The RTSC_REDIRECT_USB gate: an unset OR empty spec disables USB redirection
 // (the GUI used to treat RTSC_REDIRECT_USB= as "on", advertising the drdynvc
 // channel for a redirect that shares nothing).
@@ -2674,7 +2970,8 @@ RTSC_TEST(gui_main_usb_privacy_notice_uses_actual_redirected_count) {
     while (std::getline(in, line)) lines.push_back(line);
 
     const size_t notice = FindLineIn(lines, "the remote peer can");
-    const size_t add_device = FindLineIn(lines, "rdpusb->AddDevice(device)");
+    const size_t add_device =
+        FindLineIn(lines, "rdpusb->AddDevice(action.info)");
     CHECK(notice != std::string::npos);
     CHECK(add_device != std::string::npos);
     if (notice != std::string::npos && add_device != std::string::npos) {
@@ -2690,7 +2987,7 @@ RTSC_TEST(gui_main_usb_privacy_notice_uses_actual_redirected_count) {
         for (size_t i = notice;
              i < lines.size() && lines[i].find(");") == std::string::npos;
              ++i) {
-            if (lines[i].find("usb_devices_added_count") != std::string::npos) {
+            if (lines[i].find("usb_added_this_frame") != std::string::npos) {
                 used_added = true;
             }
             if (lines[i].find("usb_matched") != std::string::npos) {
@@ -2896,4 +3193,686 @@ RTSC_TEST(rdpusb_client_reset_drops_session_state) {
     CHECK(client.ready());
 }
 
+// A non-BMP code point in the instance id must reach ADD_DEVICE as a surrogate
+// pair, not as one truncated UTF-16 unit.
+RTSC_TEST(rdpusb_client_add_device_encodes_non_bmp_instance_id) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    client.Start();
+    const uint32_t control = client.control_channel();
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                          rtsc::proto::DynvcCmd::kCreate, 0, control,
+                          {0, 0, 0, 0}));
+    CHECK(client.ready());
+
+    rtsc::usb::UsbDeviceInfo info;
+    info.instance_id = "USB\\VID_1&PID_1\\" "\xF0\x9F\x98\x80";
+    CHECK(client.AddDevice(info));
+
+    const size_t before_device = cap.chunks.size();
+    const uint32_t device_channel = client.last_device_channel();
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                          rtsc::proto::DynvcCmd::kCreate, 0, device_channel,
+                          {0, 0, 0, 0}));
+    CHECK_EQ(client.add_device_count(), static_cast<unsigned>(1));
+    CHECK(cap.chunks.size() > before_device);
+    const std::vector<uint8_t> payload = DvcPayload(cap.chunks.back());
+    rtsc::proto::RdpUsbAddDevice add;
+    CHECK(rtsc::proto::RdpUsbAddDevice::parse(payload.data(), payload.size(),
+                                              add) == Status::Ok);
+
+    std::u16string expected = u"USB\\VID_1&PID_1\\";
+    expected.push_back(static_cast<char16_t>(0xD83D));
+    expected.push_back(static_cast<char16_t>(0xDE00));
+    CHECK(add.device_instance_id == expected);
+}
+
+// Each interface's Length is bounded by the bytes still available after the
+// previous interface; the descriptor blob starts after the last one. A claimed
+// length larger than the remaining buffer must be rejected, not walked past
+// the end of the PDU.
+RTSC_TEST(rdpusb_select_configuration_bounds_interface_lengths) {
+    ByteWriter w;
+    w.u8(1);  // configuration_descriptor_is_valid
+    w.u8(0); w.u8(0); w.u8(0);
+    w.u32le(2);  // num_interfaces
+    // Interface 1: Length 12, no pipes.
+    w.u16le(12); w.u16le(0); w.u8(0); w.u8(0); w.u16le(0); w.u32le(0);
+    // Interface 2 claims 32 bytes but only 12 are present (8 header + 12 + 12 +
+    // 8 extra = 40 bytes total).
+    w.u16le(32); w.u16le(0); w.u8(0); w.u8(0); w.u16le(0); w.u32le(0);
+    w.u32le(0); w.u32le(0);
+    const std::vector<uint8_t> body = w.take();
+
+    RdpUsbTsUrbSelectConfiguration out;
+    CHECK(RdpUsbTsUrbSelectConfiguration::parse(body.data(), body.size(), out) ==
+          Status::NeedMoreData);
+}
+
+// Length must cover the pipe records: a pipe count that does not fit the
+// declared Length cannot be parsed from the following bytes.
+RTSC_TEST(rdpusb_interface_pipe_count_bounded_by_length) {
+    ByteWriter w;
+    w.u16le(12);  // Length: header only, no pipe records
+    w.u16le(0);   // NumberOfPipesExpected
+    w.u8(0);      // InterfaceNumber
+    w.u8(0);      // AlternateSetting
+    w.u16le(0);   // Padding
+    w.u32le(1);   // NumberOfPipes: one record claimed
+    w.u32le(0); w.u16le(0); w.u16le(0); w.u32le(0);  // a whole pipe record
+    const std::vector<uint8_t> body = w.take();
+
+    RdpUsbTsUsbdInterfaceInformation out;
+    CHECK(RdpUsbTsUsbdInterfaceInformation::parse(body.data(), body.size(),
+                                                  out) ==
+          Status::InvalidLength);
+}
+
+RTSC_TEST(rdpusb_interface_result_pipe_count_bounded_by_length) {
+    ByteWriter w;
+    w.u16le(16);  // Length: result header only
+    w.u8(0);      // InterfaceNumber
+    w.u8(0);      // AlternateSetting
+    w.u8(0);      // Class
+    w.u8(0);      // SubClass
+    w.u8(0);      // Protocol
+    w.u8(0);      // Padding
+    w.u32le(0);   // InterfaceHandle
+    w.u32le(1);   // NumberOfPipes
+    w.u32le(0); w.u32le(0); w.u32le(0); w.u32le(0); w.u32le(0);  // pipe
+    const std::vector<uint8_t> body = w.take();
+
+    RdpUsbTsUsbdInterfaceInformationResult out;
+    CHECK(RdpUsbTsUsbdInterfaceInformationResult::parse(
+              body.data(), body.size(), out) == Status::InvalidLength);
+}
+
+// The result-side interface sequence has the same bound as the request side.
+RTSC_TEST(rdpusb_select_configuration_result_bounds_interface_lengths) {
+    ByteWriter w;
+    w.u32le(0);  // configuration_handle
+    w.u32le(2);  // num_interfaces
+    // Interface 1: Length 16, no pipes.
+    w.u16le(16); w.u8(0); w.u8(0); w.u8(0); w.u8(0); w.u8(0); w.u8(0);
+    w.u32le(0); w.u32le(0);
+    // Interface 2 claims 32 bytes but only 16 are present.
+    w.u16le(32); w.u8(0); w.u8(0); w.u8(0); w.u8(0); w.u8(0); w.u8(0);
+    w.u32le(0); w.u32le(0);
+    const std::vector<uint8_t> body = w.take();
+
+    RdpUsbTsUrbSelectConfigurationResult out;
+    CHECK(RdpUsbTsUrbSelectConfigurationResult::parse(
+              body.data(), body.size(), out) == Status::NeedMoreData);
+}
+
+RTSC_TEST(rdpusb_transfer_in_request_rejects_oversized_cb) {
+    RdpUsbTsUrbPipeRequest pipe;
+    pipe.pipe_handle = 3;
+    RdpUsbTsUrb urb;
+    urb.header.urb_function = RdpUsbUrbFunction::kPipeRequest;
+    urb.body = pipe.encode();
+    RdpUsbTransferInRequest req;
+    req.header = SinkHeader(RdpUsbFunction::kTransferInRequest);
+    req.ts_urb = urb;
+    req.output_buffer_size = 0;
+    std::vector<uint8_t> pdu = req.encode();
+    const size_t cb_off = RdpUsbHeader::kSize;
+    pdu[cb_off + 0] = 0xFF;
+    pdu[cb_off + 1] = 0xFF;
+    pdu[cb_off + 2] = 0xFF;
+    pdu[cb_off + 3] = 0xFF;
+    pdu.resize(cb_off + 8);
+    RdpUsbTransferInRequest out;
+    CHECK(RdpUsbTransferInRequest::parse(pdu.data(), pdu.size(), out) ==
+          Status::NeedMoreData);
+}
+
+RTSC_TEST(rdpusb_transfer_out_request_rejects_oversized_cb) {
+    RdpUsbTsUrbPipeRequest pipe;
+    pipe.pipe_handle = 3;
+    RdpUsbTsUrb urb;
+    urb.header.urb_function = RdpUsbUrbFunction::kPipeRequest;
+    urb.body = pipe.encode();
+    RdpUsbTransferOutRequest req;
+    req.header = SinkHeader(RdpUsbFunction::kTransferOutRequest);
+    req.ts_urb = urb;
+    req.output_buffer_size = 0;
+    std::vector<uint8_t> pdu = req.encode();
+    const size_t cb_off = RdpUsbHeader::kSize;
+    pdu[cb_off + 0] = 0xFF;
+    pdu[cb_off + 1] = 0xFF;
+    pdu[cb_off + 2] = 0xFF;
+    pdu[cb_off + 3] = 0xFF;
+    pdu.resize(cb_off + 8);
+    RdpUsbTransferOutRequest out;
+    CHECK(RdpUsbTransferOutRequest::parse(pdu.data(), pdu.size(), out) ==
+          Status::NeedMoreData);
+}
+
+RTSC_TEST(rdpusb_control_channel_close_resets_ready) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    MakeUsbClientReady(transport, client);
+    CHECK(client.ready());
+    const uint32_t control = client.control_channel();
+    CHECK(control != 0);
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kClose, 0, control, {}));
+    CHECK(!client.ready());
+    CHECK_EQ(client.control_channel(), static_cast<uint32_t>(0));
+}
+
+// A device channel closed by the server stops that device's redirection: the
+// handle is dropped, so the application must be told, exactly like Reset(),
+// the control-channel close and RemoveDevice() do. Otherwise the GUI keeps
+// listing a device that no longer has a channel.
+RTSC_TEST(rdpusb_device_channel_close_notifies_the_provider) {
+    struct Provider final : rtsc::channel::ITvcProvider {
+        unsigned removed = 0;
+        uint32_t last_removed = 0;
+        void OnDeviceRemoved(uint32_t usb_device) override {
+            ++removed;
+            last_removed = usb_device;
+        }
+    } provider;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    RecordingEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport, &provider);
+    MakeUsbClientReady(transport, client);
+    const uint32_t channel = OpenRecordingDevice(transport, client,
+                                                 "USB\\\\VID_1&PID_1\\\\01");
+    CHECK_EQ(client.device_count(), static_cast<size_t>(1));
+    CHECK_EQ(provider.removed, static_cast<unsigned>(0));
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kClose, 0, channel, {}));
+    CHECK_EQ(client.device_count(), static_cast<size_t>(0));
+    CHECK_EQ(provider.removed, static_cast<unsigned>(1));
+    CHECK_EQ(provider.last_removed, static_cast<uint32_t>(1));
+}
+
+// The control-channel close drops the whole session state: a stale version or
+// device-channel id from the dead session would otherwise be reported as the
+// new session's (Reset() already clears them; OnChannelClosed must too).
+RTSC_TEST(rdpusb_control_channel_close_resets_session_diagnostics) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    // Announce the DVC capability version so version_ becomes non-zero.
+    FeedDvc(transport, {0x50, 0x00, 0x01, 0x00});
+    CHECK_EQ(client.version(), static_cast<uint16_t>(1));
+
+    MakeUsbClientReady(transport, client);
+    // Add one device so last_device_channel_ is non-zero.
+    rtsc::usb::UsbDeviceInfo info;
+    info.instance_id = "USB\\VID_1&PID_1\\01";
+    CHECK(client.AddDevice(info));
+    CHECK(client.last_device_channel() != 0);
+
+    const uint32_t control = client.control_channel();
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kClose, 0, control, {}));
+    CHECK(!client.ready());
+    CHECK_EQ(client.version(), static_cast<uint16_t>(0));
+    CHECK_EQ(client.last_device_channel(), static_cast<uint32_t>(0));
+}
+
+// The control-channel close must leave the client in the state Reset() leaves
+// it: the per-session diagnostics the operator reads (FormatRdpusbDiagLine) and
+// the capability to open a new URBDRC channel. OnChannelClosed dropped ready_ and
+// the device list but left started_/next_usb_device_/the counters behind, so the
+// diagnostics carried the previous session's totals and Start() became a no-op
+// for a client reused after a reconnect.
+RTSC_TEST(rdpusb_control_channel_close_restarts_the_session) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    FeedDvc(transport, {0x50, 0x00, 0x01, 0x00});
+    MakeUsbClientReady(transport, client);
+    const uint32_t device_channel =
+        OpenRecordingDevice(transport, client, "USB\\VID_1&PID_1\\0B");
+    CHECK(device_channel != 0);
+    CHECK(client.last_device_channel() != 0);
+    // add_device_count counts the ADD_DEVICE announcements (OpenRecordingDevice
+    // announces one); the control-channel exchange adds no device.
+    CHECK_EQ(client.add_device_count(), static_cast<unsigned>(1));
+
+    const uint32_t control = client.control_channel();
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kClose, 0, control, {}));
+    // Same contract as Reset(): the session restarts.
+    CHECK(!client.started());
+    CHECK_EQ(client.channel_created_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.add_virtual_channel_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.add_device_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.transfer_in_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.transfer_out_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.urb_completion_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.no_ack_urb_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.io_control_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.retract_device_count(), static_cast<unsigned>(0));
+
+    // The same object opens a fresh URBDRC channel afterwards.
+    cap.chunks.clear();
+    client.Start();
+    CHECK(client.started());
+    const uint32_t next_control = client.control_channel();
+    CHECK(next_control != 0);
+    CHECK(next_control != control);
+}
+
+// The control-channel close drops every device channel, so every redirected
+// device must be reported as removed -- the same contract Reset() and the
+// per-device channel close honour.
+RTSC_TEST(rdpusb_control_channel_close_notifies_every_device) {
+    struct Provider final : rtsc::channel::ITvcProvider {
+        unsigned removed = 0;
+        void OnDeviceRemoved(uint32_t) override { ++removed; }
+    } provider;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    RecordingEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport, &provider);
+    MakeUsbClientReady(transport, client);
+    OpenRecordingDevice(transport, client, "USB\\\\VID_1&PID_1\\\\01");
+    OpenRecordingDevice(transport, client, "USB\\\\VID_2&PID_2\\\\02");
+    CHECK_EQ(client.device_count(), static_cast<size_t>(2));
+    CHECK_EQ(provider.removed, static_cast<unsigned>(0));
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kClose, 0,
+                           client.control_channel(), {}));
+    CHECK_EQ(client.device_count(), static_cast<size_t>(0));
+    CHECK_EQ(provider.removed, static_cast<unsigned>(2));
+}
+
+RTSC_TEST(rdpusb_device_message_on_wrong_channel_is_ignored) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    RecordingEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    MakeUsbClientReady(transport, client);
+    const uint32_t ch1 = OpenRecordingDevice(transport, client,
+                                             "USB\\\\VID_1&PID_1\\\\01");
+    RecordingUsbDevice* dev1 = enumerator.last_device;
+    const uint32_t ch2 = OpenRecordingDevice(transport, client,
+                                             "USB\\\\VID_2&PID_2\\\\02");
+    CHECK(ch2 != 0);
+    RecordingUsbDevice* dev2 = enumerator.last_device;
+    CHECK(dev1 != nullptr);
+    CHECK(dev2 != nullptr);
+    CHECK(dev1 != dev2);
+    rtsc::proto::RdpUsbIoControl req;
+    req.header.interface_id = rtsc::proto::RdpUsbHeader::MakeInterfaceId(
+        static_cast<rtsc::proto::RdpUsbInterface>(2),
+        rtsc::proto::RdpUsbStreamId::kProxy);
+    req.header.function_id =
+        static_cast<uint32_t>(rtsc::proto::RdpUsbFunction::kIoControl);
+    req.io_control_code = 0x00220004;
+    req.output_buffer_size = 4;
+    req.request_id = 7;
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0, ch1,
+                           req.encode()));
+    CHECK(dev2->io_control_codes_.empty());
+}
+
+// [MS-RDPEDYC] 2.2.1: the DVC server manager sends the DYNVC_CAPS request and
+// the DVC client manager answers with DYNVC_CAPS_RSP. A DYNVC client therefore
+// must NOT originate a CAPS request of its own: the server would answer a
+// request it never received, and the exchange would be a role inversion.
+RTSC_TEST(drdynvc_client_answers_server_caps_but_never_originates) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+        cap.Add(c);
+    });
+    // Before any server announcement the client is silent.
+    CHECK(cap.chunks.empty());
+    CHECK(!t.ready());
+    // A VERSION3 server announcement is answered with a CAPS_RSP (not a
+    // CAPS_REQ): Cmd 0x05, Pad 0, Version = min(client max 3, server 3).
+    FeedDvc(t, {0x50, 0x00, 0x03, 0x00, 0x01, 0x00,
+                0x02, 0x00, 0x03, 0x00, 0x04, 0x00});
+    CHECK(t.ready());
+    CHECK_EQ(cap.chunks.size(), static_cast<size_t>(1));
+    if (!t.ready() || cap.chunks.size() != 1) return;
+    // DYNVC_CAPS_RSP carries no ChannelId ([MS-RDPEDYC] 2.2.1.2): the PDU is
+    // header + Pad + Version (+ the four priority charges when BOTH sides settled
+    // on VERSION2/3, [MS-RDPEDYC] 2.2.1.1.2), so DynvcPdu::parse (which expects
+    // an id) is not the right reader here. Strip the static-channel header.
+    const std::vector<uint8_t>& chunk = cap.chunks[0];
+    CHECK(chunk.size() > rtsc::proto::ChannelPduHeader::kSize);
+    const std::vector<uint8_t> dvc(
+        chunk.begin() + rtsc::proto::ChannelPduHeader::kSize, chunk.end());
+    CHECK_EQ(dvc.size(), static_cast<size_t>(12));
+    CHECK_EQ(dvc[0], static_cast<uint8_t>(0x50));
+    CHECK_EQ(dvc[1], static_cast<uint8_t>(0x00));
+    CHECK_EQ(static_cast<uint16_t>(dvc[2] | (dvc[3] << 8)),
+             static_cast<uint16_t>(0x0003));
+    for (size_t i = 4; i < dvc.size(); ++i) {
+        CHECK_EQ(dvc[i], static_cast<uint8_t>(0));
+    }
+    CHECK_EQ(t.caps_response_count(), static_cast<unsigned>(1));
+    CHECK_EQ(t.negotiated_version(), static_cast<uint16_t>(3));
+}
+// TS_URB_SELECT_CONFIGURATION_RESULT ([MS-RDPEUSB] 2.2.10.2) carries a u32
+// interface count followed by one variable-length record each. A count that
+// the u16 result header cannot describe, or an interface whose own encode
+// refuses to run, must fail the whole encode instead of being dropped: the
+// caller writes 8 + encode().size() into a u16, so a partial/oversized result
+// wraps the field and the peer reads a truncated body.
+RTSC_TEST(rdpusb_select_configuration_result_encode_rejects_oversized_interfaces) {
+    RdpUsbTsUrbSelectConfigurationResult r;
+    r.configuration_handle = 0x10;
+    // 65536 interfaces do not fit the u16 result length even when empty.
+    r.interfaces.resize(65536);
+    CHECK(r.encode().empty());
+}
+
+RTSC_TEST(rdpusb_select_configuration_result_encode_propagates_empty_interface) {
+    RdpUsbTsUrbSelectConfigurationResult r;
+    r.configuration_handle = 0x10;
+    // A single interface whose pipe count wraps its own u16 Length. The outer
+    // encode must refuse rather than emit a count/body mismatch.
+    RdpUsbTsUsbdInterfaceInformationResult bad;
+    bad.interface_number = 1;
+    bad.pipes.resize(3277);  // 16 + 3277*20 = 65556 > 0xFFFF
+    r.interfaces.push_back(bad);
+    CHECK(bad.encode().empty());
+    CHECK(r.encode().empty());
+}
+
+// The request-side encoders mirror the result-side ones: an interface record
+// that refuses to encode (its own u16 Length would wrap) must fail the whole
+// message. Writing the empty body and keeping the declared count would make
+// the peer read the next field as part of that interface.
+RTSC_TEST(rdpusb_select_configuration_encode_propagates_empty_interface) {
+    RdpUsbTsUrbSelectConfiguration sel;
+    sel.num_interfaces = 1;
+    RdpUsbTsUsbdInterfaceInformation iface;
+    iface.interface_number = 3;
+    iface.pipes.resize(5462);  // 12 + 5462*12 = 65556 > 0xFFFF
+    CHECK(iface.encode().empty());
+    sel.interfaces.push_back(iface);
+    CHECK(sel.encode().empty());
+}
+
+RTSC_TEST(rdpusb_select_interface_encode_propagates_empty_interface) {
+    RdpUsbTsUrbSelectInterface sel;
+    sel.configuration_handle = 0x10;
+    sel.interface.interface_number = 4;
+    sel.interface.pipes.resize(5462);
+    CHECK(sel.interface.encode().empty());
+    CHECK(sel.encode().empty());
+}
+
+// The OutputBufferSize in IO_CONTROL comes straight from the peer and is a
+// u32. The STATUS_BUFFER_TOO_SMALL branch used to satisfy it with
+// output.assign(size, 0), so one request could make the client allocate 4 GiB.
+// The completion must instead be refused once the size cannot fit a DVC
+// message.
+RTSC_TEST(rdpusb_client_io_control_rejects_an_unbounded_output_size) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    RecordingEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    MakeUsbClientReady(transport, client);
+    const uint32_t device_channel =
+        OpenRecordingDevice(transport, client, "USB\\VID_7&PID_7\\01");
+    CHECK(enumerator.last_device != nullptr);
+    if (enumerator.last_device == nullptr) return;
+    // Force the STATUS_BUFFER_TOO_SMALL lane, the one that mirrors the size.
+    enumerator.last_device->io_control_ok_ = false;
+    enumerator.last_device->io_control_hresult_ = 0x8007007Au;
+    enumerator.last_device->io_control_information_ = 64;
+
+    rtsc::proto::RdpUsbIoControl req;
+    req.header.interface_id = rtsc::proto::RdpUsbHeader::MakeInterfaceId(
+        rtsc::proto::RdpUsbInterface::kClientDeviceSink,
+        rtsc::proto::RdpUsbStreamId::kProxy);
+    req.header.function_id =
+        static_cast<uint32_t>(rtsc::proto::RdpUsbFunction::kIoControl);
+    req.io_control_code = 0x00220004;
+    req.output_buffer_size = 0xFFFFFFFFu;  // cannot fit any DVC message
+    req.request_id = 9;
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           device_channel, req.encode()));
+
+    CHECK_EQ(client.io_control_completion_count(), static_cast<unsigned>(1));
+    rtsc::proto::RdpUsbIoControlCompletion done;
+    const std::vector<uint8_t> payload = DvcPayload(cap.chunks.back());
+    CHECK(rtsc::proto::RdpUsbIoControlCompletion::parse(
+              payload.data(), payload.size(), done) == Status::Ok);
+    // The oversized request must fail loudly and carry no buffer at all.
+    CHECK(done.hresult != 0);
+    CHECK(done.output_buffer.empty());
+}
+
+// The new bound must not change the normal STATUS_BUFFER_TOO_SMALL lane: a
+// request that fits a DVC message still returns a zero-filled buffer of the
+// requested size so the caller can distinguish "here is the payload" from
+// "here is how much room I need".
+RTSC_TEST(rdpusb_client_io_control_keeps_buffer_too_small_fill) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    RecordingEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    MakeUsbClientReady(transport, client);
+    const uint32_t device_channel =
+        OpenRecordingDevice(transport, client, "USB\\VID_8&PID_8\\01");
+    CHECK(enumerator.last_device != nullptr);
+    if (enumerator.last_device == nullptr) return;
+    enumerator.last_device->io_control_ok_ = false;
+    enumerator.last_device->io_control_hresult_ = 0x8007007Au;
+    enumerator.last_device->io_control_information_ = 64;
+
+    rtsc::proto::RdpUsbIoControl req;
+    req.header.interface_id = rtsc::proto::RdpUsbHeader::MakeInterfaceId(
+        rtsc::proto::RdpUsbInterface::kClientDeviceSink,
+        rtsc::proto::RdpUsbStreamId::kProxy);
+    req.header.function_id =
+        static_cast<uint32_t>(rtsc::proto::RdpUsbFunction::kIoControl);
+    req.io_control_code = 0x00220004;
+    req.output_buffer_size = 8;
+    req.request_id = 10;
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           device_channel, req.encode()));
+
+    rtsc::proto::RdpUsbIoControlCompletion done;
+    const std::vector<uint8_t> payload = DvcPayload(cap.chunks.back());
+    CHECK(rtsc::proto::RdpUsbIoControlCompletion::parse(
+              payload.data(), payload.size(), done) == Status::Ok);
+    CHECK_EQ(done.hresult, static_cast<uint32_t>(0x8007007A));
+    CHECK_EQ(done.output_buffer.size(), static_cast<size_t>(8));
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_rdpusb_tests"); }
+
+
+// ---- 批613: interface encode must not wrap length / pipe count -------------
+//
+// RdpUsbTsUsbdInterfaceInformation::encode sets `length` to
+// 12 + pipes.size() * 12 and `number_of_pipes_expected` to pipes.size(), both
+// as uint16, while still writing every 12-byte pipe record. Parse validates
+// `size < out.length` and `number_of_pipes > (length - 12) / 12`, so a wrapped
+// length silently truncates the interface on the receiving side.
+RTSC_TEST(rdpusb_interface_information_rejects_too_many_pipes) {
+    RdpUsbTsUsbdInterfaceInformation iface;
+    iface.pipes.resize((0xFFFF - 12) / 12 + 1);  // one past the exact limit
+    CHECK(iface.encode().empty());
+}
+
+RTSC_TEST(rdpusb_interface_information_round_trips_at_the_pipe_limit) {
+    RdpUsbTsUsbdInterfaceInformation iface;
+    iface.pipes.resize((0xFFFF - 12) / 12);
+    const auto bytes = iface.encode();
+    CHECK(!bytes.empty());
+    RdpUsbTsUsbdInterfaceInformation out;
+    CHECK(RdpUsbTsUsbdInterfaceInformation::parse(bytes.data(), bytes.size(),
+                                                  out) == Status::Ok);
+    CHECK_EQ(out.pipes.size(), iface.pipes.size());
+}
+
+RTSC_TEST(rdpusb_interface_information_result_rejects_too_many_pipes) {
+    RdpUsbTsUsbdInterfaceInformationResult iface;
+    iface.pipes.resize((0xFFFF - 16) / 20 + 1);  // one past the exact limit
+    CHECK(iface.encode().empty());
+}
+
+RTSC_TEST(rdpusb_interface_information_result_round_trips_at_the_pipe_limit) {
+    RdpUsbTsUsbdInterfaceInformationResult iface;
+    iface.pipes.resize((0xFFFF - 16) / 20);
+    const auto bytes = iface.encode();
+    CHECK(!bytes.empty());
+    RdpUsbTsUsbdInterfaceInformationResult out;
+    CHECK(RdpUsbTsUsbdInterfaceInformationResult::parse(
+              bytes.data(), bytes.size(), out) == Status::Ok);
+    CHECK_EQ(out.pipes.size(), iface.pipes.size());
+}
+
+// ---- 批618: TS_URB size must not wrap -------------------------------------
+//
+// RdpUsbTsUrb::encode (rdpusb.cpp) sets TS_URB_HEADER.Size to
+// kSize + body.size() narrowed to uint16 while still writing the whole body.
+// RdpUsbTsUrb::parse treats Size as the frame length (`size < header.size`
+// rejects, and body is data[8 .. header.size)), so a wrapped Size makes the
+// peer read a truncated URB -- and every larger URB then desynchronises the
+// stream. The pipe-count guard in the interface encoders does not cover this:
+// a single interface at its own limit already overflows here.
+RTSC_TEST(rdpusb_ts_urb_rejects_a_body_that_does_not_fit_size) {
+    RdpUsbTsUrb urb;
+    urb.header.urb_function = static_cast<RdpUsbUrbFunction>(0x7F);
+    urb.header.request_id = 1;
+    urb.body.assign(0xFFFF - RdpUsbTsUrbHeader::kSize + 1, 0x5A);
+    CHECK(urb.encode().empty());
+}
+
+RTSC_TEST(rdpusb_ts_urb_encodes_the_largest_body_that_fits) {
+    RdpUsbTsUrb urb;
+    urb.header.urb_function = static_cast<RdpUsbUrbFunction>(0x7F);
+    urb.header.request_id = 1;
+    urb.body.assign(0xFFFF - RdpUsbTsUrbHeader::kSize, 0x5A);
+    const std::vector<uint8_t> pdu = urb.encode();
+    CHECK(!pdu.empty());
+    CHECK_EQ(pdu.size(), static_cast<size_t>(0xFFFF));
+
+    RdpUsbTsUrb out;
+    CHECK(RdpUsbTsUrb::parse(pdu.data(), pdu.size(), out) == Status::Ok);
+    CHECK_EQ(out.header.size, static_cast<uint16_t>(0xFFFF));
+    CHECK_EQ(out.body.size(), urb.body.size());
+}
+
+// DR_TRANSFER_OUT maps output_buffer_size directly onto the payload: the parser
+// reads exactly that many bytes after the field. The encoder wrote the
+// caller-supplied value and then the whole buffer, so a stale field would make
+// the peer read a short payload and leave the tail on the wire as the next
+// message.
+RTSC_TEST(rdpusb_transfer_out_size_is_derived_from_the_buffer) {
+    RdpUsbTsUrb urb;
+    urb.header.urb_function = RdpUsbUrbFunction::kBulkOrInterruptTransfer;
+    RdpUsbTransferOutRequest req;
+    req.header = SinkHeader(RdpUsbFunction::kTransferOutRequest);
+    req.ts_urb = urb;
+    req.output_buffer = {0xDE, 0xAD, 0xBE, 0xEF};
+    req.output_buffer_size = 0;  // deliberately inconsistent with the buffer
+    const std::vector<uint8_t> pdu = req.encode();
+    RdpUsbTransferOutRequest out;
+    CHECK(RdpUsbTransferOutRequest::parse(pdu.data(), pdu.size(), out) ==
+          Status::Ok);
+    CHECK_EQ(out.output_buffer_size, static_cast<uint32_t>(4));
+    CHECK(out.output_buffer == req.output_buffer);
+}
+
+// WinUSB identifies a pipe by its endpoint address, and the IN half lives at
+// 0x81..0x8F (bit 7 = direction). A cancel that only aborts 0x01..0x0F leaves
+// an in-flight bulk read running, so the abandoned URB completes later.
+// USB video class (UVC, [USB-VIDEO] / USB Device Class Definition for Video
+// Devices) is how RDP redirects a camera: the device is shared over URBDRC and
+// the server's driver binds to its video interface. A camera therefore has to be
+// recognisable from the static description alone, because the gate runs before
+// any device handle exists.
+RTSC_TEST(usb_video_class_is_recognised_as_a_camera) {
+    using rtsc::usb::UsbDeviceInfo;
+    UsbDeviceInfo uvc;
+    uvc.hardware_ids = {"USB\\Class_0E"};
+    CHECK(rtsc::usb::IsCameraDevice(uvc));
+
+    UsbDeviceInfo hub;
+    hub.hardware_ids = {"USB\\Class_09"};
+    CHECK(!rtsc::usb::IsCameraDevice(hub));
+
+    // The interface descriptor's own class code is authoritative when the ids
+    // do not carry it.
+    UsbDeviceInfo desc_only;
+    desc_only.device_class = 0x0E;
+    CHECK(rtsc::usb::IsCameraDevice(desc_only));
+
+    // Legacy/embedded devices advertise the class in a compatible id.
+    UsbDeviceInfo embedded;
+    embedded.hardware_ids = {"USB\\VID_046D&PID_0825"};
+    embedded.compatibility_ids = {"USB\\Class_0E"};
+    CHECK(rtsc::usb::IsCameraDevice(embedded));
+
+    // Only the hardware id carries it: dropping that scan would leave a camera
+    // with an empty compatibility list unshared.
+    UsbDeviceInfo hw_only;
+    hw_only.hardware_ids = {"USB\\VID_046D&PID_0825", "USB\\Class_0E"};
+    CHECK(rtsc::usb::IsCameraDevice(hw_only));
+}
+
+RTSC_TEST(usb_cancel_aborts_both_directions) {
+    const std::vector<uint8_t> ids = rtsc::usb::UsbPipeIdsForCancel();
+    CHECK_EQ(ids.size(), static_cast<size_t>(30));
+    bool has_out1 = false;
+    bool has_in1 = false;
+    bool has_out15 = false;
+    bool has_in15 = false;
+    for (uint8_t id : ids) {
+        if (id == 0x01) has_out1 = true;
+        if (id == 0x81) has_in1 = true;
+        if (id == 0x0F) has_out15 = true;
+        if (id == 0x8F) has_in15 = true;
+        // Control endpoint 0 is not a WinUSB pipe id.
+        CHECK(id != 0);
+    }
+    CHECK(has_out1);
+    CHECK(has_in1);
+    CHECK(has_out15);
+    CHECK(has_in15);
+}

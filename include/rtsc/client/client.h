@@ -21,9 +21,12 @@
 #include <vector>
 
 #include "rtsc/channel/rail_client.h"
+#include "rtsc/channel/drdynvc_client.h"
+#include "rtsc/channel/rdpei_client.h"
 #include "rtsc/client/graphics.h"
 #include "rtsc/client/session_info.h"
 #include "rtsc/net/transport.h"
+#include "rtsc/proto/output.h"
 #include "rtsc/security/connection_driver.h"
 #include "rtsc/ui/window.h"
 
@@ -31,11 +34,48 @@ namespace rtsc::client {
 
 class Client {
  public:
+    // Static virtual channel name that carries the RDPEAI dynamic channel.
+    static constexpr const char* kDefaultAudioInputChannelName = "rdpei";
+
     Client(security::ConnectionDriver driver, uint16_t width, uint16_t height);
+
+    // Test hook: apply one decrypted post-session server PDU through the same
+    // path Pump uses (Fast-Path or slow-path).
+    void ApplyInboundPduForTest(const std::vector<uint8_t>& pdu) {
+        OnSessionPdu(pdu);
+    }
+
+    // batch473 test hook: drop the per-session state the way Reconnect does.
+    // Reconnect() itself needs a full handshake peer, so the reset is exposed
+    // directly to keep it unit-testable.
+    void ResetForReconnectForTest() { ResetForReconnect(); }
+
+    // Test hook: seed the server input capability flags the way a Demand Active
+    // PDU would, so a capability-gated encoder can be exercised without a full
+    // handshake peer.
+    void SetServerInputFlagsForTest(uint16_t flags) {
+        driver_.SetServerInputFlagsForTest(flags);
+    }
 
     // Test hook: install a scripted TLS transport before Connect().
     void SetTlsTransportForTest(std::unique_ptr<tls::TlsTransport> tls) {
         driver_.SetTlsTransportForTest(std::move(tls));
+    }
+
+    // Test hook: route one inbound static virtual-channel message (the MCS Send
+    // Data user_data, i.e. CHANNEL_PDU_HEADER + payload) to the registered
+    // handler for `channel_id`, exactly as ConnectionDriver::OnData does once
+    // the session is active.
+    void DeliverChannelPduForTest(uint16_t channel_id,
+                                  const std::vector<uint8_t>& user_data) {
+        driver_.DeliverChannelPduForTest(channel_id, user_data);
+    }
+
+    // Test hook: model the MCS channel ids the server assigned to the advertised
+    // static virtual channels. Production gets them from the Server Network Data;
+    // a unit test that has not run the join has none.
+    void SeedStaticChannelsForTest(std::vector<uint16_t> ids) {
+        driver_.SeedStaticChannelsForTest(std::move(ids));
     }
 
     // Registers a handler for inbound PDUs on a static virtual channel. The
@@ -67,12 +107,54 @@ class Client {
     // get appid response, ...).
     channel::RailClient& rail() { return rail_; }
 
+    // Sets the function used to send one static virtual-channel message
+    // (CHANNEL_PDU_HEADER + payload) for a dynamic-channel client such as
+    // DrdynvcClient. Same shape as SetRailSender: the front-end owns the
+    // transport, so the session only encodes. Must be called before
+    // InstallAudioInput().
+    void SetChannelSender(
+        std::function<void(uint16_t, const std::vector<uint8_t>&)> send) {
+        channel_send_ = std::move(send);
+    }
+
+    // Installs the RDPEAI microphone-redirection handler ([MS-RDPEAI] 2.1,
+    // drdynvc "AUDIO_INPUT") on the static virtual channel whose name matches
+    // `channel_name` (default "rdpei"). Returns a reference owned by this
+    // Client; the device and sink are borrowed and must outlive it.
+    channel::RdpeiClient& InstallAudioInput(
+        channel::IAudioCaptureDevice* device, channel::IRdpeiDataSink* sink,
+        const std::string& channel_name = kDefaultAudioInputChannelName);
+
+    // Starts the audio-input channel: registers the handler on its static
+    // channel id and runs the RDPEAI sequence (Start waits for the drdynvc caps
+    // exchange). Returns false when the server did not advertise `channel_name`
+    // or no sender was installed -- an unattached feature must fail closed
+    // rather than silently capture nothing.
+    bool StartAudioInput(uint32_t build_number = 0, uint32_t options = 0);
+
+    bool audio_input_attached() const { return audio_input_attached_; }
+    channel::RdpeiClient* audio_input() { return audio_input_.get(); }
+
+    // Pulls one captured block from the RDPEAI device and streams it, exactly as
+    // the session loop would. A no-op until StartAudioInput succeeded, so an
+    // unattended feature cannot emit anything.
+    void PumpAudioInput();
+
     // Resolves the rail static virtual channel id from the Server Network Data,
     // registers the RAIL handler on it and starts the RAIL session (Handshake +
     // ClientStatus). Returns the channel id, or 0 when the server did not assign
     // a rail channel. Call after Connect(), once the channel join completed.
     uint16_t StartRailChannel(uint32_t build_number = 0,
                               uint32_t client_flags = 0);
+
+    // Launches the RemoteApp through TS_RAIL_ORDER_EXEC ([MS-RDPERP] 3.3.5.2.2.1).
+    // This is what actually starts the published application: advertising RAIL
+    // caps + INFO_RAIL without it leaves an empty desktop. Returns false when
+    // the program is empty (ExeOrFile MUST be present) or the order cannot be
+    // built; sends nothing in that case.
+    bool LaunchRemoteApp(const std::u16string& program,
+                         const std::u16string& working_dir,
+                         const std::u16string& arguments);
 
     // Drives the connection sequence to the active session. Blocking.
     bool Connect(net::Transport& transport, std::string& error);
@@ -91,10 +173,22 @@ class Client {
     // Encodes a window input event as a Fast-Path input PDU.
     std::vector<uint8_t> EncodeInput(const ui::InputEvent& ev) const;
 
+    // Slow-path TS_INPUT_EVENT encoding ([MS-RDPBCGR] 2.2.8.1.1). Used by
+    // SendInput when the server did not advertise INPUT_FLAG_FASTPATH_INPUT2;
+    // a caller that only wants the framing can call EncodeSlowPathInput.
+    // Returns the complete TS_INPUT_PDU_DATA (numEvents + pad + events), which
+    // for a wheel event carries every rotation chunk, matching the fast path.
+    std::vector<uint8_t> EncodeSlowPathInput(const ui::InputEvent& ev) const;
+
     // Encodes the Secure Attention Sequence (Ctrl+Alt+Del) as a Fast-Path input
     // PDU: six scancode events (Ctrl down, Alt down, Delete down, Delete up,
     // Alt up, Ctrl up) in one PDU. mstsc triggers this from Ctrl+Alt+End.
     std::vector<uint8_t> EncodeCtrlAltDel() const;
+
+    // Slow-path SAS / Pause encoders: same scancode sequences in
+    // TS_INPUT_EVENT framing, for a server without INPUT_FLAG_FASTPATH_INPUT2.
+    std::vector<uint8_t> EncodeSlowPathCtrlAltDel() const;
+    std::vector<uint8_t> EncodeSlowPathPauseKey() const;
 
     // Sends an input event through the post-active application data plane
     // (TLS or Standard RDP Security). Returns false with `error` set on a
@@ -111,18 +205,29 @@ class Client {
     bool SendChannelPdu(net::Transport& transport, uint16_t channel_id,
                         const std::vector<uint8_t>& pdu, std::string& error);
 
-    // Sends the SAS over `transport` through the security layer. Returns false
-    // with `error` set on a write failure.
+    // Sends the SAS over `transport` through the security layer. The framing
+    // follows the server's INPUT_FLAG_FASTPATH_INPUT2 advertisement.
+    // Returns false with `error` set on a write failure.
     bool SendCtrlAltDel(net::Transport& transport, std::string& error);
 
-    // Sends the Pause/Break two-key sequence (Ctrl(EXTENDED1) + NumLock) as a
-    // Fast-Path input PDU through the security layer. Returns false with
-    // `error` set on a write failure.
+    // Sends the Pause/Break two-key sequence (Ctrl(EXTENDED1) + NumLock)
+    // through the security layer, in fast-path or slow-path framing per the
+    // server's capability. Returns false with `error` set on a write failure.
     bool SendPauseKey(net::Transport& transport, std::string& error);
 
     ui::Surface& surface() { return graphics_.surface(); }
     GraphicsPipeline& graphics() { return graphics_; }
     bool active() const { return driver_.session_active(); }
+
+    // batch499: writes the session's persistent bitmap cache tiles to disk using
+    // the directory the connection advertised. The front-end calls this when
+    // the session ends so the next connection can advertise the keys in its
+    // Persistent Key List PDU. Returns false when no directory was configured
+    // or a write failed.
+    bool SavePersistentBitmapCache() {
+        return graphics_.SavePersistentBitmapCache(
+            driver_.bitmap_cache_dir());
+    }
 
     // The desktop size the server granted (Demand Active). The front-end uses
     // this to size its window and surface so the default view is 1:1 lossless.
@@ -162,19 +267,128 @@ class Client {
         return dropped_hwheel_count_;
     }
 
+    // Number of relative pointer events dropped because the server did not
+    // advertise INPUT_FLAG_MOUSE_RELATIVE in its Input Capability Set.
+    // Monotonic, never reset; same rationale as dropped_hwheel_count().
+    size_t dropped_relative_mouse_count() const noexcept {
+        return dropped_relative_mouse_count_;
+    }
+
+    // Number of X1/X2 button events dropped because the server did not advertise
+    // INPUT_FLAG_MOUSEX in its Input Capability Set. Those buttons exist only in
+    // the Extended Mouse Event (TS_POINTERX_EVENT / TS_FP_POINTERX_EVENT), so a
+    // server that did not set the flag has no way to decode them. Monotonic,
+    // never reset; same rationale as dropped_hwheel_count().
+size_t dropped_extended_button_count() const noexcept {
+            return dropped_extended_button_count_;
+        }
+    // Number of Unicode keyboard events dropped because the server did not
+    // advertise INPUT_FLAG_UNICODE (0x0010) in its Input Capability Set
+    // ([MS-RDPBCGR] 2.2.7.1.6). Such a server decodes only scancodes, so a
+    // TS_UNICODE_KEYBOARD_EVENT would surface as an unknown event code.
+    // Monotonic, never reset; same rationale as dropped_hwheel_count().
+    size_t dropped_unicode_event_count() const noexcept {
+        return dropped_unicode_event_count_;
+    }
+
     // Number of wheel rotation UNITS (WHEEL_DELTA = 120 units per notch, NOT
-    // notches) dropped because one UI event exceeded
+    // notches) dropped when one UI event exceeded
     // kMaxWheelChunksPerEvent chunks. The chunk cap bounds the PDU a garbage
-    // or hostile wheel_delta can amplify into, but the excess rotation never
+    // or hostile wheel_delta can amplify into, and the excess rotation never
     // reaches the server, so it is accounted here instead of vanishing
     // silently. Monotonic and never reset.
     size_t dropped_wheel_units_count() const noexcept {
         return dropped_wheel_units_count_;
     }
 
+    // Post-session inbound PDU statistics: the total fast/slow-path PDU count
+    // and the count that decoded into a graphics update plus the number of
+    // drawing operations those updates applied to the surface. A session that
+    // receives zero PDUs after active is a capability / server-side gap, while
+    // PDUs that decode but apply zero ops point at the update dispatch, and
+    // applied ops with no rendered frames point at the render gate.
+    size_t fastpath_pdu_count() const noexcept { return fastpath_pdu_count_; }
+    size_t fastpath_update_count() const noexcept {
+        return fastpath_update_count_;
+    }
+    size_t slowpath_pdu_count() const noexcept {
+        return slowpath_pdu_count_;
+    }
+    size_t slowpath_update_count() const noexcept {
+        return slowpath_update_count_;
+    }
+    uint64_t graphics_applied_ops() const noexcept {
+        return graphics_applied_ops_;
+    }
+
+    // PDU-rejection triage (batch455): a session that receives no PDUs at all is
+    // a capability/server gap, but PDUs that arrive and are REJECTED mean the
+    // byte stream is malformed or desynchronised -- a different operational
+    // signal that was previously indistinguishable from "no data". The three
+    // counters separate fast-path parse failures from fragmented-sequence
+    // reassembler errors from slow-path parse failures.
+    size_t fastpath_parse_fail_count() const noexcept {
+        return fastpath_parse_fail_count_;
+    }
+    size_t fastpath_reassembly_fail_count() const noexcept {
+        return fastpath_reassembly_fail_count_;
+    }
+    size_t slowpath_parse_fail_count() const noexcept {
+        return slowpath_parse_fail_count_;
+    }
+    // batch456: a share-control PDU that is NOT a data PDU (e.g. Server
+    // Redirection, [MS-RDPBCGR] 2.2.14) reaches the graphics pipeline only
+    // because the connection driver forwards every post-active PDU. Rejecting
+    // it is correct, but counting it as a "parse failure" makes an unimplemented
+    // feature indistinguishable from a malformed stream. This counter separates
+    // "not a graphics update (known type, unimplemented)" from "broken bytes".
+    size_t slowpath_nongraphics_count() const noexcept {
+        return slowpath_nongraphics_count_;
+    }
+
+    // batch457: the first slow-path PDU rejected as malformed, verbatim (bounded
+    // to kMaxRejectedPduDumpBytes). Classification alone could not tell a
+    // totalLength mismatch from an MCS segmentation fragment; the raw bytes can.
+    // Empty when no such rejection has happened.
+    const std::vector<uint8_t>& slowpath_rejected_pdu_dump() const {
+        return slowpath_rejected_pdu_dump_;
+    }
+    static constexpr size_t kMaxRejectedPduDumpBytes = 64;
+
+    // Installs a sink that is called with the raw bytes of every post-active PDU
+    // the graphics pipeline rejects. Returns the number of times the sink ran.
+    // Used by the GUI's RTSC_PDU_REJECT_TRACE to record evidence without
+    // embedding diagnostics in the library.
+    void SetRejectedPduSink(
+        std::function<void(const std::vector<uint8_t>&)> sink) {
+        rejected_pdu_sink_ = std::move(sink);
+    }
+
+    // Outbound SendChannelPdu triage (批377): a static virtual channel PDU that
+    // never reaches the wire keeps the DVC caps / Graphics CREATE from
+    // completing, so the surface stays black. The three monotonic counters
+    // separate "dropped before TLS because the session/user channel was not
+    // ready" (wire_empty) from "reached the transport but the write failed"
+    // (write_failed) from "written successfully" (wire_ok).
+    size_t channel_wire_empty_count() const noexcept {
+        return channel_wire_empty_count_;
+    }
+    size_t channel_write_failed_count() const noexcept {
+        return channel_write_failed_count_;
+    }
+    size_t channel_write_ok_count() const noexcept {
+        return channel_write_ok_count_;
+    }
+
  private:
     // Applies one inbound post-session PDU (Fast-Path or slow-path).
     void OnSessionPdu(const std::vector<uint8_t>& pdu);
+
+    // batch473: drops every piece of per-session state that belongs to the
+    // connection being replaced. Split out of Reconnect so the reset itself is
+    // unit-testable -- Reconnect() needs a full handshake peer and has no test
+    // target.
+    void ResetForReconnect();
 
     // Wraps `pdu` in the security layer and writes it to `transport`. Returns
     // false with `error` set on a write failure. An empty PDU is not sent.
@@ -183,9 +397,24 @@ class Client {
 
     security::ConnectionDriver driver_;
     GraphicsPipeline graphics_;
+    // Reassembles fragmented fast-path output updates ([MS-RDPBCGR] 2.2.9.1.2.1
+    // / 2.2.7.2.6). The size is the MaxRequestSize this client advertises in its
+    // Multifragment Update Capability Set.
+    proto::FastPathReassembler fastpath_reassembler_{
+        proto::kDefaultMaxRequestSize};
     channel::RailClient rail_;
     std::function<bool(uint16_t, const std::vector<uint8_t>&)> rail_send_;
     uint16_t rail_channel_id_ = 0;
+
+    // RDPEAI audio input: the drdynvc transport and the SNDIN handler are one
+    // unit; the front-end supplies the capture device and the sink. `attached`
+    // mirrors whether StartAudioInput resolved a static channel id, so a
+    // feature that never attached can be reported instead of silently muted.
+    std::unique_ptr<channel::DrdynvcClient> audio_input_transport_;
+    std::unique_ptr<channel::RdpeiClient> audio_input_;
+    std::function<void(uint16_t, const std::vector<uint8_t>&)> channel_send_;
+    uint16_t audio_input_channel_id_ = 0;
+    bool audio_input_attached_ = false;
 
     using Clock = std::chrono::steady_clock;
     std::deque<Clock::time_point> frame_times_;
@@ -199,7 +428,32 @@ class Client {
     // chunk-cap wheel losses, so these diagnostic counters are mutable. They
     // are monotonic and never reset.
     mutable size_t dropped_hwheel_count_ = 0;
+    mutable size_t dropped_relative_mouse_count_ = 0;
+    mutable size_t dropped_extended_button_count_ = 0;
+            mutable size_t dropped_unicode_event_count_ = 0;
     mutable size_t dropped_wheel_units_count_ = 0;
+    // Post-session PDU diagnostics (see fastpath_pdu_count() /
+    // graphics_applied_ops() above). Monotonic, accumulated in OnSessionPdu.
+    size_t fastpath_pdu_count_ = 0;
+    size_t fastpath_update_count_ = 0;
+    size_t slowpath_pdu_count_ = 0;
+    size_t slowpath_update_count_ = 0;
+    uint64_t graphics_applied_ops_ = 0;
+    // batch455: PDU rejection triage, monotonic (see the accessors above).
+    size_t fastpath_parse_fail_count_ = 0;
+    size_t fastpath_reassembly_fail_count_ = 0;
+    size_t slowpath_parse_fail_count_ = 0;
+    // batch456: share-control PDUs of a known non-graphics type (Server
+    // Redirection et al.), rejected by design rather than as malformed bytes.
+    size_t slowpath_nongraphics_count_ = 0;
+    // batch557: raw bytes of the first malformed slow-path PDU (bounded).
+    std::vector<uint8_t> slowpath_rejected_pdu_dump_;
+    std::function<void(const std::vector<uint8_t>&)> rejected_pdu_sink_;
+    // Outbound SendChannelPdu triage (批377): monotonic, accumulated in
+    // SendChannelPdu (see channel_wire_empty_count() et al.).
+    size_t channel_wire_empty_count_ = 0;
+    size_t channel_write_failed_count_ = 0;
+    size_t channel_write_ok_count_ = 0;
 };
 
 }  // namespace rtsc::client

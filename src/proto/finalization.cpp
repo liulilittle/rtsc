@@ -1,4 +1,4 @@
-﻿#include "rtsc/proto/finalization.h"
+#include "rtsc/proto/finalization.h"
 
 namespace rtsc::proto {
 
@@ -23,6 +23,7 @@ Status SynchronizePdu::parse(const uint8_t* data, size_t size,
     if (header.pdu_type2 != ShareDataPduType::kSynchronize) {
         return Status::InvalidType;
     }
+    if (header.control.total_length != size) return Status::InvalidLength;
     // The payload starts right after the 18-byte share data header.
     ByteReader r(data + ShareDataHeader::kSize, size - ShareDataHeader::kSize);
     if (!r.u16le(out.message_type)) return Status::NeedMoreData;
@@ -48,6 +49,7 @@ Status ControlPdu::parse(const uint8_t* data, size_t size, ControlPdu& out) {
     Status s = ShareDataHeader::parse(data, size, header);
     if (s != Status::Ok) return s;
     if (header.pdu_type2 != ShareDataPduType::kControl) return Status::InvalidType;
+    if (header.control.total_length != size) return Status::InvalidLength;
 
     ByteReader r(data + ShareDataHeader::kSize, size - ShareDataHeader::kSize);
     uint16_t action = 0;
@@ -86,6 +88,7 @@ Status FontListPdu::parse(const uint8_t* data, size_t size, FontListPdu& out) {
     Status s = ShareDataHeader::parse(data, size, header);
     if (s != Status::Ok) return s;
     if (header.pdu_type2 != ShareDataPduType::kFontList) return Status::InvalidType;
+    if (header.control.total_length != size) return Status::InvalidLength;
 
     ByteReader r(data + ShareDataHeader::kSize, size - ShareDataHeader::kSize);
     if (!r.u16le(out.number_fonts)) return Status::NeedMoreData;
@@ -114,6 +117,7 @@ Status FontMapPdu::parse(const uint8_t* data, size_t size, FontMapPdu& out) {
     Status s = ShareDataHeader::parse(data, size, header);
     if (s != Status::Ok) return s;
     if (header.pdu_type2 != ShareDataPduType::kFontMap) return Status::InvalidType;
+    if (header.control.total_length != size) return Status::InvalidLength;
 
     ByteReader r(data + ShareDataHeader::kSize, size - ShareDataHeader::kSize);
     if (!r.u16le(out.number_entries)) return Status::NeedMoreData;
@@ -214,12 +218,35 @@ Status PersistentKeyListPdu::parse(const uint8_t* data, size_t size,
     return Status::Ok;
 }
 
+void PersistentKeyListPdu::write(ByteWriter& w,
+                                 const ShareDataHeader& header) const {
+    ShareDataHeader h = header;
+    h.pdu_type2 = ShareDataPduType::kPersistentKeyList;
+    h.control.total_length = static_cast<uint16_t>(
+        ShareDataHeader::kSize + 24 + key1.size() * kEntrySize);
+    h.write(w);
+    for (uint16_t n : num_entries) w.u16le(n);
+    for (uint16_t n : total_entries) w.u16le(n);
+    w.u8(bit_mask);
+    w.u8(0);   // pad2
+    w.u16le(0);  // pad3
+    for (size_t i = 0; i < key1.size(); ++i) {
+        w.u32le(key1[i]);
+        w.u32le(key2[i]);
+    }
+}
+
 // ---- Framing helper -------------------------------------------------------
 
 std::vector<uint8_t> BuildSlowPathDataPdu(uint16_t pdu_source, uint32_t share_id,
                                           uint8_t stream_id,
                                           ShareDataPduType pdu_type2,
                                           const std::vector<uint8_t>& payload) {
+    // totalLength is a u16 ([MS-RDPBCGR] 2.2.8.1.1.1.1) and the receiver uses
+    // it as the authoritative PDU size (share.cpp, ShareDataHeader::parse).
+    // Narrowing without a bound would wrap it while the full payload is still
+    // written, so the receiver would truncate or absorb the next PDU.
+    if (payload.size() > 0xFFFF - ShareDataHeader::kSize) return {};
     ShareDataHeader header;
     header.control.total_length =
         static_cast<uint16_t>(ShareDataHeader::kSize + payload.size());

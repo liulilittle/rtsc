@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -81,9 +82,17 @@ class CliprdrServer {
 
     // Periodic housekeeping: detects external local-clipboard changes through
     // the sequence number and reports them (the server has no window message
-    // pump). Call on the ~1 s server read tick. `now` is for future transfer
-    // timeouts.
+    // pump), and releases an outstanding Format Data Request whose deadline has
+    // passed. Call on the ~1 s server read tick.
     void Poll(std::chrono::steady_clock::time_point now);
+
+    // Per-session deadline for the outstanding Format Data Request in
+    // milliseconds; 0 disables the release. Default 30 s. A peer that never
+    // answers must not hold the single request slot forever (batch744).
+    void SetFormatRequestTimeoutMs(uint32_t ms);
+    unsigned format_request_timeout_count() const {
+        return format_request_timeout_count_;
+    }
 
     // ---- stream file clip --------------------------------------------------
     //
@@ -169,6 +178,11 @@ class CliprdrServer {
     // The format id of the outstanding Format Data Request (0 = none). Test
     // hook mirroring the client's stale-response guard.
     uint32_t pending_format_for_test() const { return pending_format_; }
+    // The remote file-list format id learned from the peer's Format List
+    // (0 when the peer offers none).
+    uint32_t remote_file_list_format_id() const {
+        return remote_file_list_format_id_;
+    }
 
  private:
     void OnMessage(const std::vector<uint8_t>& message);
@@ -201,6 +215,7 @@ class CliprdrServer {
 
     bool started_ = false;
     bool client_caps_received_ = false;
+    bool initial_format_list_sent_ = false;
     bool first_format_list_received_ = false;
     // Long format names are used only when both endpoints advertise
     // CB_USE_LONG_FORMAT_NAMES. The server always advertises it, so the client
@@ -215,7 +230,11 @@ class CliprdrServer {
     rtsc::clipboard::FileListProvider* provider_ = nullptr;
 
     uint32_t pending_format_ = 0;
+    // The outstanding request's format is no longer advertised by the client;
+    // keep it registered until its (unidentifiable) answer arrives and drop it.
+    bool pending_format_stale_ = false;
     std::vector<uint32_t> remote_formats_;
+    uint32_t remote_file_list_format_id_ = 0;
     std::string temp_directory_;
     uint32_t locked_clipdata_id_ = 0;
 
@@ -228,6 +247,16 @@ class CliprdrServer {
     bool has_observed_seq_ = false;
     uint64_t last_applied_seq_ = 0;
     bool has_last_applied_seq_ = false;
+    // What this server could advertise the last time it looked: the format set
+    // plus each advertised format's bytes. The sequence counter is system-wide
+    // (any process writing the clipboard moves it), so a bump alone is not a
+    // content change -- only a change here is (batch747).
+    std::vector<uint32_t> observed_formats_;
+    std::map<uint32_t, std::vector<uint8_t>> observed_data_;
+    // The file-list format is part of what we advertise, but it comes from the
+    // provider + EnableFileClip() gate rather than the clipboard. A change of
+    // that gate must be reported even when the clipboard content did not move.
+    bool observed_file_clip_ = false;
 
     unsigned monitor_ready_count_ = 0;
     unsigned clip_caps_count_ = 0;
@@ -239,6 +268,9 @@ class CliprdrServer {
     bool last_format_list_response_ok_ = false;
     unsigned format_data_request_count_ = 0;
     unsigned format_data_request_sent_count_ = 0;
+    unsigned format_request_timeout_count_ = 0;
+    uint32_t format_request_timeout_ms_ = 30000;
+    std::chrono::steady_clock::time_point format_deadline_{};
     unsigned format_data_response_sent_count_ = 0;
     unsigned format_data_response_received_count_ = 0;
     unsigned format_data_applied_count_ = 0;

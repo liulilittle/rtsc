@@ -35,6 +35,10 @@ namespace rtsc::client {
 struct SessionInfoInput {
     std::string host;          // the remote computer (from the command line)
     std::string local_os;      // override for tests; empty asks LocalOsString()
+    // The session's stable activity id (Client::activity_id_ when known).
+    // Empty asks CollectSessionInfo to generate a fresh one; the dialog passes
+    // the session id so the field does not change every second it is open.
+    std::string activity_id;
     // RD Gateway: when the connection was tunnelled through an RD Gateway, the
     // gateway authority (host:port) and the authentication method it used.
     // Empty means "no gateway", reported as "没有在使用中".

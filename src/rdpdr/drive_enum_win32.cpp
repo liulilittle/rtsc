@@ -60,7 +60,10 @@ std::vector<DriveInfo> SelectDrives(
     }
 
     const std::string whole = TrimUpper(spec);
-    if (whole == "ALL") {
+    // The help text documents "*" as the share-everything spec, and the
+    // .rdp parser already maps "*" to "ALL"; accept both spellings here so
+    // the documented CLI form is not silently a no-op.
+    if (whole == "ALL" || whole == "*") {
         std::vector<DriveInfo> out;
         for (const auto& candidate : candidates) {
             out.push_back(MakeDrive(Upper(candidate.first)));
@@ -109,7 +112,13 @@ std::string DriveRedirectToSpec(const std::string& value) {
             start, semi == std::string::npos ? std::string::npos
                                              : semi - start));
         if (!token.empty()) {
-            if (token == "*" || token == "DYNAMICDRIVES") return "ALL";
+            // [MS-RDPEDYC] / Microsoft RDP properties: "*" redirects every
+            // present drive AND ones connected later; "DynamicDrives"
+            // redirects ONLY drives that appear after the session starts.
+            // Collapsing them would hand a remote peer every currently
+            // connected disk when the user asked for later-only.
+            if (token == "*") return "ALL";
+            if (token == "DYNAMICDRIVES") return "DYNAMIC";
             // A drive root token is "X:" or "X:\".
             if (token.size() >= 2 && token[0] >= 'A' && token[0] <= 'Z' &&
                 token[1] == ':') {
@@ -121,6 +130,32 @@ std::string DriveRedirectToSpec(const std::string& value) {
         start = semi + 1;
     }
     return letters;
+}
+
+std::string SpecToDriveRedirect(const std::string& spec) {
+    if (spec.empty()) return std::string();
+    // "*" is the CLI spelling of the same request (see SelectDrives), so it
+    // must survive a save: without this a --drives='*' session wrote an
+    // empty drivestoredirect.
+    if (spec == "ALL" || spec == "*") return "*";
+    if (spec == "DYNAMIC") return "DynamicDrives";
+    std::string out;
+    size_t start = 0;
+    while (start <= spec.size()) {
+        const size_t comma = spec.find(',', start);
+        const std::string token =
+            TrimUpper(spec.substr(start, comma == std::string::npos
+                                             ? std::string::npos
+                                             : comma - start));
+        if (!token.empty() && token[0] >= 'A' && token[0] <= 'Z') {
+            if (!out.empty()) out += ";";
+            out += token[0];
+            out += ":\\";
+        }
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return out;
 }
 
 std::vector<DriveInfo> EnumerateLocalDrives(const char* spec) {

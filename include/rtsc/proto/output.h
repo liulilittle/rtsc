@@ -12,12 +12,17 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "rtsc/proto/byte_order.h"
 #include "rtsc/proto/share.h"
 
 namespace rtsc::proto {
+
+// A parsed TS_FP_UPDATE_PDU (declared before FastPathReassembler, which takes
+// one by const reference).
+struct FastPathOutputPdu;
 
 // updateCode is defined in share.h (FastPathUpdateCode).
 const char* to_string(FastPathUpdateCode code);
@@ -35,6 +40,52 @@ struct FastPathUpdate {
     bool is_compressed() const {
         return has_compression_flags && (compression_flags & 0x20) != 0;
     }
+};
+
+// Default MaxRequestSize advertised by this client in the Multifragment Update
+// Capability Set: 65535 bytes, the largest fast-path update that fits in a
+// single PDU's 16-bit length field.
+inline constexpr size_t kDefaultMaxRequestSize = 65535;
+
+// Reassembles fragmented fast-path output updates ([MS-RDPBCGR] 2.2.9.1.2.1 /
+// 2.2.7.2.6). A FIRST fragment opens a sequence, NEXT fragments append, and a
+// LAST fragment completes it; the completed update is dispatched with its
+// fragmentation field reset to kSingle. SINGLE passes straight through.
+//
+// The reassembly buffer is capped at `max_request_size` bytes, the value the
+// client advertises in the Multifragment Update Capability Set. A sequence that
+// would exceed it is rejected (kError) and the reassembler resets, so a hostile
+// fragment cannot force an unbounded allocation.
+class FastPathReassembler {
+ public:
+    enum class Result {
+        kComplete,  // `out` holds a complete update (SINGLE or reassembled)
+        kNeedMore,  // a fragment was buffered; wait for the next one
+        kError,     // malformed sequence (oversized, NEXT without FIRST, ...)
+    };
+
+    explicit FastPathReassembler(size_t max_request_size);
+
+    // Feeds one fast-path output PDU. On kComplete, `out` is the update to
+    // dispatch; on kNeedMore or kError, `out` is unchanged.
+    Result Feed(const FastPathOutputPdu& pdu, FastPathOutputPdu& out);
+
+    // Drops any in-progress sequence (called on disconnect / reactivation).
+    void Reset() noexcept;
+
+ private:
+    size_t max_request_size_;
+    std::vector<uint8_t> buffer_;
+    bool sequence_open_ = false;
+    // batch470: the FIRST fragment carries the updateCode and compression
+    // subfields that describe the whole logical update ([MS-RDPBCGR]
+    // 2.2.9.1.2.1 / docs/spec/share-data.md 3.11). The completed update must
+    // be dispatched with those values, not with whatever the LAST PDU
+    // happened to repeat.
+    FastPathUpdateCode first_code_ = FastPathUpdateCode::kSynchronize;
+    uint8_t first_compression_ = 0;
+    bool first_has_compression_flags_ = false;
+    uint8_t first_compression_flags_ = 0;
 };
 
 // A parsed TS_FP_UPDATE_PDU.

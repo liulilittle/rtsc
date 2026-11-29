@@ -14,62 +14,186 @@ using rtsc::ui::Surface;
 
 namespace {
 
-std::vector<uint8_t> Cmd(uint16_t type, const std::vector<uint8_t>& data) {
+// TS_FRAME_MARKER cmdData: frameAction(2) + frameId(4).
+std::vector<uint8_t> FrameMarker(uint16_t action, uint32_t id) {
     ByteWriter w;
-    w.u16le(type);
-    w.u16le(static_cast<uint16_t>(4 + data.size()));
+    w.u16le(kFrameMarker);
+    w.u16le(action);
+    w.u32le(id);
+    return w.take();
+}
+
+// TS_BITMAP_DATA_EX: bpp, flags, reserved, codecID, width, height,
+// bitmapDataLength, then the bitmap data (and the optional 24-byte extended
+// header when EX_COMPRESSED_BITMAP_HEADER_PRESENT is set).
+std::vector<uint8_t> ExtendedBitmap(uint8_t bpp, uint8_t flags, uint8_t codec,
+                                    uint16_t width, uint16_t height,
+                                    const std::vector<uint8_t>& data) {
+    ByteWriter w;
+    w.u8(bpp);
+    w.u8(flags);
+    w.u8(0);  // reserved
+    w.u8(codec);
+    w.u16le(width);
+    w.u16le(height);
+    w.u32le(static_cast<uint32_t>(data.size()));
+    if ((flags & 0x01) != 0) {
+        // TS_COMPRESSED_BITMAP_HEADER_EX: highUniqueId(4) + lowUniqueId(4) +
+        // tmMilliseconds(8) + tmSeconds(8).
+        w.u32le(0);
+        w.u32le(0);
+        w.u32le(0);
+        w.u32le(0);
+        w.u32le(0);
+        w.u32le(0);
+    }
     w.bytes(data.data(), data.size());
+    return w.take();
+}
+
+// TS_SURFCMD_SET_SURF_BITS cmdData: destLeft/Top/Right/Bottom + bitmapData.
+std::vector<uint8_t> SetSurfaceBits(uint16_t left, uint16_t top,
+                                    uint16_t right, uint16_t bottom,
+                                    const std::vector<uint8_t>& bitmap) {
+    ByteWriter w;
+    w.u16le(kSetSurfaceBits);
+    w.u16le(left);
+    w.u16le(top);
+    w.u16le(right);
+    w.u16le(bottom);
+    w.bytes(bitmap.data(), bitmap.size());
     return w.take();
 }
 
 }  // namespace
 
-RTSC_TEST(surface_single_command_parses) {
-    const auto buf = Cmd(kFrameMarker, {0x00, 0x00, 0x00, 0x00});
+RTSC_TEST(surface_frame_marker_parses) {
+    const auto buf = FrameMarker(0x0000, 0x12345678);
     std::vector<SurfaceCommand> cmds;
     CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) == Status::Ok);
     CHECK_EQ(cmds.size(), static_cast<size_t>(1));
     CHECK_EQ(cmds[0].cmd_type, static_cast<uint16_t>(kFrameMarker));
-    CHECK_EQ(cmds[0].data.size(), static_cast<size_t>(4));
+    CHECK_EQ(cmds[0].data.size(), static_cast<size_t>(6));
+    CHECK_EQ(cmds[0].data[0], static_cast<uint8_t>(0x00));
+    CHECK_EQ(cmds[0].data[1], static_cast<uint8_t>(0x00));
+    CHECK_EQ(cmds[0].data[2], static_cast<uint8_t>(0x78));
+}
+
+RTSC_TEST(surface_set_surface_bits_parses_extended_bitmap) {
+    const auto bitmap =
+        ExtendedBitmap(32, 0x00, 0x00, 1, 1, {0x11, 0x22, 0x33, 0xFF});
+    const auto buf = SetSurfaceBits(0, 0, 1, 1, bitmap);
+    // cmdType(2) + rectangle(8) + TS_BITMAP_DATA_EX.
+    CHECK_EQ(buf.size(), static_cast<size_t>(2 + 8 + bitmap.size()));
+    // The TS_BITMAP_DATA_EX fixed part is bpp(1)+flags(1)+reserved(1)+
+    // codecID(1)+width(2)+height(2)+bitmapDataLength(4) = 12 bytes, not 11.
+    CHECK_EQ(bitmap.size(), static_cast<size_t>(12 + 4));
+    std::vector<SurfaceCommand> cmds;
+    const Status st = ParseSurfaceCommands(buf.data(), buf.size(), cmds);
+    CHECK(st == Status::Ok);
+    if (st != Status::Ok) return;
+    CHECK_EQ(cmds.size(), static_cast<size_t>(1));
+    CHECK_EQ(cmds[0].cmd_type, static_cast<uint16_t>(kSetSurfaceBits));
+    // The 8-byte destination rectangle is not part of cmdData; cmdData is the
+    // whole TS_BITMAP_DATA_EX.
+    CHECK_EQ(cmds[0].data.size(), bitmap.size());
+    CHECK_EQ(cmds[0].data[0], static_cast<uint8_t>(32));  // bpp
+    CHECK_EQ(cmds[0].data[4], static_cast<uint8_t>(1));   // width low
+}
+
+RTSC_TEST(surface_set_surface_bits_parses_extended_bitmap_header) {
+    // EX_COMPRESSED_BITMAP_HEADER_PRESENT adds the 24-byte extended header.
+    const auto bitmap = ExtendedBitmap(32, 0x01, 0x00, 2, 2, {0xAA, 0xBB});
+    const auto buf = SetSurfaceBits(0, 0, 2, 2, bitmap);
+    std::vector<SurfaceCommand> cmds;
+    CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) == Status::Ok);
+    CHECK_EQ(cmds.size(), static_cast<size_t>(1));
+    CHECK_EQ(cmds[0].cmd_type, static_cast<uint16_t>(kSetSurfaceBits));
+    CHECK_EQ(cmds[0].data.size(), bitmap.size());
 }
 
 RTSC_TEST(surface_multiple_commands_parse_in_order) {
-    auto a = Cmd(kFrameMarker, {0x01});
-    auto b = Cmd(kSetSurfaceBits, {0x02, 0x03, 0x04});
-    std::vector<uint8_t> buf = a;
-    buf.insert(buf.end(), b.begin(), b.end());
+    std::vector<uint8_t> buf = FrameMarker(0x0000, 1);
+    const auto bitmap = ExtendedBitmap(32, 0x00, 0x00, 1, 1, {0x00});
+    const auto bits = SetSurfaceBits(0, 0, 1, 1, bitmap);
+    buf.insert(buf.end(), bits.begin(), bits.end());
 
     std::vector<SurfaceCommand> cmds;
     CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) == Status::Ok);
     CHECK_EQ(cmds.size(), static_cast<size_t>(2));
     CHECK_EQ(cmds[0].cmd_type, static_cast<uint16_t>(kFrameMarker));
     CHECK_EQ(cmds[1].cmd_type, static_cast<uint16_t>(kSetSurfaceBits));
-    CHECK_EQ(cmds[1].data.size(), static_cast<size_t>(3));
-    CHECK_EQ(cmds[1].data[0], static_cast<uint8_t>(0x02));
 }
 
-RTSC_TEST(surface_empty_command_has_no_data) {
-    const auto buf = Cmd(kFrameMarker, {});
-    std::vector<SurfaceCommand> cmds;
-    CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) == Status::Ok);
-    CHECK_EQ(cmds.size(), static_cast<size_t>(1));
-    CHECK(cmds[0].data.empty());
-}
-
-RTSC_TEST(surface_rejects_short_cmd_length) {
-    // cmdLength = 3 (< the 4-byte header) must be rejected, not looped on.
-    const std::vector<uint8_t> buf = {0x01, 0x00, 0x03, 0x00, 0xAA};
+RTSC_TEST(surface_rejects_truncated_frame_marker) {
+    // cmdType 0x0004 but only 3 bytes of the 6-byte cmdData follow.
+    const std::vector<uint8_t> buf = {0x04, 0x00, 0x00, 0x00, 0x00};
     std::vector<SurfaceCommand> cmds;
     CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) ==
           Status::InvalidLength);
 }
 
-RTSC_TEST(surface_rejects_truncated_command) {
-    // Declares a 10-byte command but only 6 bytes follow.
-    const std::vector<uint8_t> buf = {0x04, 0x00, 0x0A, 0x00, 0x00, 0x00};
+RTSC_TEST(surface_rejects_truncated_extended_bitmap_data) {
+    // cmdType 0x0001 with the rectangle but a truncated TS_BITMAP_DATA_EX.
+    ByteWriter d;
+    d.u16le(0x0001);
+    d.u16le(0);
+    d.u16le(0);
+    d.u16le(1);
+    d.u16le(1);
+    d.u8(32);
+    d.u8(0);
+    const auto data = d.take();
+    std::vector<SurfaceCommand> cmds;
+    CHECK(ParseSurfaceCommands(data.data(), data.size(), cmds) ==
+          Status::InvalidLength);
+}
+
+RTSC_TEST(surface_rejects_unknown_command_type) {
+    const std::vector<uint8_t> buf = {0x09, 0x00, 0x00, 0x00};
     std::vector<SurfaceCommand> cmds;
     CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) ==
-          Status::NeedMoreData);
+          Status::InvalidLength);
+}
+
+RTSC_TEST(surface_rejects_set_surface_bits_ex) {
+    // cmdType 0x0002 is unassigned by [MS-RDPBCGR] 2.2.9.2.1.
+    const std::vector<uint8_t> buf = {0x02, 0x00, 0x00, 0x00};
+    std::vector<SurfaceCommand> cmds;
+    CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) ==
+          Status::InvalidLength);
+}
+
+RTSC_TEST(surface_rejects_unassigned_command_type_0x0003) {
+    // [MS-RDPBCGR] 2.2.9.2.1 assigns 0x0001/0x0004/0x0006 only; 0x0003 is an
+    // unassigned hole (0x0002 is likewise unassigned, see above).
+    const std::vector<uint8_t> buf = {0x03, 0x00, 0x00, 0x00};
+    std::vector<SurfaceCommand> cmds;
+    CHECK(ParseSurfaceCommands(buf.data(), buf.size(), cmds) ==
+          Status::InvalidLength);
+}
+
+RTSC_TEST(surface_stream_surface_bits_is_0x0006) {
+    // [MS-RDPBCGR] 2.2.9.2.1: CMDTYPE_STREAM_SURFACE_BITS = 0x0006 (NOT 0x0003).
+    // The body is the same destLeft/Top/Right/Bottom + TS_BITMAP_DATA_EX.
+    ByteWriter w;
+    w.u16le(kStreamSurfaceBits);
+    w.u16le(0);
+    w.u16le(0);
+    w.u16le(1);
+    w.u16le(1);
+    const auto bitmap =
+        ExtendedBitmap(32, 0x00, 0x00, 1, 1, {0x11, 0x22, 0x33, 0xFF});
+    w.bytes(bitmap.data(), bitmap.size());
+    const auto buf = w.take();
+
+    std::vector<SurfaceCommand> cmds;
+    const Status st = ParseSurfaceCommands(buf.data(), buf.size(), cmds);
+    CHECK(st == Status::Ok);
+    if (st != Status::Ok) return;
+    CHECK_EQ(cmds.size(), static_cast<size_t>(1));
+    CHECK_EQ(cmds[0].cmd_type, static_cast<uint16_t>(0x0006));
+    CHECK_EQ(cmds[0].data.size(), bitmap.size());
 }
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
@@ -24,6 +25,10 @@
 #ifdef CreateWindow
 #undef CreateWindow
 #endif
+
+namespace rtsc::clipboard {
+class Clipboard;
+}  // namespace rtsc::clipboard
 
 namespace rtsc::ui {
 
@@ -58,6 +63,19 @@ inline const char* ZoomPresetLabel(int index) {
     return kLabels[index];
 }
 
+// The zoom label for the View menu's "缩放" submenu title. Unlike the
+// preset tick marks, this reflects the actual state: an exact percentage for
+// a preset or wheel-zoomed zoom, and "fit" while fit mode is active. It must
+// agree with ZoomStatusText so the menu and the window title never drift.
+// Lives in the ui layer (not rtsc::client) so the window can label its menu
+// without linking the client library.
+inline std::string ZoomMenuText(double zoom, bool fit) {
+    if (fit) return "fit";
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.0f%%", zoom * 100.0);
+    return std::string(buf);
+}
+
 // The preset nearest to `zoom`, or -1 when the zoom is not on a preset (a
 // wheel-driven value, or fit mode). Used to tick the menu item that matches
 // the current zoom.
@@ -84,10 +102,10 @@ constexpr uint8_t kCmdToggleSmartCard = 18;
 // Ctrl+Alt+End so the protocol layer can send EncodeCtrlAltDel(). There is no
 // binary evidence for mstsc's Ctrl+Alt+End mapping (docs/spec/input-evidence.md
 // lists it as still unverified).
+// Send a Ctrl+Alt+Del to the remote session. The window backend raises this for
+// the Ctrl+Alt+End chord on Windows (mstsc's documented SAS shortcut); the
+// protocol layer encodes it as a dedicated PDU, never as forwarded input.
 constexpr uint8_t kCmdSendCtrlAltDel = 19;
-// Toggle where the Windows key is applied (see WinKeyMode). The window backend
-// only forwards the Windows key while the mode asks for it.
-constexpr uint8_t kCmdToggleWinKeyRemote = 20;
 constexpr uint8_t kCmdHelp = 21;
 // Pause/Break. A bare 0x45 is NumLock's scancode, not Pause: the protocol layer
 // must send EncodePauseKey()'s CTRL(EXTENDED1) + NUMLOCK sequence instead.
@@ -98,6 +116,15 @@ constexpr uint8_t kCmdSaveScreenshot = 23;
 // Save the current connection settings as an .rdp file. The front-end supplies
 // the path and writes the file.
 constexpr uint8_t kCmdSaveConnectionFile = 24;
+// Cycle the Windows-key routing local -> remote -> fullscreen-only. The item is
+// a state cycle (mstsc's "Apply Windows key combinations" has the same three
+// choices), so the command raises and the front-end owns the next mode.
+constexpr uint8_t kCmdCycleWinKey = 25;
+// Disconnect the session: the front-end closes every window of the session.
+// Raised by the "连接>断开" menu so one monitor window tearing down the
+// connection closes all of them (menu "断开" = end the session, not "close one
+// view").
+constexpr uint8_t kCmdDisconnect = 26;
 
 namespace detail {
 // Compile-time guard: every client-side command id must be distinct. A
@@ -107,8 +134,8 @@ constexpr bool UiCommandIdsAreUnique() {
     constexpr uint8_t kSingles[] = {
         kCmdFit,          kCmdToggleSmartSizing, kCmdToggleFullscreen,
         kCmdConnectionInfo, kCmdToggleSmartCard, kCmdSendCtrlAltDel,
-        kCmdToggleWinKeyRemote, kCmdHelp, kCmdSendPause, kCmdSaveScreenshot,
-        kCmdSaveConnectionFile,
+        kCmdHelp, kCmdSendPause, kCmdSaveScreenshot,
+        kCmdSaveConnectionFile, kCmdCycleWinKey, kCmdDisconnect,
     };
     for (uint8_t id = kCmdZoomPresetFirst; id <= kCmdZoomPresetLast; ++id) {
         for (uint8_t single : kSingles) {
@@ -156,6 +183,10 @@ struct ViewMenuState {
     bool fit = false;         // smart sizing (fit to window)
     bool fullscreen = false;
     bool smart_card = true;   // smart card redirection requested
+    // Which way the Windows key is routed; reported to the menu so the item
+    // label can state the current mode instead of a bare tick. kRemote is the
+    // mstsc-compatible default (window.h ForwardWinKey).
+    WinKeyMode win_key_mode = WinKeyMode::kRemote;
 };
 
 // A normalised input event. The platform backend translates native events into
@@ -167,9 +198,14 @@ struct InputEvent {
         kMouseMove,
         kMouseButton,
         kMouseWheel,
+        // Relative pointer movement (TS_FP_POINTERX_EVENT /
+        // TS_POINTERX_EVENT). x/y carry a signed delta, not an absolute
+        // position: unlike the other mouse kinds these fields are int16.
+        kRelative,
         kClose,
         kUiCommand,  // client-side UI command (not forwarded to the server)
         kUnicode,    // one UTF-16 code unit typed as text (debug injection)
+        kSync,       // sync NumLock/CapsLock/ScrollLock toggle state ([MS-RDPBCGR] 2.2.8.1.2.1)
     };
 
     Kind kind = Kind::kNone;
@@ -182,6 +218,13 @@ struct InputEvent {
     // kMouseMove
     uint16_t x = 0;
     uint16_t y = 0;
+
+    // kRelative: signed pointer delta ([MS-RDPBCGR] 2.2.8.1.2.2.4 / .1.3.1.1.4).
+    // The fields reuse x/y, so a relative event stores its int16 deltas there
+    // and the encoder reads them back through this alias-free narrowing (the
+    // wire form is two's complement in 16 bits either way).
+    int16_t dx = 0;
+    int16_t dy = 0;
 
     // kMouseButton (button: 1 = left, 2 = right, 3 = middle, 4 = X1, 5 = X2)
     uint8_t button = 0;
@@ -199,6 +242,10 @@ struct InputEvent {
     // kUnicode: one UTF-16 code unit (TS_FP_UNICODE_KEYBOARD_EVENT). The
     // release flag is key_release, shared with kKey.
     uint16_t unicode_code = 0;
+
+    // kSync: toggle flags ([MS-RDPBCGR] 2.2.8.1.2.1). bit 0 = ScrollLock,
+    // bit 1 = NumLock, bit 2 = CapsLock.
+    uint8_t sync_flags = 0;
 };
 
 #if defined(_WIN32)
@@ -354,6 +401,13 @@ class Window {
     // without a clipboard observer (headless, X11, Wayland) keep working.
     virtual void SetClipboardChangeCallback(std::function<void()> callback) {
         (void)callback;
+    }
+
+    // Installs the platform clipboard backend the window uses to publish local
+    // clipboard content (Win32: write CF_HDROP on drag-and-drop). The default
+    // is a no-op so backends without a clipboard backend keep working.
+    virtual void SetClipboard(rtsc::clipboard::Clipboard* clipboard) {
+        (void)clipboard;
     }
 
     // The native window handle (HWND on Win32, Window on X11, ...) or nullptr.

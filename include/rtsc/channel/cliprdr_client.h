@@ -40,7 +40,8 @@ constexpr uint32_t kClientGeneralFlagsBase = kClipCapsUseLongFormatNames;
 
 // The fixed size of the Temporary Directory PDU's wszTempDir field
 // ([MS-RDPECLIP] 2.2.2.3): a 520-byte block holding a null-terminated path.
-constexpr size_t kTempDirectoryFieldSize = 520;
+constexpr size_t kTempDirectoryFieldSize =
+    rtsc::proto::kTempDirectoryFieldSize;
 
 // A single file range this client is willing to serve ([MS-RDPECLIP] treats
 // oversized requests as an error). 1 MiB keeps a large copy move bounded while
@@ -49,6 +50,12 @@ constexpr uint64_t kMaxServeRange = 1u << 20;
 
 // The default window size used by the download range loop.
 constexpr uint32_t kDefaultFileTransferWindow = 64 * 1024;
+
+// The default upper bound on one clipboard download. The payload is buffered
+// whole in memory before the callback runs, so an unbounded server-declared
+// size is a memory-exhaustion vector; 1 GiB is well above any real clipboard
+// file yet far below what would exhaust a normal session.
+constexpr uint64_t kDefaultMaxDownloadBytes = 1ull << 30;
 
 class CliprdrClient {
  public:
@@ -136,6 +143,11 @@ class CliprdrClient {
     void SetTransferTimeoutMs(uint32_t ms);
     // Bytes requested per RANGE chunk of a download. 0 restores the default.
     void SetFileTransferWindow(uint32_t bytes);
+    // Upper bound on a single download's total size, in bytes. A server that
+    // declares a larger file is failed before any RANGE request (the client
+    // accumulates the whole payload in memory, so an unbounded size is an OOM
+    // vector). 0 disables the cap; the default is 1 GiB.
+    void SetMaxDownloadBytes(uint64_t bytes);
 
     // Ends every in-flight transfer as failed. Must be called periodically with
     // a recent timestamp so transfer timeouts fire.
@@ -215,6 +227,9 @@ class CliprdrClient {
     unsigned file_contents_request_rejected() const {
         return file_contents_request_rejected_;
     }
+    // Malformed input: a channel message whose bytes do not form whole PDUs
+    // (truncated header/body or a trailing partial PDU).
+    unsigned malformed_pdu_count() const { return malformed_pdu_count_; }
     unsigned file_contents_response_sent() const {
         return file_contents_response_sent_;
     }
@@ -225,6 +240,20 @@ class CliprdrClient {
         return remote_file_list_received_;
     }
     unsigned transfer_timeout_count() const { return transfer_timeout_count_; }
+    // Remote clipboard content that could not be applied locally, so the paste
+    // still returns the PREVIOUS clipboard. Counted per Format Data Response
+    // because a silent failure here is indistinguishable from a peer that
+    // never sent anything, and the user pastes stale data believing it is new.
+    unsigned local_apply_fail_count() const { return local_apply_fail_count_; }
+    // Format Data Requests whose peer never answered. Each one means the single
+    // request slot was released by a timeout rather than a response, so the
+    // local clipboard did not follow the remote content (batch744).
+    unsigned format_request_timeout_count() const {
+        return format_request_timeout_count_;
+    }
+    unsigned max_download_rejected_count() const {
+        return max_download_rejected_count_;
+    }
     const std::vector<rtsc::proto::CliprdrFileDescriptor>& remote_file_list()
         const {
         return remote_file_list_;
@@ -306,6 +335,11 @@ class CliprdrClient {
     uint32_t client_general_flags_ = kClientGeneralFlagsBase;
     bool remote_sync_pending_ = false;
     uint32_t pending_format_ = 0;
+    // The outstanding request's format is no longer advertised by the peer.
+    // Its answer is still on the wire; Format Data Response has no format id,
+    // so the request stays registered (blocking new ones) and the answer is
+    // dropped on arrival.
+    bool pending_format_stale_ = false;
     // The local clipboard fingerprint after the last remote write: the data
     // for `last_applied_format_` and the format list. One write can fire more
     // than one WM_CLIPBOARDUPDATE, so the fingerprint recognises (and swallows)
@@ -315,6 +349,14 @@ class CliprdrClient {
     uint32_t last_applied_format_ = 0;
     std::vector<uint8_t> last_applied_data_;
     std::vector<uint32_t> last_applied_formats_;
+    // What this client advertised the last time it looked: the format set plus
+    // each advertised format's bytes, and the file-list provider gate (the
+    // GUI installs or clears it on every clipboard event). WM_CLIPBOARDUPDATE
+    // is system-wide -- any process writing the clipboard raises it -- so a bare
+    // event is not a content change; only a difference here is (batch747).
+    std::vector<uint32_t> observed_formats_;
+    std::map<uint32_t, std::vector<uint8_t>> observed_data_;
+    bool observed_file_provider_ = false;
 
     std::vector<uint32_t> remote_formats_;
     std::string temp_directory_;
@@ -338,6 +380,9 @@ class CliprdrClient {
     // slot reuse next_stream_id_ walks over 0 and any occupied id.
     struct PendingFileContents {
         uint32_t lindex = 0;
+        // Snapshot of the descriptor name at request time: a newer Format
+        // List may replace remote_file_list_ before the transfer completes.
+        std::u16string name;
         uint64_t offset = 0;
         uint64_t file_size = 0;
         bool size_pending = true;
@@ -351,6 +396,7 @@ class CliprdrClient {
     uint32_t next_stream_id_ = 0;
     uint32_t transfer_timeout_ms_ = 30000;
     uint32_t transfer_window_ = kDefaultFileTransferWindow;
+    uint64_t max_download_bytes_ = kDefaultMaxDownloadBytes;
 
     unsigned monitor_ready_count_ = 0;
     unsigned monitor_ready_received_count_ = 0;
@@ -371,10 +417,17 @@ class CliprdrClient {
     unsigned file_contents_request_sent_ = 0;
     unsigned file_contents_request_received_ = 0;
     unsigned file_contents_request_rejected_ = 0;
+    unsigned malformed_pdu_count_ = 0;
     unsigned file_contents_response_sent_ = 0;
     unsigned file_contents_response_received_ = 0;
     unsigned remote_file_list_received_ = 0;
     unsigned transfer_timeout_count_ = 0;
+    unsigned local_apply_fail_count_ = 0;
+    unsigned format_request_timeout_count_ = 0;
+    // Deadline of the outstanding Format Data Request (0 = none). A peer that
+    // never answers must not hold the single request slot forever (batch744).
+    std::chrono::steady_clock::time_point format_deadline_{};
+    unsigned max_download_rejected_count_ = 0;
 };
 
 }  // namespace rtsc::channel

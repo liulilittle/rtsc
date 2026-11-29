@@ -40,7 +40,8 @@ Status ReadTwoByteUnsigned(const uint8_t* data, size_t size, uint16_t& value,
                            size_t& consumed);
 
 // TS_SECONDARY_ORDER_4_BYTE_UNSIGNED_ENCODING ([MS-RDPEGDI] 2.2.2.2.1.2.1.4).
-// One byte when the high bit is clear, four bytes otherwise.
+// The two most significant bits of the first byte hold one less than the total
+// byte count (0..3 -> 1..4 bytes); the low six bits hold the leading value bits.
 Status ReadFourByteUnsigned(const uint8_t* data, size_t size, uint32_t& value,
                             size_t& consumed);
 
@@ -52,6 +53,10 @@ enum CacheBitmapRev2Flag : uint16_t {
     kCbr2DoNotCache = 0x10,
 };
 
+// BITMAPCACHE_WAITING_LIST_INDEX: the cacheIndex required when CBR2_DO_NOT_CACHE
+// or CBR3_DO_NOT_CACHE is set ([MS-RDPEGDI] 2.2.2.2.1.2.3 / 2.2.2.2.1.2.8).
+constexpr uint16_t kBitmapCacheWaitingListIndex = 32767;
+
 // CACHE_BITMAP_REV2_ORDER ([MS-RDPEGDI] 2.2.2.2.1.2.3).
 //
 // `extra_flags` comes from the 2-byte extraFlags of the secondary drawing order
@@ -60,6 +65,9 @@ struct CacheBitmapRev2Order {
     uint8_t cache_id = 0;         // extraFlags bits 0..2
     uint8_t bits_per_pixel_id = 0;  // extraFlags bits 3..6 (CBR2_*BPP)
     uint16_t flags = 0;           // extraFlags bits 7..15
+    // Set by the caller from the order type: Rev2 compressed (0x05) carries an
+    // interleaved-RLE stream, Rev2 uncompressed (0x04) a raw one.
+    bool compressed = false;
 
     uint32_t key1 = 0;  // present when kCbr2PersistentKeyPresent
     uint32_t key2 = 0;
@@ -79,6 +87,43 @@ struct CacheBitmapRev2Order {
     // bitsPerPixel derived from bits_per_pixel_id (CBR2_8BPP -> 8, ...).
     uint16_t bits_per_pixel() const;
 };
+
+// CACHE_BITMAP_REV3_ORDER.extraFlags flags ([MS-RDPEGDI] 2.2.2.2.1.2.8).
+enum CacheBitmapRev3Flag : uint16_t {
+    // This flag has no meaning and its value is ignored by the client.
+    kCbr3Ignorable = 0x08,
+    // Implies that the cacheIndex field MUST be ignored, and the bitmap MUST be
+    // placed in the last entry of the bitmap cache specified by cacheId.
+    kCbr3DoNotCache = 0x10,
+};
+
+// CACHE_BITMAP_REV3_ORDER ([MS-RDPEGDI] 2.2.2.2.1.2.8).
+//
+// `extra_flags` comes from the 2-byte extraFlags of the secondary drawing order
+// header; the remaining fields follow it:
+//   cacheIndex(2) + key1(4) + key2(4) + TS_BITMAP_DATA_EX.
+struct CacheBitmapRev3Order {
+    uint8_t cache_id = 0;         // extraFlags bits 0..2
+    uint8_t bits_per_pixel_id = 0;  // extraFlags bits 3..6 (CBR23_*BPP)
+    uint16_t flags = 0;           // extraFlags bits 7..15
+    uint16_t cache_index = 0;
+    uint32_t key1 = 0;
+    uint32_t key2 = 0;
+    std::vector<uint8_t> bitmap_data;  // TS_BITMAP_DATA_EX
+
+    // Decodes the order body (everything after the 6-byte secondary order
+    // header). `extra_flags` is that header's extraFlags field.
+    static Status parse(uint16_t extra_flags, const uint8_t* data, size_t size,
+                        CacheBitmapRev3Order& out);
+
+    // bitsPerPixel derived from bits_per_pixel_id (CBR23_8BPP -> 8, ...).
+    uint16_t bits_per_pixel() const;
+};
+
+// TS_BITMAP_DATA_EX fixed part ([MS-RDPBCGR] 2.2.9.2.1.1): bpp(1) + flags(1) +
+// reserved(1) + codecID(1) + width(2) + height(2) + bitmapDataLength(4) =
+// 12 bytes. Shared by the Set/Stream Surface Bits and Cache Bitmap Rev3 parsers.
+inline constexpr size_t kExtendedBitmapFixedSize = 12;
 
 // TS_ORDER_HEADER.controlFlags ([MS-RDPEGDI] 2.2.2.2.1.1.2).
 enum OrderControlFlag : uint8_t {
@@ -210,6 +255,25 @@ struct OrderBodyState {
     uint8_t scr_rop = 0;
     int scr_x_src = 0;
     int scr_y_src = 0;
+    // MemBlt / Mem3Blt: [MS-RDPEGDI] 2.2.2.2.1.1.2.9/2.10 and 2.2.2.2.1.1.1
+    // (PRIMARY_DRAWING_ORDER): an absent field reuses the last value sent for
+    // that order, and TS_DELTA_COORDINATES makes present fields deltas from it.
+    int memblt_left = 0;
+    int memblt_top = 0;
+    int memblt_width = 0;
+    int memblt_height = 0;
+    uint8_t memblt_rop = 0;
+    int memblt_x_src = 0;
+    int memblt_y_src = 0;
+    // cacheId and cacheIndex are also per-order persistent fields: the server
+    // sends a MemBlt that only carries nLeftRect (a delta) and relies on the
+    // client keeping the previous cache.
+    uint16_t memblt_cache_id = 0;
+    uint16_t memblt_cache_index = 0;
+    int mem3blt_left = 0;
+    int mem3blt_top = 0;
+    int mem3blt_width = 0;
+    int mem3blt_height = 0;
     // PatBlt
     int patblt_left = 0;
     int patblt_top = 0;
@@ -258,6 +322,63 @@ struct ScrBltOrder {
     int n_x_src = 0;
     int n_y_src = 0;
 };
+
+// MemBlt (orderType 0x0D, 9 fields): cacheId + four COORD_FIELDs + bRop +
+// nXSrc + nYSrc + cacheIndex. The bitmap cache is not populated in this
+// client, so the order is parsed and skipped; parsing keeps the order stream
+// in sync (an unknown orderType would abort the rest of the PDU).
+struct MemBltOrder {
+    uint16_t cache_id = 0;
+    int n_left = 0;
+    int n_top = 0;
+    int n_width = 0;
+    int n_height = 0;
+    uint8_t b_rop = 0;
+    int n_x_src = 0;
+    int n_y_src = 0;
+    uint16_t cache_index = 0;
+};
+
+// Parses the primaryOrderData body of a MemBlt. Absent fields reuse the last
+// value held in `state` (none are persisted yet, so the state slots are
+// reserved). Fail-closed on truncation.
+Status ParseMemBltBody(const OrderHeader& header, const uint8_t* data,
+                       size_t size, OrderBodyState& state, MemBltOrder& out,
+                       size_t& consumed);
+
+// Mem3Blt (orderType 0x0E, 16 fields): cacheId + four COORD_FIELDs + bRop +
+// nXSrc + nYSrc + BackColor + ForeColor + BrushOrgX/Y + BrushStyle +
+// BrushHatch + BrushExtra + cacheIndex. The bitmap cache is not populated in
+// this client, so the order is parsed and skipped; parsing keeps the order
+// stream in sync.
+struct Mem3BltOrder {
+    uint16_t cache_id = 0;
+    int n_left = 0;
+    int n_top = 0;
+    int n_width = 0;
+    int n_height = 0;
+    uint8_t b_rop = 0;
+    int n_x_src = 0;
+    int n_y_src = 0;
+    uint8_t back_red = 0;
+    uint8_t back_green = 0;
+    uint8_t back_blue = 0;
+    uint8_t fore_red = 0;
+    uint8_t fore_green = 0;
+    uint8_t fore_blue = 0;
+    int8_t brush_org_x = 0;
+    int8_t brush_org_y = 0;
+    uint8_t brush_style = 0;
+    uint8_t brush_hatch = 0;
+    uint8_t brush_extra[7] = {0, 0, 0, 0, 0, 0, 0};
+    uint16_t cache_index = 0;
+};
+
+// Parses the primaryOrderData body of a Mem3Blt. Absent fields reuse the last
+// value held in `state` (reserved). Fail-closed on truncation.
+Status ParseMem3BltBody(const OrderHeader& header, const uint8_t* data,
+                        size_t size, OrderBodyState& state, Mem3BltOrder& out,
+                        size_t& consumed);
 
 // Brush styles ([MS-RDPEGDI] 2.2.2.2.1.1.2.3).
 enum BrushStyle : uint8_t {

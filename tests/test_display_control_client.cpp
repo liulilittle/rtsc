@@ -227,6 +227,28 @@ RTSC_TEST(display_control_close_resets_ready) {
     CHECK(client.has_pending());
 }
 
+// A pending layout belongs to the dead channel. If OnChannelClosed kept it,
+// the next session's CAPS would trigger SendPending() and apply a stale
+// monitor arrangement chosen for the old session.
+RTSC_TEST(display_control_close_drops_pending_layout) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr,
+                            [&](const std::vector<uint8_t>& c) {
+                                cap.Add(c);
+                            });
+    DisplayControlClient client(transport);
+    CHECK(client.Start());
+    // No caps yet: the request is remembered.
+    CHECK(!client.SetMonitors({Monitor1024x768()}));
+    CHECK(client.has_pending());
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kClose, 0,
+                           client.channel_id(), {}));
+    CHECK(!client.ready());
+    CHECK(!client.has_pending());
+}
+
 // A primary monitor is anchored at (0, 0) ([MS-RDPEDISP] 2.2.2.2.1): a layout
 // that designates a primary elsewhere must never reach the wire.
 RTSC_TEST(display_control_rejects_off_origin_primary) {
@@ -316,12 +338,13 @@ RTSC_TEST(drdynvc_client_reset_clears_caps_and_channels) {
                                 cap.Add(c);
                             });
     transport.Start();
-    CHECK_EQ(transport.caps_request_count(), static_cast<unsigned>(1));
+    CHECK_EQ(transport.caps_response_count(), static_cast<unsigned>(0));
     // Capability response ([MS-RDPEDYC] 2.2.1.1.2): header 0x50, Pad, Version.
     // VERSION1 is a 4-byte PDU; VERSION2/3 carry four priority charges.
     FeedDvc(transport, {0x50, 0x00, 0x01, 0x00});
     CHECK(transport.ready());
     CHECK_EQ(transport.version(), static_cast<uint16_t>(1));
+    CHECK_EQ(transport.caps_response_count(), static_cast<unsigned>(1));
 
     const uint32_t id = transport.CreateChannel("URBDRC");
     CHECK(id != 0);
@@ -331,14 +354,61 @@ RTSC_TEST(drdynvc_client_reset_clears_caps_and_channels) {
     transport.Reset();
     CHECK(!transport.ready());
     CHECK_EQ(transport.version(), static_cast<uint16_t>(0));
-    CHECK_EQ(transport.caps_request_count(), static_cast<unsigned>(0));
+    CHECK_EQ(transport.caps_response_count(), static_cast<unsigned>(0));
     CHECK_EQ(transport.create_request_count(), static_cast<unsigned>(0));
     CHECK_EQ(transport.pending_channels(), static_cast<size_t>(0));
 
     transport.Start();
-    CHECK_EQ(transport.caps_request_count(), static_cast<unsigned>(1));
+    CHECK_EQ(transport.caps_response_count(), static_cast<unsigned>(0));
     // Channel ids restart from 1 in the new session.
     CHECK_EQ(transport.CreateChannel("URBDRC"), static_cast<uint32_t>(1));
+}
+
+RTSC_TEST(display_control_reset_clears_layout_count) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr,
+                            [&](const std::vector<uint8_t>& c) {
+                                cap.Add(c);
+                            });
+    DisplayControlClient client(transport);
+    MakeReady(transport, client, 4, 8192, 8192);
+    CHECK(client.SetMonitors({Monitor1024x768()}));
+    CHECK_EQ(client.layout_count(), static_cast<unsigned>(1));
+    client.Reset();
+    CHECK_EQ(client.layout_count(), static_cast<unsigned>(0));
+}
+// batch741: the layout counter is per-session, so the channel close must
+// restart it exactly as Reset() does. Without this an operator reading the
+// display-control line after a peer-initiated close would see the dead
+// session's layouts carried into the next one.
+RTSC_TEST(display_control_close_restarts_the_layout_counter) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr,
+                            [&](const std::vector<uint8_t>& c) {
+                                cap.Add(c);
+                            });
+    DisplayControlClient client(transport);
+    MakeReady(transport, client, 4, 8192, 8192);
+    CHECK(client.SetMonitors({Monitor1024x768()}));
+    CHECK_EQ(client.layout_count(), static_cast<unsigned>(1));
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kClose, 0,
+                           client.channel_id(), {}));
+    CHECK(!client.ready());
+    CHECK_EQ(client.layout_count(), static_cast<unsigned>(0));
+
+    // A new channel's layout then starts counting from zero again.
+    CHECK(client.Start());
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kCreate, 0,
+                           client.channel_id(), {0, 0, 0, 0}));
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           client.channel_id(),
+                           CapsPdu(4, 8192, 8192)));
+    CHECK(client.SetMonitors({Monitor1024x768()}));
+    CHECK_EQ(client.layout_count(), static_cast<unsigned>(1));
 }
 
 int main() {

@@ -19,8 +19,8 @@ Status BitmapCompressedHeader::parse(const uint8_t* data, size_t size,
 
 namespace {
 
-uint8_t Scale5(uint8_t v) { return static_cast<uint8_t>((v << 3) | (v >> 2)); }
-uint8_t Scale6(uint8_t v) { return static_cast<uint8_t>((v << 2) | (v >> 4)); }
+using rtsc::proto::Scale5;
+using rtsc::proto::Scale6;
 
 // Converts one raw pixel (bp bytes) to RGBA8888 using the bpp-specific layout.
 void PixelToRgba(const uint8_t* s, uint16_t bpp,
@@ -119,6 +119,15 @@ Status DecodeRawBitmap(const uint8_t* data, size_t size, uint16_t width,
         return Status::InvalidField;
     }
 
+    // Same decoder allocation bound as DecodeRleBitmap below: a raw stream
+    // still asks for width*height*4 RGBA bytes plus a width*height*bpp staging
+    // buffer, and both come from dimensions the PDU declares. The payload
+    // length check only proves the stream is self-consistent, never that the
+    // dimensions fit the bound, so the two decoders must agree on the limit.
+    if (static_cast<uint64_t>(width) * height > kMaxBitmapPixels) {
+        return Status::InvalidField;
+    }
+
     const size_t row_bytes = static_cast<size_t>(width) * bytes_per_pixel;
     const size_t stride = (row_bytes + 3) & ~static_cast<size_t>(3);  // 4-byte rows
     if (size < stride * height) return Status::NeedMoreData;
@@ -171,6 +180,9 @@ Status DecodeRleBitmap(const uint8_t* data, size_t size, uint16_t width,
         return Status::InvalidField;  // 32 bpp uses RDP 6.0 compression
     }
     if (bits_per_pixel == 8 && (palette == nullptr || palette->size() < 768)) {
+        return Status::InvalidField;
+    }
+    if (static_cast<uint64_t>(width) * height > kMaxBitmapPixels) {
         return Status::InvalidField;
     }
 

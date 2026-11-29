@@ -22,6 +22,27 @@ uint32_t NextClientId() {
     return sequence.fetch_add(1, std::memory_order_relaxed);
 }
 
+// [MS-RDPEFS] 2.2.1.2.1: CapabilityType MUST be one of the defined values and
+// Version MUST be valid for that type.
+bool CapabilityVersionKnown(uint16_t type, uint32_t version) {
+    switch (type) {
+        case rtsc::proto::kCapGeneralType:
+            return version == 0x00000001 ||
+                   version == rtsc::proto::kGeneralCapabilityVersion02;
+        case rtsc::proto::kCapPrinterType:
+            return version == rtsc::proto::kPrinterCapabilityVersion01;
+        case rtsc::proto::kCapPortType:
+            return version == rtsc::proto::kPortCapabilityVersion01;
+        case rtsc::proto::kCapDriveType:
+            return version == 0x00000001 ||
+                   version == rtsc::proto::kDriveCapabilityVersion02;
+        case rtsc::proto::kCapSmartcardType:
+            return version == rtsc::proto::kSmartcardCapabilityVersion01;
+        default:
+            return false;
+    }
+}
+
 }  // namespace
 
 const char* RdpdrServer::to_string(Phase p) {
@@ -150,6 +171,13 @@ void RdpdrServer::OnClientAnnounce(const std::vector<uint8_t>& message) {
         ++malformed_pdu_count_;
         return;
     }
+    // [MS-RDPEFS] 2.2.2.2: the client echoes the server-chosen client id.
+    // A reply carrying a different id answers a different session's
+    // announce; acting on it would run the handshake against the wrong peer.
+    if (reply.client_id != client_id_) {
+        ++out_of_order_count_;
+        return;
+    }
     client_announce_received_ = true;
     ++client_announce_count_;
 
@@ -182,7 +210,7 @@ void RdpdrServer::OnClientAnnounce(const std::vector<uint8_t>& message) {
 }
 
 void RdpdrServer::OnClientName(const std::vector<uint8_t>& message) {
-    if (!started_) {
+    if (!started_ || phase_ != Phase::kReady) {
         ++out_of_order_count_;
         return;
     }
@@ -191,13 +219,22 @@ void RdpdrServer::OnClientName(const std::vector<uint8_t>& message) {
         ++malformed_pdu_count_;
         return;
     }
-    client_computer_name_ = rtsc::proto::RdpdrDecodeUtf16(
-        name.computer_name.data(), name.computer_name.size());
+    if ((name.unicode_flag & 1) != 0) {
+        client_computer_name_ = rtsc::proto::RdpdrDecodeUtf16(
+            name.computer_name.data(), name.computer_name.size());
+    } else {
+        // ASCII: CodePage is 0 (validated) and code-page conversion is out of
+        // scope, so the bytes are kept verbatim up to the terminator.
+        size_t len = name.computer_name.size();
+        while (len > 0 && name.computer_name[len - 1] == 0) --len;
+        client_computer_name_.assign(
+            reinterpret_cast<const char*>(name.computer_name.data()), len);
+    }
     ++client_name_count_;
 }
 
 void RdpdrServer::OnClientCapability(const std::vector<uint8_t>& message) {
-    if (!started_) {
+    if (!started_ || phase_ != Phase::kReady) {
         ++out_of_order_count_;
         return;
     }
@@ -209,12 +246,42 @@ void RdpdrServer::OnClientCapability(const std::vector<uint8_t>& message) {
         ++malformed_pdu_count_;
         return;
     }
+    // [MS-RDPEFS] 2.2.1.2.1: every capability set must carry a defined type
+    // and a version valid for it.
+    for (const auto& set : caps.capabilities) {
+        if (!CapabilityVersionKnown(set.header.capability_type,
+                                    set.header.version)) {
+            ++malformed_pdu_count_;
+            return;
+        }
+    }
+    // [MS-RDPEFS] 2.2.2.7.1: the general capability set, when present, must
+    // carry protocol major 1, our own minor version, and reserved/masked
+    // fields within their defined sets.
+    for (const auto& set : caps.capabilities) {
+        if (set.header.capability_type != rtsc::proto::kCapGeneralType) continue;
+        rtsc::proto::RdpdrGeneralCapsSet general;
+        if (rtsc::proto::RdpdrGeneralCapsSet::parse(set.data, set.header.version,
+                                                    general) != Status::Ok) {
+            ++malformed_pdu_count_;
+            return;
+        }
+        if (general.protocol_major_version != 1 ||
+            general.protocol_minor_version != version_minor_ ||
+            general.io_code2 != 0 || general.extra_flags2 != 0 ||
+            (general.io_code1 & ~0x0000FFFFu) != 0 ||
+            (general.extended_pdu & ~0x00000007u) != 0 ||
+            (general.extra_flags1 & ~0x00000001u) != 0) {
+            ++malformed_pdu_count_;
+            return;
+        }
+    }
     client_capability_received_ = true;
     ++client_capability_count_;
 }
 
 void RdpdrServer::OnDeviceListAnnounce(const std::vector<uint8_t>& message) {
-    if (!started_) {
+    if (!started_ || phase_ != Phase::kReady) {
         ++out_of_order_count_;
         return;
     }
@@ -233,6 +300,7 @@ void RdpdrServer::OnDeviceListAnnounce(const std::vector<uint8_t>& message) {
         rtsc::proto::RdpdrDeviceReply reply;
         reply.device_id = device.device_id;
         reply.result_code = 0;  // [MS-RDPEFS] 2.2.2.1 resultCode SUCCESS
+        announced_devices_.insert(device.device_id);
         SendRaw(reply.encode());
         ++device_reply_count_;
     }
@@ -286,26 +354,33 @@ void RdpdrServer::OnDeviceIoCompletion(const std::vector<uint8_t>& body) {
 
     std::vector<uint8_t> data;
     if (completion.io_status == rtsc::proto::kStatusSuccess) {
+        bool payload_complete = true;
         switch (pending.major_function) {
             case rtsc::proto::kIrpMjCreate: {
+                // DR_CREATE_RSP = DeviceIoCompletion + FileId(4) + Information(1).
                 uint32_t file_id = 0;
                 uint8_t information = 0;
-                if (r.remaining() >= 5 && r.u32le(file_id) && r.u8(information)) {
-                    data.resize(4);
-                    data[0] = static_cast<uint8_t>(file_id & 0xFF);
-                    data[1] = static_cast<uint8_t>((file_id >> 8) & 0xFF);
-                    data[2] = static_cast<uint8_t>((file_id >> 16) & 0xFF);
-                    data[3] = static_cast<uint8_t>((file_id >> 24) & 0xFF);
+                if (r.remaining() < 5 || !r.u32le(file_id) ||
+                    !r.u8(information)) {
+                    payload_complete = false;
+                    break;
                 }
-                (void)information;
+                data.resize(4);
+                data[0] = static_cast<uint8_t>(file_id & 0xFF);
+                data[1] = static_cast<uint8_t>((file_id >> 8) & 0xFF);
+                data[2] = static_cast<uint8_t>((file_id >> 16) & 0xFF);
+                data[3] = static_cast<uint8_t>((file_id >> 24) & 0xFF);
                 break;
             }
             case rtsc::proto::kIrpMjRead:
             case rtsc::proto::kIrpMjDirectoryControl: {
+                // DR_READ_RSP = DeviceIoCompletion + Length(4) + Data.
                 uint32_t length = 0;
-                if (r.u32le(length) && r.remaining() >= length) {
-                    data.assign(r.cursor(), r.cursor() + length);
+                if (!r.u32le(length) || r.remaining() < length) {
+                    payload_complete = false;
+                    break;
                 }
+                data.assign(r.cursor(), r.cursor() + length);
                 break;
             }
             case rtsc::proto::kIrpMjWrite:
@@ -313,6 +388,12 @@ void RdpdrServer::OnDeviceIoCompletion(const std::vector<uint8_t>& body) {
             default:
                 // Write / Close carry no payload that the callback consumes.
                 break;
+        }
+        // A success completion with a truncated typed payload is malformed:
+        // count it and drop it instead of dispatching a fake success.
+        if (!payload_complete) {
+            ++malformed_pdu_count_;
+            return;
         }
     }
     pending.deadline = {};
@@ -349,6 +430,12 @@ uint32_t RdpdrServer::SubmitIrp(uint32_t device_id, uint32_t file_id,
                                 const std::vector<uint8_t>& tail,
                                 IrpCallback cb) {
     if (phase_ != Phase::kReady) return 0;
+    // [MS-RDPEFS] 2.2.2.9: device ids come from the client's announce. An I/O
+    // request for a device the client never announced is bogus; 0 is reserved.
+    if (device_id == 0 ||
+        announced_devices_.find(device_id) == announced_devices_.end()) {
+        return 0;
+    }
     if (outstanding_.size() >= kMaxOutstanding) return 0;
 
     uint32_t completion_id = next_completion_id_++;
@@ -467,7 +554,13 @@ std::vector<uint8_t> RdpdrServer::BuildServerCapabilities() const {
     general_body.os_version = 0;
     general_body.protocol_major_version = version_major_;
     general_body.protocol_minor_version = version_minor_;
-    general_body.io_code1 = 0;
+    // Advertise exactly the IRP_MJ_* requests this server issues
+    // ([MS-RDPEFS] 2.2.2.7.1: a set bit allows the corresponding I/O).
+    general_body.io_code1 = (1u << rtsc::proto::kIrpMjCreate) |
+                             (1u << rtsc::proto::kIrpMjClose) |
+                             (1u << rtsc::proto::kIrpMjRead) |
+                             (1u << rtsc::proto::kIrpMjWrite) |
+                             (1u << rtsc::proto::kIrpMjDirectoryControl);
     general_body.io_code2 = 0;
     general_body.extended_pdu = rtsc::proto::kRdpdrUserLoggedonPdu;
     general_body.extra_flags1 = 0;

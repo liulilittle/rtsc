@@ -10,6 +10,7 @@
 #include "rtsc/proto/input.h"
 #include "rtsc/proto/mcs.h"
 #include "rtsc/proto/output.h"
+#include "rtsc/proto/share.h"
 
 namespace rtsc::client {
 
@@ -57,8 +58,75 @@ uint16_t Client::StartRailChannel(uint32_t build_number, uint32_t client_flags) 
     rail_channel_id_ = id;
     driver_.SetChannelHandler(
         id, [this](const uint8_t* data, size_t size) { rail_.OnChannelData(data, size); });
+    // [MS-RDPERP] 2.2.2.4.1: SPI_SETWORKAREA carries "the portion of the screen
+    // not obscured by the system taskbar", which the server uses to place a
+    // maximized RemoteApp window. It defaulted to (0,0,0,0) -- an empty work
+    // area -- because no front-end ever called set_work_area(); the granted
+    // desktop size is the only value this class knows and a sane default. An
+    // explicit set_work_area() from the front-end still wins.
+    if (!rail_.work_area_explicit()) {
+        rail_.set_work_area(static_cast<int16_t>(driver_.desktop_width()),
+                            static_cast<int16_t>(driver_.desktop_height()));
+        rail_.clear_work_area_explicit();
+    }
     rail_.Start(build_number, client_flags);
     return id;
+}
+
+channel::RdpeiClient& Client::InstallAudioInput(
+    channel::IAudioCaptureDevice* device, channel::IRdpeiDataSink* sink,
+    const std::string& channel_name) {
+    // Reinstalling replaces the previous handler rather than layering a second
+    // one on the same static channel: two handlers would both answer the caps
+    // request and leave two AUDIO_INPUT channels open.
+    if (audio_input_transport_ != nullptr && audio_input_channel_id_ != 0) {
+        driver_.SetChannelHandler(audio_input_channel_id_, nullptr);
+    }
+    audio_input_transport_ = std::make_unique<channel::DrdynvcClient>(
+        nullptr, [this](const std::vector<uint8_t>& m) {
+            if (audio_input_channel_id_ != 0 && channel_send_) {
+                channel_send_(audio_input_channel_id_, m);
+            }
+        });
+    auto handler = std::make_unique<channel::RdpeiClient>(
+        audio_input_transport_.get(), device, sink);
+    audio_input_transport_->AddListener(handler.get());
+    channel::RdpeiClient& ref = *handler;
+    audio_input_ = std::move(handler);
+    const uint16_t id = driver_.ChannelIdForName(channel_name);
+    audio_input_channel_id_ = id;
+    audio_input_attached_ = false;
+    if (id != 0) {
+        driver_.SetChannelHandler(
+            id, [this](const uint8_t* data, size_t size) {
+                if (audio_input_transport_ != nullptr) {
+                    audio_input_transport_->OnChannelData(data, size);
+                }
+            });
+    }
+    return ref;
+}
+
+bool Client::StartAudioInput(uint32_t build_number, uint32_t options) {
+    (void)build_number;
+    (void)options;
+    // Fail closed: without a resolved static channel id or a sender the feature
+    // cannot work, and staying silent would look like a muted microphone.
+    if (audio_input_ == nullptr || audio_input_transport_ == nullptr ||
+        audio_input_channel_id_ == 0 || !channel_send_) {
+        return false;
+    }
+    audio_input_->Start();
+    audio_input_attached_ = true;
+    return true;
+}
+
+void Client::PumpAudioInput() {
+    // RdpeiClient::Poll() itself emits only while the server opened a stream
+    // (phase kStreaming), so an unattached handler streams nothing; checking
+    // attachment here as well would be a second gate for the same condition.
+    if (audio_input_ == nullptr) return;
+    audio_input_->Poll();
 }
 
 void Client::NoteFrame() {
@@ -117,25 +185,132 @@ void Client::OnSessionPdu(const std::vector<uint8_t>& pdu) {
 
     // Fast-path PDUs start with a byte whose low two bits are the action.
     if ((pdu[0] & 0x03) == 0x00) {
+        // The fast-path length may be a two-byte form (bit7 of the length byte
+        // set), so the PDU's real extent has to be derived before parsing.
+        proto::FastPathLength len;
+        std::vector<uint8_t> framed = pdu;
+        if (proto::FastPathLength::parse(pdu.data() + 1, pdu.size() - 1, len) ==
+                proto::Status::Ok &&
+            len.value <= pdu.size()) {
+            framed.resize(len.value);
+        }
         proto::FastPathOutputPdu fp;
-        if (proto::FastPathOutputPdu::parse(pdu.data(), pdu.size(), fp) ==
+        if (proto::FastPathOutputPdu::parse(framed.data(), framed.size(), fp) ==
             proto::Status::Ok) {
-            graphics_.ApplyFastPathOutput(fp);
+            ++fastpath_pdu_count_;
+            // A fragmented update (FIRST/NEXT/LAST) must be reassembled before
+            // it is dispatched ([MS-RDPEGR] 2.2.9.1.2.1 / 2.2.7.2.6): the
+            // fragments are parts of one update, not updates of their own.
+            proto::FastPathOutputPdu completed;
+            const auto r = fastpath_reassembler_.Feed(fp, completed);
+            if (r == proto::FastPathReassembler::Result::kComplete) {
+                ++fastpath_update_count_;
+                graphics_applied_ops_ += static_cast<uint64_t>(
+                    graphics_.ApplyFastPathOutput(completed));
+            } else if (r == proto::FastPathReassembler::Result::kError) {
+                // batch455: a rejected fragment sequence is a desync signal,
+                // not silence (see fastpath_reassembly_fail_count()).
+                ++fastpath_reassembly_fail_count_;
+            }
+        } else {
+            // batch455: a fast-path PDU that parsed as an action but failed to
+            // decode its body means the stream is malformed.
+            ++fastpath_parse_fail_count_;
         }
         return;
     }
 
     // Slow-path: TPKT / X.224 / MCS / share data header.
     proto::McsSendData sd;
-    if (proto::McsSendData::parse(pdu.data(), pdu.size(), sd) !=
+    if (proto::McsSendData::parse_indication(pdu.data(), pdu.size(), sd) !=
         proto::Status::Ok) {
+        ++slowpath_parse_fail_count_;  // batch455
         return;
     }
+    // [MS-RDPBCGR] 2.2.8.1.1.1.1: totalLength == 0x8000 marks a T.128 FlowPDU,
+    // which MUST be ignored rather than counted as a malformed graphics PDU.
+    {
+        proto::ShareControlHeader ctrl;
+        if (proto::ShareControlHeader::parse(sd.user_data.data(),
+                                         sd.user_data.size(),
+                                         ctrl) == proto::Status::Ok &&
+            ctrl.is_flow_pdu()) {
+            return;
+        }
+    }
+    ++slowpath_pdu_count_;
     proto::SlowPathGraphicsUpdate upd;
     const proto::Status pst = proto::SlowPathGraphicsUpdate::parse(
         sd.user_data.data(), sd.user_data.size(), upd);
     if (pst == proto::Status::Ok) {
-        graphics_.ApplySlowPathUpdate(upd);
+        ++slowpath_update_count_;
+        graphics_applied_ops_ +=
+            static_cast<uint64_t>(graphics_.ApplySlowPathUpdate(upd));
+    } else {
+        // batch456/457 triage: separate "a known non-graphics share PDU" from
+        // genuinely malformed bytes. The real-machine sample turned out to be a
+        // kSetErrorInfo share DATA PDU (pdu_type2=0x2F) -- its share-control type
+        // IS kData, so checking only ctrl.type was too narrow. Any well-formed
+        // ShareDataHeader whose pdu_type2 is not kUpdate is a known
+        // non-graphics PDU; both are rejected, but only malformed bytes signal a
+        // desynchronised stream.
+        proto::ShareControlHeader ctrl;
+        proto::ShareDataHeader data_hdr;
+        const bool ctrl_ok = proto::ShareControlHeader::parse(
+                                 sd.user_data.data(), sd.user_data.size(),
+                                 ctrl) == proto::Status::Ok;
+        const bool data_ok = proto::ShareDataHeader::parse(
+                                 sd.user_data.data(), sd.user_data.size(),
+                                 data_hdr) == proto::Status::Ok;
+        if (ctrl_ok && ctrl.type == proto::SharePduType::kData &&
+            data_ok && !data_hdr.control.is_flow_pdu() &&
+            data_hdr.control.total_length == sd.user_data.size() &&
+            // [MS-RDPBCGR] 3.2.5.2: the compression usage information in the
+            // share data header MUST be examined, and compressed data MUST be
+            // decompressed before it is processed. The client has no bulk
+            // decompression on this path, so a layout declared compressed is
+            // ignored rather than parsed from the compressed stream (which
+            // would install a layout built out of compressed bytes).
+            (data_hdr.compressed_type & proto::kPacketCompressed) == 0 &&
+            data_hdr.pdu_type2 == proto::ShareDataPduType::kMonitorLayout) {
+            // [MS-RDPEBCGR] 2.2.12.1 / 3.2.5.12.1: the optional Monitor Layout
+            // PDU carries the session monitor layout, and the multi-surface
+            // pipeline is built from it. Before this branch the PDU fell into
+            // the non-graphics bucket below and was dropped, so the pipeline
+            // stayed single-surface for the whole session; a
+            // Deactivation-Reactivation ([MS-RDPBCGR] 1.3.1.3) that re-ran the
+            // Capability Exchange then left the previous session's monitor
+            // surfaces in place. An unrepresentable layout is ignored by
+            // set_monitor_layout() itself, which restores the single-surface
+            // path.
+            proto::MonitorLayoutPdu layout;
+            if (proto::MonitorLayoutPdu::parse_body(
+                    sd.user_data.data() + proto::ShareDataHeader::kSize,
+                    sd.user_data.size() - proto::ShareDataHeader::kSize,
+                    layout) == proto::Status::Ok) {
+                graphics_.set_monitor_layout(layout.monitors);
+            }
+            return;
+        }
+        if ((ctrl_ok && ctrl.type != proto::SharePduType::kData) ||
+            (data_ok && data_hdr.pdu_type2 != proto::ShareDataPduType::kUpdate)) {
+            ++slowpath_nongraphics_count_;
+        } else {
+            ++slowpath_parse_fail_count_;
+            // batch457: capture the first rejected PDU's raw MCS user_data so a
+            // totalLength mismatch can be told apart from an MCS segmentation
+            // fragment. Bounded, and only the first sample is kept.
+            if (slowpath_rejected_pdu_dump_.empty()) {
+                const size_t take = (std::min)(sd.user_data.size(),
+                                               kMaxRejectedPduDumpBytes);
+                slowpath_rejected_pdu_dump_.assign(sd.user_data.begin(),
+                                                   sd.user_data.begin() +
+                                                       static_cast<std::ptrdiff_t>(take));
+            }
+            if (rejected_pdu_sink_) {
+                rejected_pdu_sink_(sd.user_data);
+            }
+        }
     }
 }
 
@@ -204,7 +379,45 @@ bool Client::Reconnect(net::Transport& transport, std::string& error) {
                       logon.auto_reconnect_random.end());
     }
     driver_.ResetForReconnect(std::move(cookie));
+    ResetForReconnect();
     return Connect(transport, error);
+}
+
+void Client::ResetForReconnect() {
+    // An in-progress fragment sequence belongs to the dropped session; keeping
+    // it would prepend stale bytes to the first update of the new one.
+    fastpath_reassembler_.Reset();
+    // The rejected-PDU dump keeps only the first sample (the capture is gated on
+    // it being empty). Across a reconnect that "first" must become the NEW
+    // session's first: otherwise the old session's bytes hide every later
+    // malformed PDU, and the diagnostic stops describing the live session.
+    slowpath_rejected_pdu_dump_.clear();
+    // batch469: pointer state is session-scoped too -- a cached-pointer PDU in
+    // the new session must not resurrect the previous session's cursor shape.
+    graphics_.ResetPointerState();
+    // batch655: the primary-order parser state (orderType, bounds, per-order
+    // delta/base fields) and the brush cache are session-scoped too.
+    graphics_.ResetOrderState();
+    // The multi-monitor layout is session-scoped too ([MS-RDPBCGR] 2.2.12.1 is
+    // sent by the server as part of the session it describes). A reconnect
+    // reuses the pipeline, so a new session that never sends its own Monitor
+    // Layout PDU would otherwise be painted onto the previous session's virtual
+    // desktop and per-monitor surfaces. An empty layout restores the documented
+    // single-surface path (origin (0,0), no monitor surfaces).
+    graphics_.set_monitor_layout({});
+    // The RDPGFX session state belongs to this Client too: this pipeline paints
+    // the surfaces a server creates by surfaceId, and the ClearCodec counter
+    // follows the session's stream. The front-end resets the channel client, not
+    // the pipeline, so without this the new session draws onto the old surfaces
+    // and rejects its first ClearCodec stream.
+    graphics_.ResetRdpGfxSessionState();
+    // batch473: an outstanding input write belongs to the dropped session. If
+    // has_input_pending_ survived, the first inbound byte of the NEW session
+    // would be scored as closing the OLD round-trip, producing a bogus RTT that
+    // spans the disconnect ([MS-RDPBCGR] 5.3.8.2 measures a single request).
+    has_input_pending_ = false;
+    has_rtt_ = false;
+    rtt_ms_ = 0.0;
 }
 
 bool Client::Pump(net::Transport& transport, std::string& error) {
@@ -248,11 +461,120 @@ bool Client::Pump(net::Transport& transport, std::string& error) {
     return true;
 }
 
+std::vector<uint8_t> Client::EncodeSlowPathInput(const ui::InputEvent& ev) const {
+    // batch453: the return value is a complete TS_INPUT_PDU_DATA, not one bare
+    // event. The wheel path needs multiple events (one per rotation chunk), so
+    // the old single-event shape could not carry them at all.
+    auto wrap = [](const std::vector<std::vector<uint8_t>>& events) {
+        return proto::EncodeSlowPathInputPdu(events);
+    };
+    switch (ev.kind) {
+        case ui::InputEvent::Kind::kKey:
+            return wrap({proto::EncodeSlowPathKeyboardEvent(
+                ev.scancode, ev.key_release, ev.key_extended,
+                /*extended1=*/false)});
+        case ui::InputEvent::Kind::kUnicode:
+            // [MS-RDPBCGR] 2.2.7.1.6: INPUT_FLAG_UNICODE advertises the server's
+            // support for Unicode Keyboard Event notifications; a server without
+            // it decodes scancodes only, so this event would arrive as an unknown
+            // event code and the character would be lost silently.
+            if (!driver_.server_supports_unicode()) {
+                ++dropped_unicode_event_count_;
+                return {};
+            }
+            return wrap({proto::EncodeSlowPathUnicodeEvent(ev.unicode_code,
+                                                           ev.key_release)});
+        case ui::InputEvent::Kind::kMouseMove:
+            return wrap({proto::EncodeSlowPathPointerEvent(proto::kPtrMove, ev.x,
+                                                          ev.y, false)});
+        case ui::InputEvent::Kind::kRelative:
+            // Same gate as the fast-path branch: without INPUT_FLAG_MOUSE_RELATIVE
+            // the server reads this body as an absolute position.
+            if (!driver_.server_supports_relative_mouse()) {
+                ++dropped_relative_mouse_count_;
+                return {};
+            }
+            // TS_POINTERX_EVENT with relative deltas (messageType 0x8004).
+            return wrap({proto::EncodeSlowPathRelativeMouseEvent(
+                proto::kPtrMove, ev.dx, ev.dy)});
+        case ui::InputEvent::Kind::kMouseButton: {
+            uint16_t flags = 0;
+            if (ev.button == 1) flags |= proto::kPtrButton1;
+            if (ev.button == 2) flags |= proto::kPtrButton2;
+            if (ev.button == 3) flags |= proto::kPtrButton3;
+            const bool extended = (ev.button == 4 || ev.button == 5);
+            if (extended && !driver_.server_supports_mousex()) {
+                // [MS-RDPBCGR] 2.2.8.1.1.3.1.1.4 / 2.2.7.1.6: X1/X2 exist only
+                // in the Extended Mouse Event, and support for it is advertised
+                // by INPUT_FLAG_MOUSEX. A server without that flag cannot decode
+                // them at all, so the event must be dropped (counted, not silent)
+                // rather than sent as a plain POINTER event -- a plain event
+                // carries no X bits and would be read as a bare click at (x,y).
+                ++dropped_extended_button_count_;
+                return {};
+            }
+            if (ev.button == 4) flags |= proto::kPtrXButton1;
+            if (ev.button == 5) flags |= proto::kPtrXButton2;
+            if (ev.button_down) flags |= proto::kPtrDown;
+            return wrap({proto::EncodeSlowPathPointerEvent(flags, ev.x, ev.y,
+                                                           extended)});
+        }
+        case ui::InputEvent::Kind::kMouseWheel: {
+            // Same rotation splitting as the fast path (batch453): one slow-path
+            // event carries at most 255 of the 9-bit two's-complement field. The
+            // old code sent only `units & mask`, which for 3 notches wrote 104
+            // instead of 360 -- a silent truncation to ~0.87 notch with no chunk
+            // and no counter. Every chunk is emitted largest magnitude first in
+            // ONE PDU; the dropped-unit counter matches the fast path.
+            const int64_t units =
+                static_cast<int64_t>(ev.wheel_delta) * kWheelUnitsPerNotch;
+            const int64_t magnitude = units < 0 ? -units : units;
+            int64_t chunks = magnitude / kWheelStep;
+            if (magnitude % kWheelStep != 0) ++chunks;
+            if (chunks == 0) chunks = 1;  // a zero delta stays one no-op event
+            if (chunks > kMaxWheelChunksPerEvent) {
+                // Count the rotation units that never reach the server, exactly
+                // as the fast path does, so a hostile delta cannot rotate for free.
+                const int64_t emitted =
+                    kMaxWheelChunksPerEvent * kWheelStep;
+                dropped_wheel_units_count_ +=
+                    static_cast<size_t>(magnitude - emitted);
+                chunks = kMaxWheelChunksPerEvent;
+            }
+            std::vector<std::vector<uint8_t>> events;
+            events.reserve(static_cast<size_t>(chunks));
+            int64_t remaining = magnitude;
+            for (int64_t i = 0; i < chunks; ++i) {
+                const int64_t part =
+                    remaining < kWheelStep ? remaining : kWheelStep;
+                remaining -= part;
+                const int64_t rotation = units < 0 ? -part : part;
+                uint16_t flags =
+                    (ev.horizontal ? proto::kPtrHwheel : proto::kPtrWheel) |
+                    static_cast<uint16_t>(rotation &
+                                          proto::kPtrWheelRotationMask);
+                events.push_back(
+                    proto::EncodeSlowPathPointerEvent(flags, ev.x, ev.y,
+                                                      false));
+            }
+            return wrap(events);
+        }
+        case ui::InputEvent::Kind::kSync:
+            return wrap({proto::EncodeSlowPathSyncEvent(ev.sync_flags)});
+        case ui::InputEvent::Kind::kClose:
+        case ui::InputEvent::Kind::kNone:
+        case ui::InputEvent::Kind::kUiCommand:
+        default:
+            return {};
+    }
+}
+
 std::vector<uint8_t> Client::EncodeInput(const ui::InputEvent& ev) const {
     using proto::EncodeFastPathInputPdu;
     using proto::EncodeKeyboardEvent;
     using proto::EncodeMouseEvent;
     using proto::EncodeRelativeMouseEvent;
+    using proto::EncodeSlowPathRelativeMouseEvent;
     using proto::EncodeSyncEvent;
 
     switch (ev.kind) {
@@ -265,11 +587,32 @@ std::vector<uint8_t> Client::EncodeInput(const ui::InputEvent& ev) const {
             // server maps the code point through the session keyboard layout,
             // so this is the only way to type a character the client's own
             // layout has no scancode for. One event per UTF-16 code unit.
+            // Same capability gate as the slow-path branch: [MS-RDPBCGR]
+            // 2.2.7.1.6 ties this event to INPUT_FLAG_UNICODE, and a server
+            // without it decodes only scancodes.
+            if (!driver_.server_supports_unicode()) {
+                ++dropped_unicode_event_count_;
+                return {};
+            }
             return EncodeFastPathInputPdu(
                 {proto::EncodeUnicodeEvent(ev.unicode_code, ev.key_release)});
         case ui::InputEvent::Kind::kMouseMove:
             return EncodeFastPathInputPdu(
                 {EncodeMouseEvent(proto::kPtrMove, ev.x, ev.y)});
+        case ui::InputEvent::Kind::kRelative:
+            // [MS-RDPBCGR] 2.2.8.1.1.3.1.1.4: a relative pointer event is only
+            // legal when the server advertised INPUT_FLAG_MOUSE_RELATIVE; the
+            // body layout is otherwise indistinguishable from an absolute
+            // position, so sending it would move the remote cursor to (dx,dy).
+            // Dropping is correct (the flag is per-session capability
+            // negotiation, not a protocol violation) but must not be silent.
+            if (!driver_.server_supports_relative_mouse()) {
+                ++dropped_relative_mouse_count_;
+                return {};
+            }
+            // TS_FP_RELPOINTER_EVENT (eventCode 5): signed deltas, no position.
+            return EncodeFastPathInputPdu({EncodeRelativeMouseEvent(
+                proto::kPtrMove, ev.dx, ev.dy)});
         case ui::InputEvent::Kind::kMouseButton: {
             uint16_t flags = 0;
             if (ev.button == 1) flags |= proto::kPtrButton1;
@@ -281,6 +624,15 @@ std::vector<uint8_t> Client::EncodeInput(const ui::InputEvent& ev) const {
             // plain POINTER event, where they are the left/right buttons; using
             // them on X events aliased X1 on the left button on the server.
             const bool extended = (ev.button == 4 || ev.button == 5);
+            // [MS-RDPBCGR] 2.2.7.1.6 / 2.2.8.1.1.3.1.1.4: Extended Mouse Events
+            // require INPUT_FLAG_MOUSEX. Without it the server has no way to
+            // decode an X event; sending a plain POINTER event instead would lose
+            // the button entirely (it has no X bits), so the event is dropped and
+            // counted -- same treatment as the horizontal wheel below.
+            if (extended && !driver_.server_supports_mousex()) {
+                ++dropped_extended_button_count_;
+                return {};
+            }
             if (ev.button == 4) flags |= proto::kPtrXButton1;
             if (ev.button == 5) flags |= proto::kPtrXButton2;
             if (ev.button_down) flags |= proto::kPtrDown;
@@ -351,6 +703,11 @@ std::vector<uint8_t> Client::EncodeInput(const ui::InputEvent& ev) const {
         }
         case ui::InputEvent::Kind::kClose:
         case ui::InputEvent::Kind::kNone:
+            return {};
+        case ui::InputEvent::Kind::kSync:
+            // TS_FP_SYNC_KEYBOARD_EVENT ([MS-RDPBCGR] 2.2.8.1.2.1): the server
+            // needs the current NumLock/CapsLock/ScrollLock state after a toggle.
+            return EncodeFastPathInputPdu({EncodeSyncEvent(ev.sync_flags)});
         default:
             return {};
     }
@@ -358,6 +715,14 @@ std::vector<uint8_t> Client::EncodeInput(const ui::InputEvent& ev) const {
 
 std::vector<uint8_t> Client::EncodeCtrlAltDel() const {
     return proto::EncodeFastPathInputPdu(proto::EncodeCtrlAltDel());
+}
+
+std::vector<uint8_t> Client::EncodeSlowPathCtrlAltDel() const {
+    return proto::EncodeSlowPathInputPdu(proto::EncodeSlowPathCtrlAltDel());
+}
+
+std::vector<uint8_t> Client::EncodeSlowPathPauseKey() const {
+    return proto::EncodeSlowPathInputPdu(proto::EncodeSlowPathPauseKey());
 }
 
 bool Client::SendPdu(net::Transport& transport,
@@ -377,7 +742,27 @@ bool Client::SendPdu(net::Transport& transport,
 
 bool Client::SendInput(net::Transport& transport, const ui::InputEvent& ev,
                        std::string& error, bool* encoded) {
-    const std::vector<uint8_t> pdu = EncodeInput(ev);
+    // EncodeInput applies the event-level gates first (an unsupported
+    // horizontal wheel is dropped there); only a non-empty result then picks
+    // the framing: fast-path when the server advertised it, slow-path otherwise
+    // ([MS-RDPBCGR] 2.2.7.1.4).
+    //
+    // batch452: the slow-path branch must wrap the single TS_INPUT_EVENT in a
+    // complete TS_INPUT_PDU_DATA (numEvents(2) + pad2Octets(2)). Sending the
+    // bare event made the server read numEvents from the eventHeader/type pair
+    // (0x0000 for kScancode), so every slow-path key/click was silently ignored.
+    // EncodeCtrlAltDel / SendPauseKey already used EncodeSlowPathInputPdu; this
+    // path was the one that missed the framing.
+    const std::vector<uint8_t> fast = EncodeInput(ev);
+    if (fast.empty()) {
+        if (encoded != nullptr) *encoded = false;
+        return true;  // deliberately dropped, not a transport failure
+    }
+    std::vector<uint8_t> slow_wire;
+    const std::vector<uint8_t>& pdu =
+        driver_.server_supports_fastpath_input()
+            ? fast
+            : (slow_wire = EncodeSlowPathInput(ev));
     if (encoded != nullptr) *encoded = !pdu.empty();
     return SendPdu(transport, pdu, error);
 }
@@ -387,21 +772,54 @@ bool Client::SendChannelPdu(net::Transport& transport, uint16_t channel_id,
                             std::string& error) {
     if (pdu.empty()) return true;
     const auto wire = driver_.SendChannelPdu(channel_id, pdu);
-    if (wire.empty()) return true;
+    if (wire.empty()) {
+        // The PDU was dropped before reaching the transport. Distinguishing
+        // "user channel not joined" from "security layer not ready" requires
+        // the driver's user_channel_id, so a zero here after active means the
+        // attach-user exchange never completed and every static virtual
+        // channel PDU is silently lost.
+        ++channel_wire_empty_count_;
+        return true;
+    }
     if (!transport.Write(wire.data(), wire.size())) {
+        ++channel_write_failed_count_;
         error = "channel write failed";
         return false;
     }
+    ++channel_write_ok_count_;
     return true;
 }
 
 bool Client::SendCtrlAltDel(net::Transport& transport, std::string& error) {
-    return SendPdu(transport, EncodeCtrlAltDel(), error);
+    // [MS-RDPBCGR] 2.2.7.1.4: the SAS is ordinary scancode input, so the same
+    // framing gate as SendInput applies.
+    const auto pdu = driver_.server_supports_fastpath_input()
+                         ? EncodeCtrlAltDel()
+                         : EncodeSlowPathCtrlAltDel();
+    return SendPdu(transport, pdu, error);
 }
 
 bool Client::SendPauseKey(net::Transport& transport, std::string& error) {
-    return SendPdu(
-        transport, proto::EncodeFastPathInputPdu(proto::EncodePauseKey()), error);
+    // Pause is a four-key scancode sequence; a server without fast-path input
+    // support expects the same events in slow-path TS_INPUT_EVENT framing.
+    const auto pdu = driver_.server_supports_fastpath_input()
+                         ? proto::EncodeFastPathInputPdu(proto::EncodePauseKey())
+                         : EncodeSlowPathPauseKey();
+    return SendPdu(transport, pdu, error);
+}
+
+bool Client::LaunchRemoteApp(const std::u16string& program,
+                             const std::u16string& working_dir,
+                             const std::u16string& arguments) {
+    if (program.empty()) return false;
+    // [MS-RDPERP] 3.3.5.1: only a server that advertised the Remote Programs
+    // capability set will act on the EXEC order. A desktop session omits it and
+    // never answers, so refuse instead of sending into silence.
+    if (!driver_.server_supports_rail()) return false;
+    // The handshake may not have arrived yet when the front-end calls this
+    // right after the channel joined; QueueLaunchRemoteApp defers until it does
+    // ([MS-RDPERP] 1.3.2.4 / 3.2.5.2.1).
+    return rail_.QueueLaunchRemoteApp(program, working_dir, arguments);
 }
 
 }  // namespace rtsc::client

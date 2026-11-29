@@ -1,4 +1,4 @@
-﻿#include <cstdint>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -784,3 +784,30 @@ RTSC_TEST(licensing_mac_depends_on_length_field) {
 }
 
 int main() { return rtsc::test::run_all("rtsc_licensing_tests"); }
+// ---- 批611: wMsgSize must not wrap ----------------------------------------
+//
+// LicensingPdu::Encode (licensing.cpp:652-653) sets wMsgSize to
+// LicensePreamble::kSize + body.size() narrowed to uint16 while still writing
+// the whole body. A body above 65531 makes wMsgSize wrap, so
+// LicensingPdu::Parse (licensing.cpp:618) rejects the frame or, worse, the
+// receiver resynchronises on an interior byte.
+// Body layout for kErrorAlert: errorCode(4) + stateTransition(4) +
+// LICENSE_BINARY_BLOB(type 2 + length 2 + data), so a body of 12 + N bytes
+// carries N bytes of errorInfo.
+RTSC_TEST(licensing_pdu_rejects_a_body_that_does_not_fit_wmsg_size) {
+    LicenseErrorMessage msg;
+    msg.error_info.assign(65520, 'a');  // body = 65532 > 65531
+    CHECK(LicensingPdu::Encode(LicenseMessageType::kErrorAlert, msg.encode())
+              .empty());
+}
+
+RTSC_TEST(licensing_pdu_accepts_the_largest_body_that_fits) {
+    LicenseErrorMessage msg;
+    msg.error_info.assign(65519, 'a');  // body = 65531 == 0xFFFF - 4
+    const auto body = msg.encode();
+    CHECK_EQ(body.size(), static_cast<size_t>(65531));
+    const auto bytes = LicensingPdu::Encode(LicenseMessageType::kErrorAlert, body);
+    CHECK(!bytes.empty());
+    LicensingPdu back;
+    CHECK(LicensingPdu::Parse(bytes.data(), bytes.size(), back) == Status::Ok);
+}

@@ -170,6 +170,42 @@ RTSC_TEST(credssp_server_challenge_flags_and_version) {
     CHECK_EQ(challenge[49], static_cast<uint8_t>(0x00));  // ProductMinorVersion
 }
 
+RTSC_TEST(credssp_server_rejects_forged_nt_proof) {
+    // [MS-NLMP] 3.3.2 / [MS-CSSP] 3.2.5.2: the server must verify
+    // NTProofStr = HMAC(ResponseKey, ServerChallenge || temp) and derive
+    // SessionBaseKey from the VERIFIED proof. Accepting any 16 bytes lets a
+    // client pick its own proof (and hence its own session key).
+    Credentials creds;
+    creds.domain = "NTDEV";
+    creds.user = "rtsc";
+    creds.password = "password";
+
+    CredsspClient client(creds, 6);
+    client.SetServerPublicKey(FixedServerKey());
+    CredsspServer server(Lookup, 6);
+    server.SetServerPublicKey(FixedServerKey());
+
+    Bytes m1, m2, m3;
+    CHECK(client.Start(m1).ok());
+    CHECK(server.OnClientMessage(m1.data(), m1.size(), m2).ok());
+    CHECK(client.OnServerResponse(m2.data(), m2.size(), m3).ok());
+    CHECK(!m3.empty());
+
+    // Flip a byte in the NTProofStr (first 16 bytes of nt_response).
+    TsRequest req;
+    CHECK(req.Decode(m3.data(), m3.size()).ok());
+    AuthenticateMessage auth;
+    CHECK(auth.Decode(req.nego_token.data(), req.nego_token.size()).ok());
+    CHECK(!auth.nt_response.empty());
+    auth.nt_response[0] ^= 0xFF;
+    CHECK(auth.Encode(req.nego_token).ok());
+    Bytes req_wire;
+    CHECK(req.Encode(req_wire).ok());
+
+    Bytes m4;
+    CHECK(!server.OnClientMessage(req_wire.data(), req_wire.size(), m4).ok());
+    CHECK(server.failed());
+}
 RTSC_TEST(credssp_server_rejects_unknown_account) {
     Credentials creds;
     creds.domain = "NTDEV";

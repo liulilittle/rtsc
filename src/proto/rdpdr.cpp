@@ -2,6 +2,8 @@
 
 #include "rtsc/proto/rdpdr.h"
 
+#include "rtsc/proto/utf16.h"
+
 namespace rtsc::proto {
 
 namespace {
@@ -15,6 +17,27 @@ bool ReadCoreHeader(const uint8_t* data, size_t size, uint16_t expected_id,
     r.u16le(out.component);
     r.u16le(out.packet_id);
     return out.component == kRdpdrCtypCore && out.packet_id == expected_id;
+}
+
+// [MS-RDPEFS] 2.2.1.4.1 PATH fields are NUL-terminated UTF-16LE strings and
+// PathLength counts the terminator: it must be even, non-zero, and the field
+// must end in a 0x0000 code unit.
+Status ValidateUtf16PathLength(uint32_t path_length) {
+    if (path_length < 2 || (path_length % 2) != 0) {
+        return Status::InvalidLength;
+    }
+    return Status::Ok;
+}
+
+Status ValidateUtf16PathTerminator(const std::vector<uint8_t>& path) {
+    if (path.size() < 2 || path[path.size() - 2] != 0 ||
+        path[path.size() - 1] != 0) {
+        return Status::InvalidField;
+    }
+    if (Utf16HasEmbeddedNul(path.data(), path.size())) {
+        return Status::InvalidField;
+    }
+    return Status::Ok;
 }
 
 uint64_t ReadU64Le(ByteReader& r) {
@@ -160,8 +183,30 @@ Status RdpdrClientNameRequest::parse(const std::vector<uint8_t>& data,
     r.u32le(out.unicode_flag);
     r.u32le(out.code_page);
     r.u32le(out.computer_name_len);
+    // [MS-RDPEFS] 2.2.2.4: CodePage MUST be 0.
+    if (out.code_page != 0) return Status::InvalidField;
     if (out.computer_name_len > r.remaining()) return Status::NeedMoreData;
+    // ComputerName is NUL-terminated and ComputerNameLen counts the
+    // terminator ([MS-RDPEFS] 2.2.2.4); Unicode mode is UTF-16LE, so its
+    // length must be even and at least one terminator unit.
+    // Only the least significant bit of UnicodeFlag is valid; the upper 31
+    // bits MUST be ignored ([MS-RDPEFS] 2.2.2.4).
+    if ((out.unicode_flag & 1) != 0) {
+        if (out.computer_name_len < 2 || (out.computer_name_len % 2) != 0) {
+            return Status::InvalidLength;
+        }
+    } else if (out.computer_name_len < 1) {
+        return Status::InvalidLength;
+    }
     out.computer_name.assign(r.cursor(), r.cursor() + out.computer_name_len);
+    if ((out.unicode_flag & 1) != 0) {
+        if (out.computer_name[out.computer_name.size() - 2] != 0 ||
+            out.computer_name.back() != 0) {
+            return Status::InvalidField;
+        }
+    } else if (out.computer_name.back() != 0) {
+        return Status::InvalidField;
+    }
     return Status::Ok;
 }
 
@@ -173,7 +218,9 @@ std::vector<uint8_t> RdpdrClientNameRequest::encode() const {
     header.write(w);
     w.u32le(unicode_flag);
     w.u32le(code_page);
-    w.u32le(computer_name_len);
+    // ComputerNameLen is the authoritative record size: RdpdrClientNameRequest::parse
+    // reads exactly this many bytes, so derive it from the name itself.
+    w.u32le(static_cast<uint32_t>(computer_name.size()));
     w.bytes(computer_name.data(), computer_name.size());
     return w.take();
 }
@@ -305,6 +352,9 @@ std::vector<uint8_t> RdpdrCoreCapability::encode() const {
     header.packet_id = kPakidCoreClientCapability;
     ByteWriter w;
     header.write(w);
+    // NumCapabilities is a u16 ([MS-RDPEFS] 2.2.1.2.1); narrowing without a
+    // bound would wrap the count while every set is still written.
+    if (capabilities.size() > 0xFFFF) return {};
     w.u16le(static_cast<uint16_t>(capabilities.size()));
     w.u16le(padding);
     for (const auto& set : capabilities) {
@@ -368,11 +418,15 @@ std::vector<uint8_t> EncodePrinterAnnounce(
 }
 
 std::vector<uint8_t> RdpdrDeviceAnnounce::encode() const {
+    // DeviceDataLength is the authoritative record length:
+    // RdpdrDeviceListAnnounce.parse advances by it, so writing a stale value
+    // here shifts every following device entry. It is therefore derived from
+    // the payload instead of trusting the cached field.
     ByteWriter w;
     w.u32le(device_type);
     w.u32le(device_id);
     for (uint8_t b : preferred_dos_name) w.u8(b);
-    w.u32le(device_data_length);
+    w.u32le(static_cast<uint32_t>(device_data.size()));
     w.bytes(device_data.data(), device_data.size());
     return w.take();
 }
@@ -408,6 +462,9 @@ Status RdpdrDeviceListAnnounce::parse(const std::vector<uint8_t>& data,
         offset += RdpdrDeviceAnnounce::kFixedSize + device.device_data_length;
         out.devices.push_back(std::move(device));
     }
+    // DeviceCount specifies the exact number of entries; trailing bytes are
+    // not part of the message ([MS-RDPEFS] 2.2.3.1).
+    if (offset != data.size()) return Status::InvalidLength;
     return Status::Ok;
 }
 
@@ -449,6 +506,9 @@ Status RdpdrDeviceListRemove::parse(const std::vector<uint8_t>& data,
         r.u32le(id);
         out.device_ids.push_back(id);
     }
+    // DeviceCount specifies the exact number of ids; trailing bytes are not
+    // part of the message ([MS-RDPEFS] 2.2.3.2).
+    if (!r.empty()) return Status::InvalidLength;
     return Status::Ok;
 }
 
@@ -548,8 +608,10 @@ Status RdpdrCreateReq::parse(const std::vector<uint8_t>& data,
     r.u32le(out.create_options);
     r.u32le(out.path_length);
     if (out.path_length > r.remaining()) return Status::NeedMoreData;
+    Status path_status = ValidateUtf16PathLength(out.path_length);
+    if (path_status != Status::Ok) return path_status;
     out.path.assign(r.cursor(), r.cursor() + out.path_length);
-    return Status::Ok;
+    return ValidateUtf16PathTerminator(out.path);
 }
 
 std::string RdpdrCreateReq::path_string() const {
@@ -592,7 +654,9 @@ std::vector<uint8_t> RdpdrReadRsp::encode() const {
     header.write(w);
     const std::vector<uint8_t> completion_bytes = completion.encode();
     w.bytes(completion_bytes.data(), completion_bytes.size());
-    w.u32le(length);
+    // Length is the authoritative record size: RdpdrServer::OnDeviceIoCompletion
+    // assigns exactly this many bytes, so derive it from the payload.
+    w.u32le(static_cast<uint32_t>(data.size()));
     w.bytes(data.data(), data.size());
     return w.take();
 }
@@ -686,8 +750,10 @@ Status RdpdrQueryDirectoryReq::parse(const std::vector<uint8_t>& data,
     if (r.remaining() < 23) return Status::NeedMoreData;  // Padding (23 bytes)
     r.skip(23);
     if (out.path_length > r.remaining()) return Status::NeedMoreData;
+    Status path_status = ValidateUtf16PathLength(out.path_length);
+    if (path_status != Status::Ok) return path_status;
     out.path.assign(r.cursor(), r.cursor() + out.path_length);
-    return Status::Ok;
+    return ValidateUtf16PathTerminator(out.path);
 }
 
 std::string RdpdrQueryDirectoryReq::path_string() const {
@@ -783,32 +849,36 @@ std::vector<uint8_t> BuildRdpdrPdu(uint16_t packet_id,
     return w.take();
 }
 
-std::string RdpdrDecodeUtf16(const uint8_t* data, size_t size) {
-    std::string out;
-    const size_t units = size / 2;
-    for (size_t i = 0; i < units; ++i) {
-        const uint32_t cp = ReadU16Le(data + i * 2);
-        if (cp == 0) break;
-        if (cp < 0x80) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp < 0x800) {
-            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        } else {
-            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+bool Utf16HasEmbeddedNul(const uint8_t* data, size_t size) {
+    if (data == nullptr) return false;
+    for (size_t i = 0; i + 1 < size; i += 2) {
+        if ((data[i] | (data[i + 1] << 8)) != 0) continue;
+        for (size_t j = i + 2; j + 1 < size; j += 2) {
+            if ((data[j] | (data[j + 1] << 8)) != 0) return true;
         }
+        return false;
     }
-    return out;
+    return false;
+}
+
+std::string RdpdrDecodeUtf16(const uint8_t* data, size_t size) {
+    std::u16string units;
+    units.reserve(size / 2);
+    for (size_t i = 0; i + 1 < size; i += 2) {
+        const uint16_t unit = ReadU16Le(data + i);
+        if (unit == 0) break;
+        units.push_back(static_cast<char16_t>(unit));
+    }
+    return Utf16ToUtf8(units);
 }
 
 std::vector<uint8_t> RdpdrEncodeUtf16(const std::string& text) {
+    const std::u16string units = Utf8ToUtf16Lossy(text);
     std::vector<uint8_t> out;
-    for (const char c : text) {
-        const uint32_t cp = static_cast<uint8_t>(c);
-        out.push_back(static_cast<uint8_t>(cp & 0xFF));
-        out.push_back(static_cast<uint8_t>((cp >> 8) & 0xFF));
+    out.reserve(units.size() * 2 + 2);
+    for (const char16_t unit : units) {
+        out.push_back(static_cast<uint8_t>(unit & 0xFF));
+        out.push_back(static_cast<uint8_t>((unit >> 8) & 0xFF));
     }
     out.push_back(0);
     out.push_back(0);

@@ -51,6 +51,12 @@ Status SndPdu::parse(const uint8_t* data, size_t size, SndPdu& out) {
 
 std::vector<uint8_t> BuildSndPdu(SndMsgType type,
                                  const std::vector<uint8_t>& body) {
+    // BodySize is a 16-bit field and SndPdu::parse trusts it verbatim
+    // (rdpsnd.cpp:44-48), taking exactly body_size bytes after the prolog. A
+    // larger body would be written with a wrapped BodySize, so the receiver
+    // would decode a short body and treat the remainder as the next PDU: a
+    // silent desync instead of an error. Refuse to build such a PDU.
+    if (body.size() > 0xFFFF) return {};
     SndProlog p;
     p.msg_type = type;
     p.pad = 0;
@@ -121,15 +127,25 @@ Status SndServerFormats::parse(const std::vector<uint8_t>& body, SndServerFormat
         const size_t consumed = SndAudioFormat::kFixedSize;
         const Status s = SndAudioFormat::parse(r.cursor(), r.remaining(), f);
         if (s != Status::Ok) return s;
-        r.skip(consumed + f.cb_size);
+        if (!r.skip(consumed + f.cb_size)) return Status::NeedMoreData;
         out.formats.push_back(std::move(f));
     }
+    // wNumberOfFormats is authoritative: bytes after the last declared format
+    // are a framing error, not padding ([MS-RDPEA] 2.2.2.1).
+    if (!r.empty()) return Status::InvalidLength;
     return Status::Ok;
 }
 
 std::vector<uint8_t> BuildClientFormatsBody(
     uint32_t flags, uint32_t volume, uint32_t pitch, uint16_t dgram_port,
     uint16_t version, const std::vector<SndAudioFormat>& formats) {
+    // wNumberOfFormats is 16-bit, and each format's cbSize is the wire length
+    // of its codec-extra payload. Refuse lists the header cannot describe
+    // instead of truncating the count or lying about the payload length.
+    if (formats.size() > 0xFFFFu) return {};
+    for (const SndAudioFormat& f : formats) {
+        if (f.data.size() != f.cb_size) return {};
+    }
     ByteWriter w;
     w.u32le(flags);
     w.u32le(volume);
@@ -148,6 +164,16 @@ std::vector<uint8_t> BuildQualityModeBody(uint16_t quality_mode) {
     w.u16le(quality_mode);
     w.u16le(0);  // reserved
     return w.take();
+}
+
+size_t SndPcmFrameBytes(const SndAudioFormat& format) {
+    if (format.format_tag != SndAudioFormat::kFormatPcm) return 0;
+    if (format.channels == 0 || format.bits_per_sample == 0 ||
+        format.bits_per_sample % 8 != 0) {
+        return 0;
+    }
+    return static_cast<size_t>(format.channels) *
+           (format.bits_per_sample / 8u);
 }
 
 std::vector<uint8_t> BuildWaveConfirmBody(uint16_t time_stamp, uint8_t block_no) {
@@ -216,6 +242,11 @@ std::vector<uint8_t> BuildTrainingBody(uint16_t time_stamp, uint16_t pack_size,
 Status ParseWaveConfirmBody(const std::vector<uint8_t>& body,
                             SndWaveConfirm& out) {
     if (body.size() < SndWaveConfirm::kFixedSize) return Status::NeedMoreData;
+    // The body is exactly wTimeStamp + cConfirmedBlockNo + bPad; trailing
+    // bytes are a framing error ([MS-RDPEA] 2.2.3.8).
+    if (body.size() != SndWaveConfirm::kFixedSize) {
+        return Status::InvalidLength;
+    }
     ByteReader r(body.data(), body.size());
     r.u16le(out.time_stamp);
     r.u8(out.block_no);
@@ -226,6 +257,10 @@ Status ParseWaveConfirmBody(const std::vector<uint8_t>& body,
 Status ParseQualityModeBody(const std::vector<uint8_t>& body,
                             SndQualityModeBody& out) {
     if (body.size() < SndQualityModeBody::kFixedSize) return Status::NeedMoreData;
+    // The body is exactly wQualityMode + reserved ([MS-RDPEA] 2.2.2.3).
+    if (body.size() != SndQualityModeBody::kFixedSize) {
+        return Status::InvalidLength;
+    }
     ByteReader r(body.data(), body.size());
     r.u16le(out.quality_mode);
     r.u16le(out.reserved);
@@ -234,9 +269,15 @@ Status ParseQualityModeBody(const std::vector<uint8_t>& body,
 
 Status ParseTrainingConfirmBody(const std::vector<uint8_t>& body,
                                 SndTraining& out) {
-    // The client echoes the Training PDU body verbatim ([MS-RDPEA] 2.2.3.2), so
-    // the parsing is literally SndTraining's.
-    return SndTraining::parse(body, out);
+    if (body.size() < SndTraining::kFixedSize) return Status::NeedMoreData;
+    // The Training Confirm body is exactly wTimeStamp + wPackSize; unlike the
+    // Training PDU it has no data field ([MS-RDPEA] 2.2.3.2).
+    if (body.size() != SndTraining::kFixedSize) return Status::InvalidLength;
+    ByteReader r(body.data(), body.size());
+    r.u16le(out.time_stamp);
+    r.u16le(out.pack_size);
+    out.data.clear();
+    return Status::Ok;
 }
 
 }  // namespace rtsc::proto

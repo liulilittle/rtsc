@@ -57,4 +57,14 @@ class DropFileList final : public FileListProvider {
 std::unique_ptr<DropFileList> CreateDropFileListFromBytes(
     const std::vector<uint8_t>& bytes);
 
+// Serializes a set of full local paths into a Win32 CF_HDROP byte blob: a
+// 20-byte DROPFILES header (pFiles==header size, fWide==1) followed by
+// null-terminated UTF-16LE names and a final empty string (the double NUL
+// Windows produces). The output is always well-formed (fWide==1) and is the
+// exact inverse of CreateDropFileListFromBytes: parsing the returned bytes
+// yields the same path list (modulo a trailing empty name, which Windows never
+// emits). Returns empty only on allocation failure.
+std::vector<uint8_t> MakeHdropBytes(
+    const std::vector<std::u16string>& full_paths);
+
 }  // namespace rtsc::clipboard

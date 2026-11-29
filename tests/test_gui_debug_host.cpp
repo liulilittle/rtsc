@@ -59,6 +59,14 @@ RTSC_TEST(gui_debug_state_reports_every_field) {
     CHECK(out.find("\"frames_rendered\":42") != std::string::npos);
     CHECK(out.find("\"loop_iterations\":1000") != std::string::npos);
     CHECK(out.find("\"input_events_sent\":7") != std::string::npos);
+    // batch526: capability-gated input drops are invisible unless the snapshot
+    // carries them -- an operator would see a silent "clicks do nothing" with no
+    // counter to explain it.
+    CHECK(out.find("\"input_dropped_hwheel\"") != std::string::npos);
+    CHECK(out.find("\"input_dropped_relative\"") != std::string::npos);
+    CHECK(out.find("\"input_dropped_extended_button\"") != std::string::npos);
+    // batch529: wheel-chunk-cap lane.
+    CHECK(out.find("\"input_dropped_wheel_units\"") != std::string::npos);
     CHECK(out.find("\"session_active\":true") != std::string::npos);
     CHECK(out.find("\"host\":\"192.168.1.7\"") != std::string::npos);
     CHECK(out.find("\"backend\":\"win32\"") != std::string::npos);
@@ -320,6 +328,39 @@ RTSC_TEST(gui_debug_input_rejects_empty_events) {
     std::string error;
     CHECK(!rtsc::debug::ParseInputEvents("{\"op\":\"input\",\"events\":[]}", 1280, 1024, events, error));
     CHECK(!error.empty());
+}
+
+RTSC_TEST(gui_debug_input_rejects_a_text_expansion_past_the_event_cap) {
+    // batch450: one "text" element expands to two events per UTF-16 unit, so a
+    // body that is legal in size (well under the 1 MiB HTTP cap) can decode to
+    // far more than kMaxInputEvents. The parser must reject it rather than
+    // building an unbounded queue.
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    std::string text(80 * 1024 + 1, 'a');  // 81921 chars -> 163842 decoded
+    const std::string body =
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"text\",\"text\":\"" + text +
+        "\"}]}";
+    CHECK(!rtsc::debug::ParseInputEvents(body, 1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(error.find("exceeds") != std::string::npos);
+    CHECK(events.empty());  // a rejected batch leaves nothing behind
+}
+
+RTSC_TEST(gui_debug_input_accepts_a_large_but_capped_event_array) {
+    // Boundary: exactly kMaxInputEvents simple key events must still parse. A
+    // legitimate automation batch sits far below this; the cap only exists for
+    // the text-expansion amplifier.
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    std::string body = "{\"op\":\"input\",\"events\":[";
+    for (size_t i = 0; i < rtsc::debug::kMaxInputEvents; ++i) {
+        if (i != 0) body += ",";
+        body += "{\"kind\":\"key\",\"scancode\":30,\"down\":true}";
+    }
+    body += "]}";
+    CHECK(rtsc::debug::ParseInputEvents(body, 1280, 1024, events, error));
+    CHECK_EQ(events.size(), rtsc::debug::kMaxInputEvents);
 }
 
 RTSC_TEST(gui_debug_input_format_reply) {
@@ -657,6 +698,61 @@ RTSC_TEST(gui_debug_resize_request_rejects_missing_or_zero_dimensions) {
         "\"op\":\"resize\",\"width\":800,\"height\":-1", w, h, error));
 }
 
+// ---- 批621: out-of-range integers must be rejected, not thrown ------------
+//
+// IntField (gui_debug_host.cpp:345-365) narrows the digit run with std::stoi.
+// A value above INT_MAX makes stoi throw std::out_of_range, and neither the
+// debug HTTP thread nor ExecuteGuiCommand catches it, so a single malformed
+// request kills the process instead of returning an error reply.
+RTSC_TEST(gui_debug_rejects_integers_that_do_not_fit_int) {
+    int w = 0;
+    int h = 0;
+    std::string error;
+    CHECK(!rtsc::debug::ResizeRequest(
+        "\"op\":\"resize\",\"width\":99999999999999999999,\"height\":600", w, h,
+        error));
+    CHECK(!error.empty());
+
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string input_error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\","
+        "\"x\":99999999999999999999,\"y\":0,\"button\":1,\"down\":true}]}",
+        1280, 1024, events, input_error));
+    CHECK(!input_error.empty());
+}
+
+// A value that fits long long but not int must be rejected, not truncated: a
+// silent wrap would turn a rejected request into a bogus coordinate (e.g.
+// 4294967296 -> 0), which is a different misbehaviour from the exception but
+// just as wrong.
+RTSC_TEST(gui_debug_rejects_integers_above_int_max_without_truncating) {
+    int w = 0;
+    int h = 0;
+    std::string error;
+    CHECK(!rtsc::debug::ResizeRequest(
+        "\"op\":\"resize\",\"width\":4294967296,\"height\":600", w, h, error));
+    CHECK(!error.empty());
+
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string input_error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\","
+        "\"x\":4294967296,\"y\":0,\"button\":1,\"down\":true}]}",
+        1280, 1024, events, input_error));
+    CHECK(!input_error.empty());
+}
+
+RTSC_TEST(gui_debug_still_accepts_integers_at_the_int_limit) {
+    int w = 0;
+    int h = 0;
+    std::string error;
+    // 65535 fits int and the uint16 wire width.
+    CHECK(rtsc::debug::ResizeRequest(
+        "\"op\":\"resize\",\"width\":65535,\"height\":65535", w, h, error));
+    CHECK_EQ(w, 65535);
+    CHECK_EQ(h, 65535);
+}
 RTSC_TEST(gui_debug_resize_request_rejects_values_above_uint16) {
     int w = 0;
     int h = 0;
@@ -764,5 +860,136 @@ RTSC_TEST(gui_debug_input_rejects_text_json_lone_low_surrogate) {
         1280, 1024, events, error));
     CHECK(!error.empty());
 }
+
+// A relative mouse event carries signed deltas, not a position: it must reach
+// the front-end as kRelative so Client::EncodeInput emits TS_FP_RELPOINTER_EVENT
+// instead of an absolute move (which would teleport the remote cursor).
+RTSC_TEST(gui_debug_input_parses_relative_mouse_move) {
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mousemove_rel\",\"dx\":-3,"
+        "\"dy\":7}]}",
+        1280, 1024, events, error));
+    CHECK_EQ(events.size(), static_cast<size_t>(1));
+    if (events.size() != 1) return;
+    rtsc::ui::InputEvent ev;
+    CHECK(rtsc::debug::ToUiInputEvent(events[0], ev));
+    CHECK(ev.kind == rtsc::ui::InputEvent::Kind::kRelative);
+    CHECK_EQ(ev.dx, static_cast<int16_t>(-3));
+    CHECK_EQ(ev.dy, static_cast<int16_t>(7));
+}
+
+RTSC_TEST(gui_debug_input_relative_mouse_requires_both_deltas) {
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mousemove_rel\",\"dx\":5}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mousemove_rel\",\"dy\":5}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+}
+
+// Wire form for kRelative deltas is int16 (window.h), so a delta outside that
+// range cannot be represented. Silently narrowing 70000 to 4464 would move the
+// remote pointer the wrong way; the parser must reject it instead.
+RTSC_TEST(gui_debug_input_rejects_out_of_range_relative_delta) {
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mousemove_rel\",\"dx\":70000,"
+        "\"dy\":1}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mousemove_rel\",\"dx\":1,"
+        "\"dy\":-70000}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+}
+
+// Same narrowing trap as the relative deltas: wheel_delta is int16 and every
+// notch multiplies by 120 units, so 70000 would scroll ~4464 notches sideways.
+RTSC_TEST(gui_debug_input_rejects_out_of_range_wheel_delta) {
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"wheel\",\"wheel_delta\":70000}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"wheel\",\"wheel_delta\":-70000}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"wheel\",\"wheel_delta\":32767}]}",
+        1280, 1024, events, error));
+}
+
+// set-1 scancodes are 8-bit (0x01..0xFF; the 0xE0 extended prefix is a separate
+// "extended" flag in InputEventSpec). A scancode outside that range cannot be
+// represented: narrowing 300 to 44 would inject the wrong key into the live
+// session. The parser must reject it, exactly as the relative/wheel deltas do.
+RTSC_TEST(gui_debug_input_rejects_out_of_range_scancode) {
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"key\",\"scancode\":300}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"key\",\"scancode\":-1}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"key\",\"scancode\":256}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    // 0x01 and 0xFF are representable: they must parse.
+    CHECK(rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"key\",\"scancode\":1}]}",
+        1280, 1024, events, error));
+    CHECK(rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"key\",\"scancode\":255}]}",
+        1280, 1024, events, error));
+}
+
+// Mouse buttons 1..5 map 1:1 onto InputEvent.button (left/right/middle/X1/X2).
+// A wider value narrows into a different button: 257 becomes 1 (left), and a
+// negative value becomes a huge unsigned one. The parser must reject both.
+RTSC_TEST(gui_debug_input_rejects_out_of_range_button) {
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\",\"x\":10,"
+        "\"y\":20,\"button\":257}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\",\"x\":10,"
+        "\"y\":20,\"button\":-1}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\",\"x\":10,"
+        "\"y\":20,\"button\":6}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    // 1 and 5 are the representable extremes.
+    CHECK(rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\",\"x\":10,"
+        "\"y\":20,\"button\":1}]}",
+        1280, 1024, events, error));
+    CHECK(rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\",\"x\":10,"
+        "\"y\":20,\"button\":5}]}",
+        1280, 1024, events, error));
+}
+
+// The desktop-bounds check in ParseInputEvents already rejects negative or
+// out-of-desktop coordinates.
 
 int main() { return ::rtsc::test::run_all("rtsc_gui_debug_tests"); }

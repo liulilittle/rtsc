@@ -887,4 +887,13 @@ RTSC_TEST(planar_decodes_bottom_up_scanline_order) {
     }
 }
 
+// One pixel over the 8192 x 8192 decoder bound must be rejected before the
+// four plane buffers are allocated.
+RTSC_TEST(rdp6_rejects_dimensions_above_alloc_bound) {
+    const std::vector<uint8_t> header = {0x20};  // no_alpha=1, RLE=0
+    DecodedBitmap bm;
+    CHECK(DecodeRdp6Bitmap(header.data(), header.size(), 8193, 8192, bm) ==
+          Status::InvalidField);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_rdp6_tests"); }

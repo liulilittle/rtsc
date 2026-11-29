@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <string>
 
 namespace rtsc::gui {
@@ -16,6 +17,21 @@ namespace {
 
 constexpr const wchar_t* kClassName = L"RtscHelpDialog";
 constexpr const wchar_t* kTitle = L"关于 RTSC";
+
+// Scales a 96-DPI metric to the monitor DPI. Rounded, with a 96 floor so a
+// host that cannot report DPI still lays the dialog out at the base size.
+int ScaleMetric(int value, int dpi) {
+    if (dpi <= 0) dpi = 96;
+    return static_cast<int>((static_cast<int64_t>(value) * dpi + 48) / 96);
+}
+
+// The DPI the dialog should lay itself out at: the parent window when there is
+// one (the dialog is centred on it), otherwise the system DPI.
+int DialogDpi(HWND parent) {
+    const UINT dpi =
+        parent != nullptr ? ::GetDpiForWindow(parent) : ::GetDpiForSystem();
+    return static_cast<int>(dpi != 0 ? dpi : 96);
+}
 
 constexpr int kClientWidth = 420;
 constexpr int kFullClientHeight = 176;
@@ -47,6 +63,9 @@ std::wstring ToWide(const std::string& s) {
 
 class HelpDialog {
  public:
+    ~HelpDialog() {
+        if (ui_font_ != nullptr) DeleteObject(ui_font_);
+    }
     bool Create(void* parent, const char* version) {
         parent_ = reinterpret_cast<HWND>(parent);
         version_ = version != nullptr ? version : "";
@@ -64,7 +83,11 @@ class HelpDialog {
             return false;
         }
 
-        RECT r{0, 0, kClientWidth, kFullClientHeight};
+        // Per-window DPI. The connection dialog scales every metric through
+        // Sx(); this dialog still used raw 96-DPI pixels, so on a scaled
+        // monitor the box and its text came up visibly cramped.
+        scale_ = DialogDpi(parent_);
+        RECT r{0, 0, ScaleMetric(kClientWidth, scale_), ScaleMetric(kFullClientHeight, scale_)};
         AdjustWindowRect(&r, kStyle, FALSE);
         hwnd_ = CreateWindowExW(WS_EX_DLGMODALFRAME, kClassName, kTitle, kStyle,
                                 CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
@@ -126,6 +149,27 @@ class HelpDialog {
                     return 0;
                 }
                 break;
+            case WM_DPICHANGED: {
+                // The window moved to a monitor with a different scale factor.
+                // The metrics are DPI-scaled at creation, so they must be
+                // recomputed here or the dialog keeps the old scale and looks
+                // wrong next to the window it was opened from. Every control
+                // is destroyed and rebuilt; the dialog owns no editable state,
+                // so nothing has to be preserved.
+                const UINT new_dpi = HIWORD(wp);
+                if (new_dpi != 0 && scale_ != static_cast<int>(new_dpi)) {
+                    scale_ = static_cast<int>(new_dpi);
+                    HWND child = GetWindow(hwnd, GW_CHILD);
+                    while (child != nullptr) {
+                        HWND next = GetWindow(child, GW_HWNDNEXT);
+                        DestroyWindow(child);
+                        child = next;
+                    }
+                    CreateControls();
+                }
+                // Let the system adopt the suggested frame rect.
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
             case WM_CLOSE:
                 done_ = true;
                 DestroyWindow(hwnd);
@@ -138,25 +182,44 @@ class HelpDialog {
 
     void CreateControls() {
         HINSTANCE inst = GetModuleHandleW(nullptr);
-        const auto text = [this, inst](int id, const std::wstring& s, int x,
-                                       int y, int w, int h, DWORD extra) {
-            CreateWindowExW(0, L"STATIC", s.c_str(),
-                            WS_CHILD | WS_VISIBLE | SS_LEFT | extra, x, y, w, h,
-                            hwnd_,
-                            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                            inst, nullptr);
+        // The native STATIC/BUTTON paint their own text and never pass through
+        // the dialog metrics, so the stock 96-DPI font would stay small while
+        // the boxes grow. Rebuild the font at the current DPI every time the
+        // controls are (re)created; children are destroyed before this runs.
+        if (ui_font_ != nullptr) DeleteObject(ui_font_);
+        ui_font_ = CreateFontW(-Sx(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                              DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+        const auto apply_font = [this](HWND c) {
+            if (c != nullptr && ui_font_ != nullptr) {
+                SendMessageW(c, WM_SETFONT,
+                             reinterpret_cast<WPARAM>(ui_font_), TRUE);
+            }
+        };
+        const auto text = [this, inst, &apply_font](int id, const std::wstring& s,
+                                                   int x, int y, int w, int h,
+                                                   DWORD extra) {
+            HWND c = CreateWindowExW(0, L"STATIC", s.c_str(),
+                                     WS_CHILD | WS_VISIBLE | SS_LEFT | extra, x,
+                                     y, w, h, hwnd_,
+                                     reinterpret_cast<HMENU>(
+                                         static_cast<INT_PTR>(id)),
+                                     inst, nullptr);
+            apply_font(c);
         };
 
-        text(kIdTitle, L"RTSC", 16, 14, 388, 24, SS_LEFT);
-        text(kIdVersion, ToWide(version_), 16, 42, 388, 20, SS_LEFT);
-        text(kIdPurpose, ToWide(kPurposeText), 16, 70, 388, 20, SS_LEFT);
-        text(kIdNotice, ToWide(kNoticeText), 16, 94, 388, 20, SS_LEFT);
+        text(kIdTitle, L"RTSC", Sx(16), Sx(14), Sx(388), Sx(24), SS_LEFT);
+        text(kIdVersion, ToWide(version_), Sx(16), Sx(42), Sx(388), Sx(20), SS_LEFT);
+        text(kIdPurpose, ToWide(kPurposeText), Sx(16), Sx(70), Sx(388), Sx(20), SS_LEFT);
+        text(kIdNotice, ToWide(kNoticeText), Sx(16), Sx(94), Sx(388), Sx(20), SS_LEFT);
 
-        CreateWindowExW(
+        HWND ok = CreateWindowExW(
             0, L"BUTTON", L"确定",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 330, 130, 74,
-            28, hwnd_,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, Sx(330),
+            Sx(130), Sx(74), Sx(28), hwnd_,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdOk)), inst, nullptr);
+        apply_font(ok);
     }
 
     void CenterOnParent() {
@@ -173,8 +236,12 @@ class HelpDialog {
         }
     }
 
+    int Sx(int value) const { return ScaleMetric(value, scale_); }
+
     HWND hwnd_ = nullptr;
     HWND parent_ = nullptr;
+    HFONT ui_font_ = nullptr;
+    int scale_ = 96;
     std::string version_;
     bool done_ = false;
 };

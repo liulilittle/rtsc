@@ -83,7 +83,8 @@ constexpr size_t kScardMaxContextBytes = 16;      // cbContext/cbHandle 0..16
 constexpr size_t kScardMaxExtraBytes = 1024;      // SCardIO_Request cbExtraBytes
 constexpr size_t kScardMaxTransmitBytes = 66560;  // cbSendLength/cbRecvLength
 constexpr size_t kScardMaxMultiStringBytes = 65536;  // cBytes 0..65536
-constexpr size_t kScardMaxReaders = 11;           // GetStatusChange cReaders
+constexpr size_t kScardMaxStatusChangeReaders = 11;  // GetStatusChange cReaders
+constexpr size_t kScardMaxLocateReaders = 10;        // LocateCards* cReaders
 constexpr size_t kScardMaxAtrMasks = 1000;        // LocateCardsByATR cAtrs
 
 // SCARD_E_TIMEOUT: GetStatusChange/LocateCards_Return keeps cReaders on

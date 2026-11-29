@@ -113,6 +113,26 @@ uint32_t ReadU32Le(const std::vector<uint8_t>& d) {
            (static_cast<uint32_t>(d[3]) << 24);
 }
 
+// Walks a Format List body (long format names) and reports whether `format`
+// is advertised.
+bool FormatListHas(const CliprdrPdu& pdu, uint32_t format) {
+    size_t off = 0;
+    while (off + 4 <= pdu.data.size()) {
+        const uint32_t fmt =
+            ReadU32Le(std::vector<uint8_t>(pdu.data.begin() + off,
+                                           pdu.data.begin() + off + 4));
+        if (fmt == format) return true;
+        size_t p = off + 4;
+        while (p + 2 <= pdu.data.size()) {
+            const uint16_t ch = static_cast<uint16_t>(pdu.data[p]) |
+                                (static_cast<uint16_t>(pdu.data[p + 1]) << 8);
+            p += 2;
+            if (ch == 0) break;
+        }
+        off = p;
+    }
+    return false;
+}
 uint64_t ReadU64Le(const std::vector<uint8_t>& d) {
     return ReadU32Le(d) |
            (static_cast<uint64_t>(
@@ -177,10 +197,8 @@ std::vector<uint8_t> FcrBody(uint32_t stream_id, int32_t lindex,
 
 }  // namespace
 
-// S1: Start sends Clipboard Capabilities, then Monitor Ready, then a Format
-// List, exactly once. The Formats List uses long format names (the server
-// advertises CB_USE_LONG_FORMAT_NAMES, so its own outbound list is the long
-// variant even before the client caps arrive).
+// S1: Start sends Clipboard Capabilities, then Monitor Ready. The Format List
+// waits for the client's capabilities, so the negotiated variant is known.
 RTSC_TEST(cliprdr_server_start_sends_init_sequence_once) {
     FakeClipboard clip;
     clip.formats_ = {kCfUnicodeText, kCfDib};
@@ -192,10 +210,10 @@ RTSC_TEST(cliprdr_server_start_sends_init_sequence_once) {
     CHECK(server->started());
     CHECK(server->state() == rtsc::channel::CliprdrServer::State::kInitSent);
     const std::vector<CliprdrMsgType> want = {CliprdrMsgType::kClipCaps,
-                                              CliprdrMsgType::kMonitorReady,
-                                              CliprdrMsgType::kFormatList};
+                                              CliprdrMsgType::kMonitorReady};
     CHECK(SentTypes(sent) == want);
-    CHECK_EQ(sent.size(), static_cast<size_t>(3));
+    CHECK_EQ(sent.size(), static_cast<size_t>(2));
+    CHECK_EQ(server->local_format_list_count(), static_cast<unsigned>(0));
 
     // Capabilities payload: cCapabilitiesSets=1, pad1=0, type=1, length=12,
     // version=2, flags=LONG (0x02).
@@ -211,7 +229,9 @@ RTSC_TEST(cliprdr_server_start_sends_init_sequence_once) {
     CHECK_EQ(mr.header.data_len, static_cast<uint32_t>(0));
     CHECK_EQ(server->monitor_ready_count(), static_cast<unsigned>(1));
 
-    // Format List: long variant, two formats of 6 bytes each.
+    // Format List: long variant, two formats of 6 bytes each, sent once
+    // the client's capabilities arrive.
+    FeedClientCaps(*server, rtsc::channel::kClipCapsUseLongFormatNames);
     const CliprdrPdu list = DecodeChunk(sent[2]);
     CHECK_EQ(list.data.size(), static_cast<size_t>(2 * 6));
     CHECK_EQ(ReadU32Le(list.data), static_cast<uint32_t>(kCfUnicodeText));
@@ -249,6 +269,25 @@ RTSC_TEST(cliprdr_server_long_format_names_follow_client_caps) {
     CHECK_EQ(server->client_caps_count(), static_cast<unsigned>(2));
 }
 
+// S2b: the outbound Format List maps and de-duplicates exactly like the client:
+// CF_BITMAP becomes CF_DIB, handle-only formats are dropped, and a format that
+// maps onto one already listed is not repeated.
+RTSC_TEST(cliprdr_server_format_list_maps_and_dedups) {
+    FakeClipboard clip;
+    clip.formats_ = {kCfBitmap, rtsc::clipboard::kCfPalette, kCfUnicodeText, kCfDib,
+                     kCfUnicodeText};
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    FeedClientCaps(*server, rtsc::channel::kClipCapsUseLongFormatNames);
+
+    const CliprdrPdu list = DecodeChunk(sent[2]);
+    // Long variant: u32 formatId + u16 null name per entry, two entries.
+    CHECK_EQ(list.data.size(), static_cast<size_t>(2 * 6));
+    CHECK_BYTES(list.data, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x0D, 0x00, 0x00, 0x00, 0x00, 0x00);
+    CHECK_EQ(server->local_format_list_count(), static_cast<unsigned>(1));
+}
 // S3: a short format name Format List is parsed and answered OK. The first
 // Format List from the client brings the state machine to kSynced; long names
 // are not negotiated yet (no client caps), so the short variant applies.
@@ -364,6 +403,7 @@ RTSC_TEST(cliprdr_server_request_client_format_applies_and_swallows_echo) {
     std::vector<std::vector<uint8_t>> sent;
     auto server = MakeServer(&clip, sent);
     server->Start();
+    FeedClientCaps(*server, 0);
     const size_t after_start = sent.size();
 
     CHECK(server->RequestClientFormat(kCfUnicodeText));
@@ -406,15 +446,26 @@ RTSC_TEST(cliprdr_server_request_client_format_serializes) {
 }
 
 // S7: the 1 s poll reports an external clipboard change as a Format List and
-// swallows the echo of the server's own applied write.
+// swallows the echo of the server's own applied write. The change must be a
+// change to what we advertise -- formats or their bytes (batch747): the sequence
+// counter is system-wide, so a bare bump with identical content is not one.
 RTSC_TEST(cliprdr_server_poll_reports_local_change) {
     FakeClipboard clip;
     clip.formats_ = {kCfUnicodeText};
     std::vector<std::vector<uint8_t>> sent;
     auto server = MakeServer(&clip, sent);
     server->Start();
+    FeedClientCaps(*server, 0);
     const size_t after_start = sent.size();
 
+    // The user copies text: the advertised set is unchanged, so nothing goes
+    // out even though the system sequence moved.
+    clip.bump();
+    server->Poll(std::chrono::steady_clock::now());
+    CHECK_EQ(sent.size(), after_start);
+
+    // A new format the server offers is a real change.
+    clip.formats_.push_back(kCfDib);
     clip.bump();  // the user copied something locally
     server->Poll(std::chrono::steady_clock::now());
     CHECK_EQ(sent.size(), after_start + 1);
@@ -432,6 +483,7 @@ RTSC_TEST(cliprdr_server_poll_swallows_self_echo_and_reports_next) {
     std::vector<std::vector<uint8_t>> sent;
     auto server = MakeServer(&clip, sent);
     server->Start();
+    FeedClientCaps(*server, 0);
 
     CHECK(server->RequestClientFormat(kCfUnicodeText));
     const std::vector<uint8_t> text = {0x42, 0x00};
@@ -457,6 +509,46 @@ RTSC_TEST(cliprdr_server_local_change_before_start_is_not_sent) {
     auto server = MakeServer(&clip, sent);
     server->OnLocalClipboardChanged();
     CHECK_EQ(sent.size(), static_cast<size_t>(0));
+}
+
+// batch747: GetClipboardSequenceNumber is a *system-wide* counter -- any process
+// on the desktop writing the clipboard moves it. Treating every move as "our
+// content changed" made the server push a full Format List once per poll with no
+// new formats, so the peer ran an eager sync for nothing (a real session showed
+// 20 Format Lists in 20 s with one actual apply). A sequence bump that leaves the
+// advertised format set and its data untouched is not a content change.
+RTSC_TEST(cliprdr_server_sequence_bump_without_a_content_change_is_not_sent) {
+    FakeClipboard clip;
+    clip.formats_ = {kCfUnicodeText};
+    const std::vector<uint8_t> text = {0x41, 0x00};
+    clip.data_[kCfUnicodeText] = text;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    FeedClientCaps(*server, 0);
+
+    // The first observed change establishes the baseline.
+    server->Poll(std::chrono::steady_clock::now());
+    const size_t baseline = sent.size();
+    CHECK(baseline > 0);
+
+    // Another process copies text: the system sequence moves, but what we can
+    // advertise is exactly what it was. Nothing may go out.
+    clip.bump();
+    server->Poll(std::chrono::steady_clock::now());
+    CHECK_EQ(sent.size(), baseline);
+
+    // The format set really changing is still reported.
+    clip.formats_.push_back(kCfDib);
+    clip.bump();
+    server->Poll(std::chrono::steady_clock::now());
+    CHECK_EQ(sent.size(), baseline + 1);
+
+    // So is a change to the payload of an already-advertised format.
+    clip.data_[kCfUnicodeText] = {0x42, 0x00};
+    clip.bump();
+    server->Poll(std::chrono::steady_clock::now());
+    CHECK_EQ(sent.size(), baseline + 2);
 }
 
 // S8: a message split across chunks is reassembled and answered.
@@ -532,6 +624,60 @@ RTSC_TEST(cliprdr_server_preactive_fragment_buffered_until_complete) {
     CHECK_EQ(server->temp_directory_count(), static_cast<unsigned>(1));
 }
 
+// S9b: the Temporary Directory field must be NUL-terminated within its fixed
+// 520-byte block; an unterminated field is malformed and counted, and the
+// recorded directory is left untouched.
+RTSC_TEST(cliprdr_server_temp_directory_requires_terminator) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+
+    FeedPdu(*server, CliprdrMsgType::kTempDirectory, 0,
+            std::vector<uint8_t>{0x41, 0x00});
+
+    CHECK(server->temp_directory().empty());
+    CHECK_EQ(server->temp_directory_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+}
+
+// [MS-RDPECLIP] 2.2.5.9: Unlock Clipboard Data releases the outstanding lock
+// owned by the client; the recorded id must return to zero.
+RTSC_TEST(cliprdr_server_unlock_releases_locked_id) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+
+    ByteWriter lock;
+    lock.u32le(0x7777);
+    FeedPdu(*server, CliprdrMsgType::kLockClipData, 0, lock.take());
+    CHECK_EQ(server->locked_clipdata_id(), static_cast<uint32_t>(0x7777));
+
+    ByteWriter unlock;
+    unlock.u32le(0x7777);
+    FeedPdu(*server, CliprdrMsgType::kUnlockClipData, 0, unlock.take());
+    CHECK_EQ(server->locked_clipdata_id(), static_cast<uint32_t>(0));
+    CHECK_EQ(server->lock_clipdata_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server->unlock_clipdata_count(), static_cast<unsigned>(1));
+}
+
+// An unlock naming a different id must not release the outstanding lock.
+RTSC_TEST(cliprdr_server_unlock_with_other_id_keeps_lock) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+
+    ByteWriter lock;
+    lock.u32le(0x7777);
+    FeedPdu(*server, CliprdrMsgType::kLockClipData, 0, lock.take());
+    ByteWriter unlock;
+    unlock.u32le(0x1111);
+    FeedPdu(*server, CliprdrMsgType::kUnlockClipData, 0, unlock.take());
+    CHECK_EQ(server->locked_clipdata_id(), static_cast<uint32_t>(0x7777));
+}
+
 // S9: a malformed PDU is ignored and counted, never answered.
 RTSC_TEST(cliprdr_server_malformed_pdu_ignored) {
     FakeClipboard clip;
@@ -561,6 +707,36 @@ RTSC_TEST(cliprdr_server_malformed_pdu_ignored) {
 
 // S10: the client's Temporary Directory PDU is recorded (where the server may
 // deposit files copied to the client).
+// A malformed Format List must be rejected whole without destroying the last
+// good list: remote_formats_ is the server's only record of what the client
+// offers, so clearing it before parsing would leave the server believing the
+// client offers nothing (PickPreferredFormat would then return 0 and no paste
+// could ever be served). The client-side parser commits atomically; the
+// server-side one must mirror it.
+RTSC_TEST(cliprdr_server_malformed_format_list_keeps_the_previous_list) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+
+    ByteWriter good;
+    good.u32le(kCfText);
+    for (int i = 0; i < 32; ++i) good.u8(0);
+    good.u32le(kCfUnicodeText);
+    for (int i = 0; i < 32; ++i) good.u8(0);
+    FeedPdu(*server, CliprdrMsgType::kFormatList, 0, good.take());
+    CHECK_EQ(server->remote_formats().size(), static_cast<size_t>(2));
+    CHECK_EQ(server->remote_format_list_count(), static_cast<unsigned>(1));
+
+    // A non-multiple-of-4 body is malformed: it must not replace the list.
+    FeedPdu(*server, CliprdrMsgType::kFormatList, 0,
+            std::vector<uint8_t>{1, 2, 3});
+    CHECK_EQ(server->remote_format_list_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server->remote_formats().size(), static_cast<size_t>(2));
+    CHECK_EQ(server->remote_formats()[1],
+             static_cast<uint32_t>(kCfUnicodeText));
+}
+
 RTSC_TEST(cliprdr_server_temp_directory_recorded) {
     FakeClipboard clip;
     std::vector<std::vector<uint8_t>> sent;
@@ -613,8 +789,74 @@ RTSC_TEST(cliprdr_server_file_contents_fails_without_provider) {
     CHECK_EQ(resp.header.msg_flags, static_cast<uint16_t>(kClipResponseFail));
 }
 
+// S12b: the server never advertises CB_CAN_LOCK_CLIPDATA, so a request that
+// carries clipDataId (28-byte body) must be rejected like the client does
+// ([MS-RDPECLIP] 3.1.5.4.2 / 3.1.5.4.7).
+RTSC_TEST(cliprdr_server_locked_file_contents_rejected) {
+    FakeClipboard clip;
+    FakeProvider provider;
+    rtsc::clipboard::FileInfo fi;
+    fi.size = 4;
+    fi.name = u"a.bin";
+    provider.files = {fi};
+    provider.blocks = {{1, 2, 3, 4}};
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->EnableFileClip();
+    server->SetFileListProvider(&provider);
+    server->Start();
+    const size_t after_start = sent.size();
+
+    CliprdrFileContentsRequest req;
+    req.stream_id = 7;
+    req.lindex = 0;
+    req.dw_flags = kFileContentsSize;
+    req.n_position_low = 0;
+    req.n_position_high = 0;
+    req.cb_requested = 8;
+    req.has_clip_data_id = true;
+    req.clip_data_id = 0x22;
+    FeedPdu(*server, CliprdrMsgType::kFileContentsRequest, 0, req.encode());
+    CHECK_EQ(server->file_contents_request_rejected(), static_cast<unsigned>(1));
+    CHECK_EQ(sent.size(), after_start + 1);
+    const CliprdrPdu size_resp = DecodeChunk(sent.back());
+    CHECK_EQ(size_resp.header.msg_flags, static_cast<uint16_t>(kClipResponseFail));
+
+    req.stream_id = 8;
+    req.dw_flags = kFileContentsRange;
+    req.cb_requested = 2;
+    FeedPdu(*server, CliprdrMsgType::kFileContentsRequest, 0, req.encode());
+    CHECK_EQ(server->file_contents_request_rejected(), static_cast<unsigned>(2));
+    const CliprdrPdu range_resp = DecodeChunk(sent.back());
+    CHECK_EQ(range_resp.header.msg_flags, static_cast<uint16_t>(kClipResponseFail));
+}
 // S12: with EnableFileClip and a provider the server serves a SIZE probe (the
 // 64-bit file size) and a RANGE request.
+// OK and FAIL are mutually exclusive; both set is ambiguous and must be
+// treated as a failure (fail-close, matching the file-contents path).
+RTSC_TEST(cliprdr_server_format_data_response_ok_and_fail_is_failure) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    CHECK(server->RequestClientFormat(kCfUnicodeText));
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse,
+            kClipResponseOk | kClipResponseFail, {0x41, 0x00, 0x00, 0x00});
+    CHECK_EQ(clip.write_count_, static_cast<unsigned>(0));
+    CHECK_EQ(server->format_data_applied_count(), static_cast<unsigned>(0));
+}
+
+RTSC_TEST(cliprdr_server_format_list_response_ok_and_fail_is_failure) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    const size_t after_start = sent.size();
+    FeedPdu(*server, CliprdrMsgType::kFormatListResponse,
+            kClipResponseOk | kClipResponseFail, {});
+    CHECK(!server->last_format_list_response_ok());
+    CHECK_EQ(sent.size(), after_start);
+}
 RTSC_TEST(cliprdr_server_enable_file_clip_serves) {
     FakeClipboard clip;
     FakeProvider provider;
@@ -666,14 +908,23 @@ RTSC_TEST(cliprdr_server_enable_file_clip_serves) {
     CHECK(range_resp.data[4] == static_cast<uint8_t>(0xBB));
 }
 
-// S13: Start sends a Format List even when the local clipboard is empty (an
-// empty format table is still a valid, sent Format List).
+// S13: the initial Format List is sent once the client's capabilities
+// arrive, even when the local clipboard is empty (an empty format table is
+// still a valid, sent Format List).
 RTSC_TEST(cliprdr_server_start_sends_empty_format_list) {
     FakeClipboard clip;  // empty formats
     std::vector<std::vector<uint8_t>> sent;
     auto server = MakeServer(&clip, sent);
 
     server->Start();
+    CHECK_EQ(sent.size(), static_cast<size_t>(2));
+    CHECK_EQ(server->local_format_list_count(), static_cast<unsigned>(0));
+    // A local change before the capability exchange is not reported: the
+    // negotiated variant is not known yet.
+    clip.bump();
+    server->Poll(std::chrono::steady_clock::now());
+    CHECK_EQ(server->local_format_list_count(), static_cast<unsigned>(0));
+    FeedClientCaps(*server, 0);
     CHECK_EQ(sent.size(), static_cast<size_t>(3));
     const CliprdrPdu list = DecodeChunk(sent[2]);
     CHECK(list.header.msg_type == CliprdrMsgType::kFormatList);
@@ -682,6 +933,33 @@ RTSC_TEST(cliprdr_server_start_sends_empty_format_list) {
     CHECK_EQ(server->local_format_list_count(), static_cast<unsigned>(1));
 }
 
+// S14: the file format is advertised only when the server would actually
+// serve it. Without EnableFileClip() every File Contents Request fails, so
+// advertising the format would offer a service that always answers FAIL.
+RTSC_TEST(cliprdr_server_file_list_advertised_only_when_enabled) {
+    FakeClipboard clip;
+    FakeProvider provider;
+    rtsc::clipboard::FileInfo fi;
+    fi.size = 1;
+    fi.name = u"a.txt";
+    provider.files = {fi};
+    provider.blocks = {{0x41}};
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->SetFileListProvider(&provider);
+    server->Start();
+    FeedClientCaps(*server, rtsc::channel::kClipCapsUseLongFormatNames);
+    const CliprdrPdu initial = DecodeChunk(sent[2]);
+    CHECK(initial.header.msg_type == CliprdrMsgType::kFormatList);
+    CHECK(!FormatListHas(initial, rtsc::proto::kDeFactoFileListFormatId));
+
+    server->EnableFileClip();
+    clip.bump();
+    server->Poll(std::chrono::steady_clock::now());
+    const CliprdrPdu after = DecodeChunk(sent.back());
+    CHECK(after.header.msg_type == CliprdrMsgType::kFormatList);
+    CHECK(FormatListHas(after, rtsc::proto::kDeFactoFileListFormatId));
+}
 // S1: an empty remote Format List is answered OK (not a protocol error).
 RTSC_TEST(cliprdr_server_empty_client_format_list_responds_ok) {
     FakeClipboard clip;
@@ -695,6 +973,309 @@ RTSC_TEST(cliprdr_server_empty_client_format_list_responds_ok) {
     const CliprdrPdu resp = DecodeChunk(sent.back());
     CHECK(resp.header.msg_type == CliprdrMsgType::kFormatListResponse);
     CHECK_EQ(resp.header.msg_flags, static_cast<uint16_t>(kClipResponseOk));
+}
+
+// A Format List Response with a body is malformed: the verdict is carried in
+// msgFlags and the response has no payload ([MS-RDPECLIP] 2.2.3.2).
+RTSC_TEST(cliprdr_server_format_list_response_must_be_empty) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    FeedPdu(*server, CliprdrMsgType::kFormatListResponse, kClipResponseOk,
+            {0x00});
+    CHECK_EQ(server->format_list_response_received_count(),
+             static_cast<unsigned>(0));
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+
+    FeedPdu(*server, CliprdrMsgType::kFormatListResponse, kClipResponseOk, {});
+    CHECK_EQ(server->format_list_response_received_count(),
+             static_cast<unsigned>(1));
+}
+
+// Lock Clip Data carries exactly one 4-byte clipDataId; a longer body is
+// rejected before it can poison the server lock state.
+RTSC_TEST(cliprdr_server_lock_clip_data_body_is_exact) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    FeedPdu(*server, CliprdrMsgType::kLockClipData, 0,
+            {0x34, 0x12, 0x00, 0x00, 0xFF});
+    CHECK_EQ(server->locked_clipdata_id(), static_cast<uint32_t>(0));
+    CHECK_EQ(server->lock_clipdata_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+
+    FeedPdu(*server, CliprdrMsgType::kLockClipData, 0, {0x34, 0x12, 0x00, 0x00});
+    CHECK_EQ(server->locked_clipdata_id(), static_cast<uint32_t>(0x1234));
+    CHECK_EQ(server->lock_clipdata_count(), static_cast<unsigned>(1));
+}
+
+// A Format Data Request with a longer body is malformed and answered with
+// nothing (no format is served on a malformed request).
+RTSC_TEST(cliprdr_server_format_data_request_body_is_exact) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    FeedPdu(*server, CliprdrMsgType::kFormatDataRequest, 0,
+            {1, 0, 0, 0, 0});
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server->format_data_request_count(), static_cast<unsigned>(0));
+}
+
+// Clipboard Capabilities are a 4-byte header followed by exactly
+// cCapabilitiesSets sets ([MS-RDPECLIP] 2.2.2.1); trailing bytes are a
+// framing error and must not change the negotiated flags.
+RTSC_TEST(cliprdr_server_caps_trailing_bytes_rejected) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+
+    auto body = ClientCapsBody(rtsc::channel::kClipCapsUseLongFormatNames);
+    body.push_back(0xFF);
+    body.push_back(0xFF);
+    FeedPdu(*server, CliprdrMsgType::kClipCaps, 0, body);
+    CHECK_EQ(server->client_caps_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server->client_flags(), static_cast<uint32_t>(0));
+
+    FeedPdu(*server, CliprdrMsgType::kClipCaps, 0,
+            ClientCapsBody(rtsc::channel::kClipCapsUseLongFormatNames));
+    CHECK_EQ(server->client_caps_count(), static_cast<unsigned>(1));
+    CHECK((server->client_flags() &
+           rtsc::channel::kClipCapsUseLongFormatNames) != 0);
+}
+
+// A Format Data Response with CB_RESPONSE_FAIL must carry no data
+// ([MS-RDPECLIP] 2.2.3.3); the payload is discarded and counted malformed.
+RTSC_TEST(cliprdr_server_fail_response_with_data_is_malformed) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse,
+            static_cast<uint16_t>(kClipResponseFail), {0xDE, 0xAD});
+
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(clip.write_count_, static_cast<unsigned>(0));
+
+    // A clean FAIL (no data) is still accepted as a failed request.
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse,
+            static_cast<uint16_t>(kClipResponseFail), {});
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+}
+
+// S3c: when the client's new Format List no longer offers the format of an
+// outstanding eager request, that request becomes stale. Its late answer must
+// not be written, and no new request may be issued that the stale answer could
+// satisfy (Format Data Response carries no format id).
+RTSC_TEST(cliprdr_server_stale_format_response_dropped_after_list_change) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    const size_t after_start = sent.size();
+
+    ByteWriter first;
+    first.u32le(kCfText);
+    for (int i = 0; i < 32; ++i) first.u8(0);
+    first.u32le(kCfUnicodeText);
+    for (int i = 0; i < 32; ++i) first.u8(0);
+    FeedPdu(*server, CliprdrMsgType::kFormatList, 0, first.take());
+    CHECK_EQ(server->pending_format_for_test(),
+             static_cast<uint32_t>(kCfUnicodeText));
+
+    const size_t after_first = sent.size();
+    ByteWriter second;
+    second.u32le(kCfDib);
+    for (int i = 0; i < 32; ++i) second.u8(0);
+    FeedPdu(*server, CliprdrMsgType::kFormatList, 0, second.take());
+    CHECK_EQ(server->pending_format_for_test(),
+             static_cast<uint32_t>(kCfUnicodeText));
+    CHECK_EQ(sent.size(), after_first + 1);  // only the list response
+    CHECK_EQ(server->RequestClientFormat(kCfDib), false);  // stale in flight
+
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse, kClipResponseOk,
+            std::vector<uint8_t>{0x41, 0x42});
+    CHECK_EQ(clip.write_count_, static_cast<unsigned>(0));
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(0));
+
+    CHECK_EQ(server->RequestClientFormat(kCfDib), true);
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse, kClipResponseOk,
+            std::vector<uint8_t>{0x10, 0x20});
+    CHECK_EQ(clip.write_count_, static_cast<unsigned>(1));
+    (void)after_start;
+}
+// A channel message must consist of whole cliprdr PDUs; a trailing partial PDU
+// is malformed even though the complete PDUs before it are processed.
+RTSC_TEST(cliprdr_server_trailing_partial_pdu_is_malformed) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    const size_t after_start = sent.size();
+
+    std::vector<uint8_t> message =
+        BuildCliprdrPdu(CliprdrMsgType::kFormatList, 0, {});
+    message.push_back(0x01);
+    message.push_back(0x02);
+    for (const auto& chunk : FragmentChannelMessage(message)) {
+        server->OnChannelData(chunk.data(), chunk.size());
+    }
+    CHECK_EQ(server->malformed_pdu_count(), static_cast<unsigned>(1));
+    // The complete Format List before the junk was still answered.
+    CHECK_EQ(sent.size(), after_start + 1);
+}
+// Same directory rule on the server: a directory descriptor cannot be served.
+RTSC_TEST(cliprdr_server_directory_contents_fail) {
+    FakeClipboard clip;
+    FakeProvider provider;
+    rtsc::clipboard::FileInfo dir;
+    dir.name = u"docs";
+    dir.is_directory = true;
+    dir.size = 0;
+    provider.files = {dir};
+    provider.blocks = {{}};
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->EnableFileClip();
+    server->SetFileListProvider(&provider);
+    server->Start();
+
+    FeedPdu(*server, CliprdrMsgType::kFileContentsRequest, 0,
+            FcrBody(3, 0, kFileContentsSize, 0, 8));
+    CHECK_EQ(DecodeChunk(sent.back()).header.msg_flags,
+             static_cast<uint16_t>(kClipResponseFail));
+
+    FeedPdu(*server, CliprdrMsgType::kFileContentsRequest, 0,
+            FcrBody(4, 0, kFileContentsRange, 0, 4));
+    CHECK_EQ(DecodeChunk(sent.back()).header.msg_flags,
+             static_cast<uint16_t>(kClipResponseFail));
+    CHECK_EQ(server->file_contents_request_rejected(), static_cast<unsigned>(2));
+}
+// [MS-RDPECLIP] 1.3.1.2: the File List format is identified by its registered
+// name, so a custom id named FileGroupDescriptorW must not be eager-synced as
+// text data, and RequestClientFormat must refuse it.
+RTSC_TEST(cliprdr_server_custom_file_list_format_recognized_by_name) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    FeedClientCaps(*server, rtsc::channel::kClipCapsUseLongFormatNames);
+    const size_t after_caps = sent.size();
+
+    ByteWriter body;
+    body.u32le(0xC001);
+    for (char16_t c : std::u16string(rtsc::proto::kFileGroupDescriptorName)) {
+        body.u16le(static_cast<uint16_t>(c));
+    }
+    body.u16le(0);
+    body.u32le(static_cast<uint32_t>(kCfUnicodeText));
+    body.u16le(0);
+    FeedPdu(*server, CliprdrMsgType::kFormatList, 0, body.take());
+
+    CHECK_EQ(server->remote_file_list_format_id(), static_cast<uint32_t>(0xC001));
+    bool requested_file_list = false;
+    bool requested_text = false;
+    for (size_t i = after_caps; i < sent.size(); ++i) {
+        const CliprdrPdu pdu = DecodeChunk(sent[i]);
+        if (pdu.header.msg_type != CliprdrMsgType::kFormatDataRequest) continue;
+        const uint32_t id = ReadU32Le(pdu.data);
+        if (id == 0xC001) requested_file_list = true;
+        if (id == static_cast<uint32_t>(kCfUnicodeText)) requested_text = true;
+    }
+    CHECK(!requested_file_list);
+    CHECK(requested_text);
+
+    // Clear the eager text request, then the file-list id must still be refused.
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse, kClipResponseOk, {});
+    CHECK(!server->RequestClientFormat(0xC001));
+
+    // A list that offers only the file-list format triggers no request at all.
+    ByteWriter only;
+    only.u32le(0xC001);
+    for (char16_t c : std::u16string(rtsc::proto::kFileGroupDescriptorName)) {
+        only.u16le(static_cast<uint16_t>(c));
+    }
+    only.u16le(0);
+    const size_t before_only = sent.size();
+    FeedPdu(*server, CliprdrMsgType::kFormatList, 0, only.take());
+    for (size_t i = before_only; i < sent.size(); ++i) {
+        const CliprdrPdu pdu = DecodeChunk(sent[i]);
+        CHECK(pdu.header.msg_type != CliprdrMsgType::kFormatDataRequest);
+    }
+}
+// A Format List that drops the format of an in-flight request marks it stale,
+// and its own eager-sync request must not slip past the one-outstanding-request
+// gate: if it did, the stale verdict would swallow the answer to the new
+// request and the local clipboard would stay empty. This pins both halves --
+// no second request is emitted while one is pending, and the late answer for
+// the invalidated request is discarded rather than applied.
+RTSC_TEST(cliprdr_server_stale_request_gates_the_eager_sync) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->Start();
+    FeedClientCaps(*server, 0);
+
+    CHECK(server->RequestClientFormat(kCfDib));
+    const size_t after_dib_request = sent.size();
+
+    // The new list offers only CF_UNICODETEXT, so CF_DIB is stale.
+    ByteWriter list;
+    list.u32le(static_cast<uint32_t>(kCfUnicodeText));
+    for (int i = 0; i < 32; ++i) list.u8(0);
+    FeedPdu(*server, CliprdrMsgType::kFormatList, 0, list.take());
+    // Only the FLR answer went out: the eager request was refused while a
+    // request was still outstanding.
+    CHECK_EQ(sent.size(), after_dib_request + 1);
+    CHECK_EQ(server->format_data_request_sent(), static_cast<unsigned>(1));
+    CHECK_EQ(server->pending_format_for_test(),
+             static_cast<uint32_t>(kCfDib));
+
+    // The stale answer arrives: it must be dropped, not written as CF_DIB data.
+    const std::vector<uint8_t> text = {0x41, 0x00, 0x00, 0x00};
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse, kClipResponseOk, text);
+    CHECK_EQ(clip.write_count_, static_cast<unsigned>(0));
+    CHECK_EQ(server->format_data_applied_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(0));
+
+    // With the request slot free the next eager sync is issued and served.
+    CHECK(server->RequestClientFormat(kCfUnicodeText));
+    FeedPdu(*server, CliprdrMsgType::kFormatDataResponse, kClipResponseOk, text);
+    CHECK(clip.data_[kCfUnicodeText] == text);
+    CHECK_EQ(server->format_data_applied_count(), static_cast<unsigned>(1));
+}
+
+// batch744: the server's Format Data Request is a wait too. A client that never
+// answers must not hold the single request slot forever, otherwise every later
+// request (including the eager sync after a new Format List) is refused and the
+// remote clipboard silently stops arriving.
+RTSC_TEST(cliprdr_server_format_request_times_out) {
+    FakeClipboard clip;
+    std::vector<std::vector<uint8_t>> sent;
+    auto server = MakeServer(&clip, sent);
+    server->SetFormatRequestTimeoutMs(50);
+    server->Start();
+    FeedClientCaps(*server, 0);
+
+    CHECK(server->RequestClientFormat(kCfUnicodeText));
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(kCfUnicodeText));
+    server->Poll(std::chrono::steady_clock::now());
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(kCfUnicodeText));
+    CHECK_EQ(server->format_request_timeout_count(), static_cast<unsigned>(0));
+
+    server->Poll(std::chrono::steady_clock::now() + std::chrono::milliseconds(200));
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(0));
+    CHECK_EQ(server->format_request_timeout_count(), static_cast<unsigned>(1));
+
+    // The released slot accepts a new request.
+    CHECK(server->RequestClientFormat(kCfDib));
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(kCfDib));
+
+    // Zero disables the release, as on the client side.
+    server->SetFormatRequestTimeoutMs(0);
+    server->Poll(std::chrono::steady_clock::now() + std::chrono::hours(1));
+    CHECK_EQ(server->pending_format_for_test(), static_cast<uint32_t>(kCfDib));
+    CHECK_EQ(server->format_request_timeout_count(), static_cast<unsigned>(1));
 }
 
 int main() { return rtsc::test::run_all("rtsc_cliprdr_server_tests"); }

@@ -15,8 +15,17 @@
 
 namespace rtsc::ui {
 
+// Upper bound on the pixels a Surface may hold (8192 x 8192, the project's
+// maximum desktop). `uint16_t * uint16_t` can express 4.29e9 pixels (17 GiB at
+// 4 bytes each); the constructor caps the allocation so a malformed dimension
+// pair degrades to an empty surface instead of throwing bad_alloc.
+inline constexpr uint64_t kMaxSurfacePixels = 8192ull * 8192ull;
+
 class Surface {
  public:
+    // Constructs a top-down RGBA8888 buffer. A dimension pair whose pixel
+    // product exceeds kMaxSurfacePixels is clamped to an empty surface; use
+    // `size()` to detect that.
     Surface(uint16_t width, uint16_t height);
 
     uint16_t width() const noexcept { return width_; }
@@ -67,11 +76,13 @@ class Surface {
 // pixel are swapped; alpha is untouched). `dst_bgra` and `src_rgba` may alias.
 //
 // This is the hot path of the Win32 Present(): it runs once per rendered frame
-// over the whole client area, so it is deliberately vectorised (two pixels per
-// 64-bit word, three masks/shifts per word) instead of a per-byte loop -- a
-// 1280x1024 frame measures ~0.36 ms instead of ~0.97 ms on the same Release
-// build. Kept a free function so it is testable off-platform and measurable
-// headlessly.
+// over the whole client area. Two implementations are compiled in: an SSSE3
+// pshufb loop (four pixels per 16-byte load) and a 64-bit mask-and-shift loop
+// (two pixels per word) used when CPUID reports no SSSE3. A 1280x1024 frame
+// measures ~0.13-0.15 ms on the SSSE3 path and ~0.35 ms on the fallback, against
+// ~0.95 ms for the old per-byte loop, on the same Release build. Both are
+// bit-identical. Kept a free function so it is testable off-platform and
+// measurable headlessly.
 void RgbaToBgra(uint8_t* dst_bgra, const uint8_t* src_rgba, size_t pixel_count);
 
 }  // namespace rtsc::ui

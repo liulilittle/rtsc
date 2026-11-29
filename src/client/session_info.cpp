@@ -100,7 +100,11 @@ SessionInfo CollectSessionInfo(const SessionInfoInput& in, std::time_t now) {
     SessionInfo si;
 
     si.timestamp_utc = FormatUtcTimestamp(now);
-    si.activity_id = GenerateActivityId();
+    // The session's activity id is stable: when the caller knows it, the
+    // collector must not re-roll a fresh id on every call (the dialog polls
+    // once a second, so a fresh id would change the field while it is open).
+    si.activity_id =
+        in.activity_id.empty() ? GenerateActivityId() : in.activity_id;
 
     // [Client details]
     si.client_architecture = kArch;

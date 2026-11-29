@@ -13,7 +13,9 @@ namespace rtsc::proto {
 namespace {
 
 constexpr uint8_t kSegmentedSingle = 0xE0;
+constexpr uint8_t kSegmentedMultipart = 0xE1;
 constexpr uint8_t kCompressTypeLite = 0x06;
+constexpr uint8_t kCompressTypeRdp8 = 0x04;
 constexpr uint8_t kPacketCompressed = 0x20;
 
 // Reads bits most-significant first, bounded by `end` bits ([MS-RDPEGFX]
@@ -166,15 +168,92 @@ BulkDecompressor::BulkDecompressor() : history_(kHistorySize) {}
 
 size_t BulkDecompressor::Decompress(const std::vector<uint8_t>& input,
                                     std::vector<uint8_t>* output) {
+  if (input.empty()) return 0;
+  if (input[0] == kSegmentedSingle) {
+    // The SINGLE descriptor is not part of the bulkData: drop it so the
+    // segment body starts with the RDP8_BULK_ENCODED_DATA header.
+    return DecompressSingle(
+        std::vector<uint8_t>(input.begin() + 1, input.end()), output);
+  }
+  if (input[0] == kSegmentedMultipart) {
+    return DecompressMultipart(input, output);
+  }
+  return 0;
+}
+
+bool BulkDecompressor::IsLiteSingleSegment(const std::vector<uint8_t>& input) {
+  // [MS-RDPEDYC] 2.2.3.3/2.2.3.4: the Data field is an RDP_SEGMENTED_DATA
+  // holding a single RDP8_BULK_ENCODED_DATA segment, compressed with the
+  // RDP 8.0 Lite profile (type 0x06). MULTIPART and the full RDP 8.0 type
+  // (0x04) are graphics-pipeline forms and MUST NOT appear on this transport.
+  if (input.size() < 3) return false;
+  if (input[0] != kSegmentedSingle) return false;
+  return (input[1] & 0x0F) == kCompressTypeLite;
+}
+
+size_t BulkDecompressor::DecompressMultipart(
+    const std::vector<uint8_t>& input, std::vector<uint8_t>* output) {
+  // descriptor (1) + segmentCount (2) + uncompressedSize (4) = 7 bytes minimum.
+  if (input.size() < 7) return 0;
+  const uint16_t segment_count =
+      static_cast<uint16_t>(input[1] | (static_cast<uint16_t>(input[2]) << 8));
+  const uint32_t uncompressed_size =
+      static_cast<uint32_t>(input[3]) |
+      (static_cast<uint32_t>(input[4]) << 8) |
+      (static_cast<uint32_t>(input[5]) << 16) |
+      (static_cast<uint32_t>(input[6]) << 24);
+  if (segment_count == 0) return 0;
+
+  size_t offset = 7;
+  size_t total = 0;
+  for (uint16_t i = 0; i < segment_count; ++i) {
+    if (offset + 4 > input.size()) return 0;
+    const uint32_t size =
+        static_cast<uint32_t>(input[offset]) |
+        (static_cast<uint32_t>(input[offset + 1]) << 8) |
+        (static_cast<uint32_t>(input[offset + 2]) << 16) |
+        (static_cast<uint32_t>(input[offset + 3]) << 24);
+    offset += 4;
+    if (size == 0 || offset + size > input.size()) return 0;
+    const size_t written =
+        DecompressSingle(
+            std::vector<uint8_t>(input.begin() + static_cast<std::ptrdiff_t>(offset),
+                                 input.begin() + static_cast<std::ptrdiff_t>(offset + size)),
+            output);
+    if (written == 0) return 0;
+    offset += size;
+    total += written;
+  }
+  if (offset != input.size()) return 0;
+  if (total != uncompressed_size) return 0;
+  return total;
+}
+
+size_t BulkDecompressor::DecompressSingle(const std::vector<uint8_t>& input,
+                                          std::vector<uint8_t>* output) {
+  // `input` is the bulkData: header byte followed by the encoded payload.
   if (input.size() < 2) return 0;
-  if (input[0] != kSegmentedSingle) return 0;  // MULTIPART is not valid here
-  const uint8_t header = input[1];
-  if ((header & 0x0F) != kCompressTypeLite) return 0;
+  const uint8_t header = input[0];
+  const uint8_t type = header & 0x0F;
+  // RDP 8.0 (0x04) and RDP 8.0 Lite (0x06) share the bitstream format; they
+  // differ only in the history window and the per-segment ceiling.
+  size_t history_size = 0;
+  size_t segment_limit = 0;
+  if (type == kCompressTypeRdp8) {
+    history_size = kRdp8HistorySize;
+    segment_limit = kMaxRdp8SegmentSize;
+  } else if (type == kCompressTypeLite) {
+    history_size = kHistorySize;
+    segment_limit = kMaxSegmentSize;
+  } else {
+    return 0;
+  }
+  EnsureHistory(history_size);
 
   if ((header & kPacketCompressed) == 0) {
-    const size_t data_size = input.size() - 2;
-    if (data_size > kMaxSegmentSize) return 0;
-    AppendRaw(input, 2, data_size, output);
+    const size_t data_size = input.size() - 1;
+    if (data_size > segment_limit) return 0;
+    AppendRaw(input, 1, data_size, output);
     return data_size;
   }
 
@@ -183,12 +262,12 @@ size_t BulkDecompressor::Decompress(const std::vector<uint8_t>& input,
   if (input.size() < 3) return 0;
   const uint8_t trailer = input.back();
   const size_t unused_bits = trailer & 0x07;
-  const size_t encoded_bytes = input.size() - 3;
+  const size_t encoded_bytes = input.size() - 2;
   const size_t total_bits = encoded_bytes * 8;
   if (unused_bits > total_bits) return 0;
   const size_t bit_count = total_bits - unused_bits;
 
-  BitReader bits(input, 2, bit_count);
+  BitReader bits(input, 1, bit_count);
   size_t written = 0;
 
   while (bits.remaining() > 0) {
@@ -207,13 +286,13 @@ size_t BulkDecompressor::Decompress(const std::vector<uint8_t>& input,
     if (token->kind == TokenKind::kNullLiteral) {
       uint32_t value = 0;
       if (!bits.Read(8, &value)) return 0;
-      if (written + 1 > kMaxSegmentSize) return 0;
+      if (written + 1 > segment_limit) return 0;
       PushLiteral(static_cast<uint8_t>(value), output);
       ++written;
       continue;
     }
     if (token->kind == TokenKind::kLiteral) {
-      if (written + 1 > kMaxSegmentSize) return 0;
+      if (written + 1 > segment_limit) return 0;
       PushLiteral(token->literal, output);
       ++written;
       continue;
@@ -225,12 +304,13 @@ size_t BulkDecompressor::Decompress(const std::vector<uint8_t>& input,
     if (distance == 0) {
       uint32_t run_length = 0;
       if (!bits.Read(15, &run_length)) return 0;
-      if (run_length > kMaxSegmentSize - written) return 0;
+      if (run_length > segment_limit - written) return 0;
       if (!bits.AlignToByte()) return 0;
       if (!bits.ReadBytes(run_length, output)) return 0;
       for (size_t i = 0; i < run_length; ++i) {
         history_[position_] = (*output)[output->size() - run_length + i];
         position_ = (position_ + 1) % history_.size();
+        ++written_;
       }
       written += run_length;
       continue;
@@ -249,12 +329,29 @@ size_t BulkDecompressor::Decompress(const std::vector<uint8_t>& input,
       if (!bits.Read(value_bits, &value)) return 0;
       length = (size_t{1} << value_bits) + value;
     }
-    if (length > kMaxSegmentSize - written) return 0;
+    if (length > segment_limit - written) return 0;
     CopyMatch(distance, length, output);
     written += length;
   }
 
   return written;
+}
+
+void BulkDecompressor::EnsureHistory(size_t size) {
+  if (history_.size() >= size) return;
+  // Grow without discarding the bytes a previous segment produced: the tail of
+  // the old window becomes the head of the new one, so a match that references
+  // them still resolves. A window that has never been written has nothing to
+  // migrate and stays zeroed.
+  std::vector<uint8_t> grown(size, 0);
+  const size_t old = history_.size();
+  if (written_ > 0) {
+    for (size_t i = 0; i < old; ++i) {
+      grown[i] = history_[(position_ + i) % old];
+    }
+    position_ = old;
+  }
+  history_.swap(grown);
 }
 
 void BulkDecompressor::AppendRaw(const std::vector<uint8_t>& input,
@@ -266,6 +363,7 @@ void BulkDecompressor::AppendRaw(const std::vector<uint8_t>& input,
   for (size_t i = 0; i < count; ++i) {
     history_[position_] = input[offset + i];
     position_ = (position_ + 1) % history_.size();
+    ++written_;
   }
 }
 
@@ -273,6 +371,7 @@ void BulkDecompressor::PushLiteral(uint8_t value,
                                    std::vector<uint8_t>* output) {
   history_[position_] = value;
   position_ = (position_ + 1) % history_.size();
+  ++written_;
   output->push_back(value);
 }
 
@@ -284,6 +383,7 @@ void BulkDecompressor::CopyMatch(uint32_t distance, size_t length,
     const uint8_t value = history_[source];
     history_[position_] = value;
     position_ = (position_ + 1) % history_size;
+    ++written_;
     output->push_back(value);
     source = (source + 1) % history_size;
   }

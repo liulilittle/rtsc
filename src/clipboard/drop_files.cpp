@@ -146,4 +146,32 @@ std::unique_ptr<DropFileList> CreateDropFileListFromBytes(
     return std::make_unique<DropFileList>(std::move(paths));
 }
 
+std::vector<uint8_t> MakeHdropBytes(
+    const std::vector<std::u16string>& full_paths) {
+    // DROPFILES header: pFiles(4) = table offset, pt(8) = unused, fNC(4) =
+    // unused, fWide(4) = UTF-16LE. File table starts right after the header.
+    constexpr size_t kPFilesOffset = 0;
+    constexpr size_t kFWideOffset = 16;
+    std::vector<uint8_t> b(kDropFilesHeaderSize, 0);
+    // pFiles == header size: the table starts immediately after the header.
+    b[kPFilesOffset + 0] = static_cast<uint8_t>(kDropFilesHeaderSize & 0xFF);
+    b[kPFilesOffset + 1] = static_cast<uint8_t>((kDropFilesHeaderSize >> 8) & 0xFF);
+    b[kPFilesOffset + 2] = static_cast<uint8_t>((kDropFilesHeaderSize >> 16) & 0xFF);
+    b[kPFilesOffset + 3] = static_cast<uint8_t>((kDropFilesHeaderSize >> 24) & 0xFF);
+    // fWide == 1: UTF-16LE table.
+    b[kFWideOffset + 0] = 1;
+    for (const auto& path : full_paths) {
+        for (char16_t c : path) {
+            b.push_back(static_cast<uint8_t>(c & 0xFF));
+            b.push_back(static_cast<uint8_t>((c >> 8) & 0xFF));
+        }
+        b.push_back(0);
+        b.push_back(0);
+    }
+    // Final empty string = the double NUL terminator Windows produces.
+    b.push_back(0);
+    b.push_back(0);
+    return b;
+}
+
 }  // namespace rtsc::clipboard

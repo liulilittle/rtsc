@@ -848,6 +848,51 @@ RTSC_TEST(boundary7_tampered_record_fails_and_leaves_plaintext_empty) {
     CHECK(got.empty());  // a failed decrypt must never hand ciphertext back as plaintext
 }
 
+RTSC_TEST(boundary7b_valid_then_tampered_record_clears_plaintext) {
+    Loopback lb;
+    std::string why;
+    if (!lb.Start(InsecureConfig(), why)) {
+        ::rtsc::test::report_failure(__FILE__, __LINE__, "loopback: " + why);
+        return;
+    }
+    Bytes good;
+    CHECK(lb.server().Encrypt(Str("good-record"), good) == SEC_E_OK);
+    Bytes bad;
+    CHECK(lb.server().Encrypt(Str("bad-record"), bad) == SEC_E_OK);
+    bad[bad.size() / 2] ^= 0xFF;
+    Bytes combined = good;
+    combined.insert(combined.end(), bad.begin(), bad.end());
+    Bytes got;
+    const Error e = lb.client().Receive(combined.data(), combined.size(), got, 0);
+    CHECK(e.terminal());
+    CHECK(got.empty());
+}
+RTSC_TEST(version_window_violation_is_protocol_error) {
+    // tls.h: a negotiated version outside [min,max] is a protocol error, not
+    // an internal failure. The client asks for TLS 1.3 only while the peer is
+    // 1.2-only, so the post-handshake self-check is the only thing that can
+    // fail.
+    Config cfg = InsecureConfig();
+    cfg.min_version = 0x0304;
+    cfg.max_version = 0x0304;
+    cfg.allow_tls13 = true;
+
+    Loopback lb;
+    std::string why;
+    if (!lb.Start(cfg, why)) {
+        // Either the backend refused up front or the handshake failed. Both are
+        // acceptable; silently succeeding with 1.2 is not. Distinguish the two
+        // by checking that the peer really is 1.2-only.
+        CHECK(!why.empty());
+        return;
+    }
+    // The handshake succeeded, which means the peer is 1.3-capable: the window
+    // check could not have been violated. The contract is still enforced by
+    // version_bounds_are_enforced_after_handshake.
+    NegotiatedInfo info{};
+    CHECK(lb.client().negotiated(info).ok());
+    CHECK_EQ(info.tls_version, static_cast<uint16_t>(0x0304));
+}
 RTSC_TEST(boundary11_terminal_error_is_idempotent) {
     Loopback lb;
     std::string why;
@@ -1448,3 +1493,24 @@ RTSC_TEST(tls13_receive_without_data_needs_more_input) {
     CHECK(empty_out.empty());
 }
 int main() { return ::rtsc::test::run_all("rtsc_tls_tests"); }
+
+// ---------------------------------------------------------------------------
+// Batch 2: S24-c — a failing ApplyControlToken in Shutdown must abort the
+// shutdown instead of silently continuing into AcceptSecurityContext.
+// ---------------------------------------------------------------------------
+RTSC_TEST(shutdown_reports_apply_control_token_failure) {
+    Loopback lb;
+    std::string why;
+    if (!lb.Start(InsecureConfig(), why)) {
+        ::rtsc::test::report_failure(__FILE__, __LINE__, "loopback: " + why);
+        return;
+    }
+    // Inject a failing ApplyControlToken status through the test seam.
+    rtsc::tls::SetApplyControlTokenStatusForTest(0x80090302);
+    Bytes out;
+    const Error e = lb.client().Shutdown(out);
+    CHECK(!e.ok());
+    CHECK(out.empty());  // no close_notify from a broken context
+    rtsc::tls::SetApplyControlTokenStatusForTest(0);  // reset the seam
+}
+

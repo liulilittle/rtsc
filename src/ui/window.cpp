@@ -89,8 +89,14 @@ std::unique_ptr<Window> CreateWindow(uint16_t width, uint16_t height,
 }
 
 void ToggleFullscreen(const std::vector<std::unique_ptr<Window>>& windows) {
+    if (windows.empty()) return;
+    // Fullscreen is session-wide: the other windows are rebuilt from the first
+    // one and the saved .rdp takes the first one, so every window must end up
+    // with the SAME state. Reading the toggle per window inverted windows that
+    // had drifted apart, so they could never converge again.
+    const bool target = !windows.front()->fullscreen();
     for (const auto& w : windows) {
-        w->SetFullscreen(!w->fullscreen());
+        w->SetFullscreen(target);
     }
 }
 

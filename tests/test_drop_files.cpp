@@ -20,6 +20,7 @@ namespace {
 
 using rtsc::clipboard::CreateDropFileListFromBytes;
 using rtsc::clipboard::DropFileList;
+using rtsc::clipboard::MakeHdropBytes;
 
 // Appends `s` as a null-terminated UTF-16LE string to `b`.
 void AppendWide(std::vector<uint8_t>& b, const std::u16string& s) {
@@ -129,7 +130,113 @@ const std::vector<uint8_t> kTen = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
 
 }  // namespace
 
-// ---- parsing --------------------------------------------------------------
+// Serializes `paths` with MakeHdropBytes and parses it back with
+// CreateDropFileListFromBytes, asserting the file list comes back unchanged.
+std::unique_ptr<DropFileList> RoundTrip(const std::vector<std::u16string>& paths) {
+    const auto bytes = MakeHdropBytes(paths);
+    return CreateDropFileListFromBytes(bytes);
+}
+
+// ---- round trip (serialization <-> parsing symmetry) ------------------------
+
+RTSC_TEST(drop_files_round_trip_single_file) {
+    const std::filesystem::path p = MakeTempFileNamed(u"report.txt", kTen);
+    TempScope guard{p};
+    auto r = RoundTrip({p.u16string()});
+    if (!NeedProvider(r != nullptr)) return;
+    CHECK_EQ(r->file_count(), static_cast<uint32_t>(1));
+    rtsc::clipboard::FileInfo info;
+    CHECK(r->file_info(0, info));
+    CHECK(info.name == u"report.txt");
+}
+
+RTSC_TEST(drop_files_round_trip_multiple_files_order) {
+    const std::filesystem::path f1 = MakeTempFileNamed(u"1.txt", kTen);
+    const std::filesystem::path f2 = MakeTempFileNamed(u"2.txt", kTen);
+    const std::filesystem::path f3 = MakeTempFileNamed(u"3.txt", kTen);
+    TempScope guard3{f3};
+    TempScope guard2{f2};
+    TempScope guard1{f1};
+    auto r = RoundTrip({f1.u16string(), f2.u16string(), f3.u16string()});
+    if (!NeedProvider(r != nullptr)) return;
+    CHECK_EQ(r->file_count(), static_cast<uint32_t>(3));
+    rtsc::clipboard::FileInfo info;
+    CHECK(r->file_info(0, info));
+    CHECK(info.name == u"1.txt");
+    CHECK(r->file_info(1, info));
+    CHECK(info.name == u"2.txt");
+    CHECK(r->file_info(2, info));
+    CHECK(info.name == u"3.txt");
+}
+
+RTSC_TEST(drop_files_round_trip_space_and_cjk_names) {
+    const std::filesystem::path f1 =
+        MakeTempFileNamed(u"报告 2024.txt", kTen);
+    const std::filesystem::path f2 = MakeTempFileNamed(u"my file.txt", kTen);
+    TempScope guard2{f2};
+    TempScope guard1{f1};
+    auto r = RoundTrip({f1.u16string(), f2.u16string()});
+    if (!NeedProvider(r != nullptr)) return;
+    CHECK_EQ(r->file_count(), static_cast<uint32_t>(2));
+    rtsc::clipboard::FileInfo info;
+    CHECK(r->file_info(0, info));
+    CHECK(info.name == u"报告 2024.txt");
+    CHECK(r->file_info(1, info));
+    CHECK(info.name == u"my file.txt");
+}
+
+RTSC_TEST(drop_files_round_trip_empty_list_is_zero_file_provider) {
+    auto r = RoundTrip({});
+    if (!NeedProvider(r != nullptr)) return;
+    CHECK_EQ(r->file_count(), static_cast<uint32_t>(0));
+    rtsc::clipboard::FileInfo info;
+    CHECK_EQ(r->file_info(0, info), false);
+}
+
+RTSC_TEST(drop_files_round_trip_long_path) {
+    // A path near the Win32 MAX_PATH boundary (260 chars).
+    std::u16string long_path = u"C:\\";
+    long_path.append(std::u16string(240, u'd'));
+    long_path.append(u"\\name.txt");
+    auto r = RoundTrip({long_path});
+    if (!NeedProvider(r != nullptr)) return;
+    CHECK_EQ(r->file_count(), static_cast<uint32_t>(1));
+    // The path does not exist on disk, so file_info must fail closed (it must
+    // not fabricate a size for a file it cannot stat).
+    rtsc::clipboard::FileInfo info;
+    CHECK_EQ(r->file_info(0, info), false);
+}
+
+RTSC_TEST(drop_files_round_trip_bytes_match_windows_layout) {
+    // Byte-exact: pFiles==20 (0x20), fWide==1, first name byte at offset 20 is
+    // 'C' of "C:\a.txt", double NUL at the end.
+    const std::vector<std::u16string> paths = {u"C:\\a.txt"};
+    const auto bytes = MakeHdropBytes(paths);
+    CHECK(bytes.size() >= static_cast<size_t>(24));
+    CHECK_EQ(bytes[0], static_cast<uint8_t>(20)); // pFiles = 20
+    CHECK_EQ(bytes[1], 0);
+    CHECK_EQ(bytes[2], 0);
+    CHECK_EQ(bytes[3], 0);
+    CHECK_EQ(bytes[16], static_cast<uint8_t>(1));     // fWide low byte = 1
+    CHECK_EQ(bytes[20], static_cast<uint8_t>('C'));   // first name starts here
+    // Last two bytes are the final double-NUL terminator.
+    CHECK_EQ(bytes[bytes.size() - 2], static_cast<uint8_t>(0));
+    CHECK_EQ(bytes[bytes.size() - 1], static_cast<uint8_t>(0));
+}
+
+RTSC_TEST(drop_files_make_hdrop_bytes_empty_input_is_valid_header_only) {
+    constexpr size_t kDropHeaderSize = 20;
+    const auto bytes = MakeHdropBytes({});
+    CHECK_EQ(bytes.size(), static_cast<size_t>(kDropHeaderSize + 2));
+    CHECK_EQ(bytes[0], static_cast<uint8_t>(kDropHeaderSize & 0xFF));
+    CHECK_EQ(bytes[16], static_cast<uint8_t>(1));
+    // Only the double NUL terminator remains.
+    CHECK_EQ(bytes[20], 0);
+    CHECK_EQ(bytes[21], 0);
+    auto r = CreateDropFileListFromBytes(bytes);
+    if (!NeedProvider(r != nullptr)) return;
+    CHECK_EQ(r->file_count(), static_cast<uint32_t>(0));
+}
 
 RTSC_TEST(drop_files_parses_single_file) {
     const std::filesystem::path file = MakeTempFileNamed(u"a.txt", kTen);

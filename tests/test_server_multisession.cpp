@@ -609,6 +609,123 @@ RTSC_TEST(server_multisession_cliprdr_concurrent_handshake) {
     CHECK_EQ(server.session_count(), 0);
 }
 
+// S-M0: SnapshotSessions() from the host thread while N sessions are live and
+// publishing on their own threads. Pins the three properties the aggregate API
+// exists to provide, none of which a single-session test can see:
+//   (1) one sample per live session, each carrying that session's own id (no
+//       deduplication, no shared row);
+//   (2) the per-session channel-presence flags come from that session's own
+//       handlers, so a session that has them reports true and the one channel
+//       the server was never configured with reports false;
+//   (3) reading is safe concurrently with publishing: repeated samples taken
+//       while the session threads run never observe a torn row.
+RTSC_TEST(server_multisession_diag_snapshot_covers_each_session) {
+    ServerConfig cfg;
+    cfg.port = 0;  // ephemeral
+    cfg.desktop_width = 64;
+    cfg.desktop_height = 48;
+    auto pattern = rtsc::server::MakeTestPatternSource();
+    SharedClipboard server_clip;
+
+    RdpServer server(cfg);
+    server.SetDesktopSource(pattern.get());
+    server.SetClipboard(&server_clip);
+    std::string error;
+    CHECK(server.Start(error));
+    const uint16_t port = server.bound_port();
+    std::thread runner([&server]() { server.Run(); });
+
+    // A live server with no sessions aggregates to nothing.
+    CHECK_EQ(server.SnapshotSessions().size(), static_cast<size_t>(0));
+
+    static constexpr size_t kSessions = 3;
+    std::atomic<int> ready{0};
+    std::atomic<int> go{0};
+    std::vector<ClipClient> clients(kSessions);
+    std::vector<std::thread> threads;
+    threads.reserve(kSessions);
+    for (size_t i = 0; i < kSessions; ++i) {
+        threads.emplace_back([&clients, &ready, &go, port, i]() {
+            ready.fetch_add(1);
+            while (go.load() == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            InitClipClient(port, 64, 48, clients[i]);
+        });
+    }
+    while (ready.load() < static_cast<int>(kSessions)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    go.store(1);
+    for (auto& t : threads) t.join();
+    for (size_t i = 0; i < kSessions; ++i) {
+        CHECK(clients[i].handshake_done);
+    }
+
+    // The publish cadence is ~1 s, so the counters only reflect the handshake
+    // after the next tick. Keep sampling (the concurrent read itself is the
+    // point) until every row reports the received Monitor Ready.
+    auto all_published = [&]() {
+        const auto samples = server.SnapshotSessions();
+        if (samples.size() != kSessions) return false;
+        for (const auto& s : samples) {
+            if (s.cliprdr.monitor_ready < 1u) return false;
+        }
+        return true;
+    };
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    bool published = false;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (all_published()) {
+            published = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(published);
+
+    const auto samples = server.SnapshotSessions();
+    CHECK_EQ(samples.size(), kSessions);
+    // (1) distinct non-zero ids, exactly one row per session.
+    for (size_t i = 0; i < samples.size(); ++i) {
+        CHECK(samples[i].session_id != 0u);
+        for (size_t j = i + 1; j < samples.size(); ++j) {
+            CHECK(samples[i].session_id != samples[j].session_id);
+        }
+    }
+    // (2) the two handlers this server creates are present per session; the
+    // audio handler is absent because no audio_source_factory is configured.
+    for (const auto& s : samples) {
+        CHECK(s.has_cliprdr);
+        CHECK(s.has_rdpdr);
+        CHECK(!s.has_rdpsnd);
+        CHECK(s.cliprdr.monitor_ready >= 1u);
+        CHECK(s.cliprdr.clip_caps >= 1u);
+        CHECK(s.rdpdr.server_announce >= 1u);
+        CHECK_EQ(s.cliprdr.malformed_pdu, 0u);
+        CHECK_EQ(s.rdpdr.malformed_pdu, 0u);
+        CHECK_EQ(s.rdpdr.outstanding, static_cast<size_t>(0));
+    }
+    // (3) a row never mixes sessions: the ids the aggregate reports are exactly
+    // the ids of the live sessions, seen again on a second read while the
+    // session threads are still running.
+    const auto again = server.SnapshotSessions();
+    CHECK_EQ(again.size(), kSessions);
+    for (size_t i = 0; i < again.size(); ++i) {
+        CHECK_EQ(again[i].session_id, samples[i].session_id);
+    }
+    CHECK_EQ(server.session_count(), kSessions);
+
+    for (size_t i = 0; i < kSessions; ++i) clients[i].transport->Close();
+    server.Stop();
+    runner.join();
+    CHECK_EQ(server.session_count(), 0);
+    // Once every session is gone the aggregate is empty again, so a host
+    // polling it cannot report stale rows.
+    CHECK_EQ(server.SnapshotSessions().size(), static_cast<size_t>(0));
+}
+
 // S-M2: two clients write their local clipboards concurrently (each write
 // walks the eager FormatDataResponse fill into the shared clipboard). The
 // backend must survive the interleaving and every write must land atomically.

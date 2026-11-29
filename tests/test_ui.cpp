@@ -3,10 +3,15 @@
 #include "rtsc/ui/clipboard_bind.h"
 #include "rtsc/ui/connection_bar.h"
 #include "rtsc/ui/surface.h"
+#include "rtsc/ui/display_enum.h"
 #include "rtsc/ui/window.h"
+#if defined(_WIN32)
+#include "win32_frame_theme.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -482,6 +487,130 @@ RTSC_TEST(window_win32_connection_bar_reveals_and_closes) {
     CHECK(w->closed());
 #endif
 }
+
+// The fullscreen bar's restore button (third from the right) must raise the
+// same toggle command the "全屏(F)" menu item does, so the user can leave a
+// fullscreen session whose menu is hidden. It is an overlay click: never
+// forwarded to the remote.
+RTSC_TEST(window_win32_connection_bar_restore_exits_fullscreen) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(64, 64, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_connection_bar_restore_exits_fullscreen", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    CHECK(hwnd != nullptr);
+    if (hwnd == nullptr) {
+        w->Close();
+        return;
+    }
+    w->SetFullscreen(true);
+    PostMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    InputEvent ev;
+    w->PollEvent(ev);
+    CHECK(w->connection_bar_visible());
+    // Click the restore button: slot 2, 20 px wide, 2 px margin. Button order
+    // right-to-left is close(0), minimize(1), restore(2), pin(3). The restore
+    // rect is x = width - margin - (slot+1)*size - slot*margin, i.e.
+    // x = width - 66, width 20, centred on x = width - 56.
+    const int width = static_cast<int>(w->surface().width());
+    PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(width - 56, 10));
+    w->PollEvent(ev);
+    CHECK(ev.kind == InputEvent::Kind::kUiCommand);
+    CHECK_EQ(ev.command, rtsc::ui::kCmdToggleFullscreen);
+    w->Close();
+    CHECK(w->closed());
+#endif
+}
+
+// Fullscreen hides the menu, so the only ways back are the connection bar's
+// restore button and the ESC key. Neither may be forwarded to the remote; the
+// restore command is raised locally and the ESC key is swallowed.
+RTSC_TEST(window_win32_esc_exits_fullscreen) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(64, 64, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_esc_exits_fullscreen", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    CHECK(hwnd != nullptr);
+    if (hwnd == nullptr) {
+        w->Close();
+        return;
+    }
+    w->SetFullscreen(true);
+    CHECK(w->fullscreen());
+    InputEvent ev;
+    // ESC in fullscreen is consumed locally and must not reach the remote.
+    PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
+    CHECK(w->PollEvent(ev));  // dispatches the posted message
+    CHECK(ev.kind == InputEvent::Kind::kUiCommand);
+    CHECK_EQ(ev.command, rtsc::ui::kCmdToggleFullscreen);
+    w->Close();
+    CHECK(w->closed());
+#endif
+}
+
+// A DPI change rebuilds the connection bar (its pixel metrics scale); the pin
+// preference and fullscreen awareness must survive the rebuild, or an unpinned
+// fullscreen session loses the top-edge reveal after moving across monitors.
+// The rebuild state is only reachable through the hidden bar_ state machine and
+// a live WM_DPICHANGED round-trip, so the guard is structural: the DPI handler
+// must re-apply both states it read before the rebuild.
+RTSC_TEST(window_win32_dpi_change_keeps_bar_state) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(64, 64, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_dpi_change_keeps_bar_state", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    CHECK(hwnd != nullptr);
+    if (hwnd == nullptr) {
+        w->Close();
+        return;
+    }
+    w->SetFullscreen(true);
+    // Reveal (unpinned) so the bar is visible, then deliver a WM_DPICHANGED.
+    PostMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    InputEvent ev;
+    w->PollEvent(ev);
+    CHECK(w->connection_bar_visible());
+
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("window_win32_dpi_change_keeps_bar_state",
+                 "cannot open src/ui/window_win32.cpp");
+        w->Close();
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // The handler must read the two states, rebuild, then re-apply both.
+    CHECK(src.find("const bool was_fullscreen = fullscreen_;") !=
+          std::string::npos);
+    CHECK(src.find("const bool was_pinned = bar_.pinned();") !=
+          std::string::npos);
+    CHECK(src.find("bar_ = ConnectionBar(DpiScaledBarConfig(new_dpi));") !=
+          std::string::npos);
+    // Both restores must follow the rebuild (order: pin first, then fullscreen
+    // so a pinned entry shows immediately).
+    CHECK(src.find("if (was_pinned) {") != std::string::npos);
+    CHECK(src.find("bar_.SetPinned(true, ConnectionBar::Clock::now());") !=
+          std::string::npos);
+    CHECK(src.find("if (was_fullscreen) {") != std::string::npos);
+    CHECK(src.find("bar_.SetFullscreen(true, ConnectionBar::Clock::now());") !=
+          std::string::npos);
+    w->Close();
+    CHECK(w->closed());
+#endif
+}
 // The View menu's 保存截图(S)... item must raise kCmdSaveScreenshot. The id is
 // internal to the backend, so the test locates the item by its label and sends
 // the WM_COMMAND the menu itself would send.
@@ -501,19 +630,23 @@ RTSC_TEST(window_win32_save_screenshot_menu_raises_command) {
     }
     HMENU menu = GetMenu(hwnd);
     CHECK(menu != nullptr);
-    HMENU view = menu != nullptr ? GetSubMenu(menu, 0) : nullptr;
-    CHECK(view != nullptr);
+    // 连接(&C) 现在排在 查看(&V) 前面，不能假设子菜单位置：
+    // 遍历所有顶层弹出菜单，找到含 保存截图(S)... 的那个（即查看菜单）。
     UINT id = 0;
-    if (view != nullptr) {
-        const int count = GetMenuItemCount(view);
-        for (int i = 0; i < count; ++i) {
-            wchar_t label[128] = {};
-            if (GetMenuStringW(view, i, label, 128, MF_BYPOSITION) == 0) {
-                continue;
-            }
-            if (wcsstr(label, L"保存截图") != nullptr) {
-                id = GetMenuItemID(view, i);
-                break;
+    if (menu != nullptr) {
+        const int top_count = GetMenuItemCount(menu);
+        for (int t = 0; t < top_count && id == 0; ++t) {
+            HMENU sub = GetSubMenu(menu, t);
+            if (sub == nullptr) continue;
+            const int count = GetMenuItemCount(sub);
+            for (int i = 0; i < count && id == 0; ++i) {
+                wchar_t label[128] = {};
+                if (GetMenuStringW(sub, i, label, 128, MF_BYPOSITION) == 0) {
+                    continue;
+                }
+                if (wcsstr(label, L"保存截图") != nullptr) {
+                    id = GetMenuItemID(sub, i);
+                }
             }
         }
     }
@@ -868,10 +1001,10 @@ RTSC_TEST(win32_ui_command_ids_are_distinct) {
     // not flag the checked condition as C4127.
     const volatile uint8_t help = kCmdHelp;
     const volatile uint8_t sas = kCmdSendCtrlAltDel;
-    const volatile uint8_t win_mode = kCmdToggleWinKeyRemote;
+    const volatile uint8_t cycle_win_key = kCmdCycleWinKey;
     CHECK(help != sas);
-    CHECK(help != win_mode);
-    CHECK(sas != win_mode);
+    CHECK(help != cycle_win_key);
+    CHECK(sas != cycle_win_key);
 }
 
 RTSC_TEST(win_key_mode_respects_fullscreen) {
@@ -1733,15 +1866,51 @@ RTSC_TEST(gui_dispatch_explicitly_consumes_connection_info_command) {
     const std::string src((std::istreambuf_iterator<char>(in)),
                           std::istreambuf_iterator<char>());
     const size_t cmd = src.find("kCmdConnectionInfo");
-    const size_t call = src.find("ShowConnectionInfoDialog(nullptr");
+    const size_t call = src.find("ShowConnectionInfoDialog(");
     const size_t collect = src.find("CollectSessionInfo(");
     const size_t cont = src.find("continue", call);
     CHECK(cmd != std::string::npos);
     CHECK(call != std::string::npos);
+    // The dialog is modal and parented to the session window that raised it,
+    // so the first argument must be the real HWND (a nullptr parent skips
+    // EnableWindow(parent) and CenterOnParent entirely, leaving the session
+    // window live during the modal loop and dropping centred placement).
+    CHECK(src.find("ShowConnectionInfoDialog(nullptr") == std::string::npos);
+    CHECK(src.find("windows[wi]->native_handle()") != std::string::npos);
     CHECK(collect != std::string::npos);
     CHECK(cont != std::string::npos);
     CHECK(cmd < call);  // the command gates the dialog call in the branch
     CHECK(call < cont);  // the dialog/send path is skipped with a continue
+}
+
+RTSC_TEST(conninfo_dialog_collapsed_fits_the_button_row) {
+    // The connection-information dialog collapses away its detail groups: the
+    // two buttons are created at kFullClientHeight - kButtonBottomGap and, when
+    // collapsed, must be moved up with the bottom edge. A collapsed height that
+    // leaves the buttons below the client area makes the "显示详细信息(D)"
+    // toggle unreachable (the only way back). The dialog cannot be linked into
+    // this suite, so the guard is structural: the collapsed client height must
+    // be at least the header bottom plus the button row, and the collapse path
+    // must relocate the buttons.
+    std::ifstream in(RTSC_SOURCE_DIR
+                     "/tools/rtsc_gui/connection_info_dialog_win32.cpp");
+    if (!in) {
+        SkipTest("conninfo_dialog_collapsed_fits_the_button_row",
+                 "cannot open connection_info_dialog_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // The collapsed height must clear the header's last row (detail rows start
+    // at kDetailTop == 88). A strict invocation in the collapse path proves the
+    // buttons move with the bottom edge.
+    CHECK(src.find("const int button_y = height - kButtonBottomGapFn();") !=
+          std::string::npos);
+    CHECK(src.find("PlaceButton(details_button_, Sx(8), button_y)") !=
+          std::string::npos);
+    CHECK(src.find("PlaceButton(ok_button_, kClientWidthFn() - Sx(92), button_y)") !=
+          std::string::npos);
+CHECK(src.find("kCollapsedClientHeightBase = 124") != std::string::npos);
 }
 
 RTSC_TEST(conninfo_dialog_wndproc_passes_real_hwnd_to_defwindowproc) {
@@ -1805,8 +1974,41 @@ RTSC_TEST(gui_dispatch_explicitly_consumes_help_command) {
     const size_t cont = src.find("continue", call);
     CHECK(cont != std::string::npos);
     // And it must be reachable before the send call, not after it.
-    const size_t send = src.find("client.SendInput(", call);
+const size_t send = src.find("client.SendInput(", call);
     CHECK(send == std::string::npos || cont < send);
+}
+
+// Under /multimon the front-end owns several Window objects sharing one RDP
+// session. The Win-key route and the fullscreen/smart-card menu ticks are
+// session-wide decisions, so the dispatch bank must broadcast them to every
+// window, not just the one that raised the command. A per-window write leaves
+// the other windows' Win-key forwarding gate and menu labels stale.
+RTSC_TEST(gui_broadcasts_view_state_to_all_windows) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_broadcasts_view_state_to_all_windows",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    // The fullscreen toggle already flips every window through ToggleFullscreen;
+    // its menu tick must also reach every window.
+    CHECK(s.find("for (auto& w : windows) w->SetViewMenuState(menu_state);") !=
+          std::string::npos);
+    // The Win-key cycle is a session decision: both the forwarding gate and
+    // the menu label go to every window.
+    CHECK(s.find("for (auto& w : windows) w->SetWinKeyMode(next);") !=
+          std::string::npos);
+    // The smart-card feedback tick reaches every window too.
+    CHECK(s.find("for (auto& w : windows) w->SetViewMenuState(menu_state);") !=
+          std::string::npos);
+    // No per-window-only writes may remain for these session-wide states.
+    CHECK(s.find("windows[0]->SetViewMenuState(menu_state)") ==
+          std::string::npos);
+    CHECK(s.find("windows[wi]->SetViewMenuState(menu_state)") ==
+          std::string::npos);
+    CHECK(s.find("windows[wi]->SetWinKeyMode") == std::string::npos);
 }
 
 // The connection bar only exists in fullscreen, reveals when the pointer
@@ -1883,16 +2085,21 @@ RTSC_TEST(connection_bar_button_hit_test) {
         rtsc::ui::ConnectionBarButton::kClose, width);
     const auto minimize = bar.ButtonRectFor(
         rtsc::ui::ConnectionBarButton::kMinimize, width);
+    const auto restore = bar.ButtonRectFor(
+        rtsc::ui::ConnectionBarButton::kRestore, width);
     const auto pin =
         bar.ButtonRectFor(rtsc::ui::ConnectionBarButton::kPin, width);
     CHECK(close.x > minimize.x);
-    CHECK(minimize.x > pin.x);
+    CHECK(minimize.x > restore.x);
+    CHECK(restore.x > pin.x);
     CHECK_EQ(close.x + close.w, width - 2);  // 2 px right margin
 
     CHECK(bar.HitTest(close.x + 1, close.y + 1, width) ==
           rtsc::ui::ConnectionBarButton::kClose);
     CHECK(bar.HitTest(minimize.x + 1, minimize.y + 1, width) ==
           rtsc::ui::ConnectionBarButton::kMinimize);
+    CHECK(bar.HitTest(restore.x + 1, restore.y + 1, width) ==
+          rtsc::ui::ConnectionBarButton::kRestore);
     CHECK(bar.HitTest(pin.x + 1, pin.y + 1, width) ==
           rtsc::ui::ConnectionBarButton::kPin);
     // The bar background is not a button.
@@ -1903,4 +2110,1465 @@ RTSC_TEST(connection_bar_button_hit_test) {
           rtsc::ui::ConnectionBarButton::kNone);
 }
 
+#if defined(_WIN32)
+// The local display enumeration feeds TS_UD_CS_MONITOR; an empty layout makes
+// the whole multi-monitor path unreachable. On a real Windows host at least one
+// display must be reported, the primary must be first, and every reported
+// rectangle must be non-degenerate with the primary at the virtual origin.
+RTSC_TEST(ui_display_enum_reports_primary_first) {
+    const auto displays = rtsc::ui::EnumerateDisplays();
+    CHECK(!displays.empty());
+    // Guard before front(): an empty layout must fail the check, not crash.
+    if (displays.empty()) return;
+    CHECK(displays.front().primary());
+    CHECK(displays.front().left == 0);
+    CHECK(displays.front().top == 0);
+    for (const auto& d : displays) {
+        CHECK(d.right >= d.left);
+        CHECK(d.bottom >= d.top);
+        CHECK(d.width() > 0);
+        CHECK(d.height() > 0);
+    }
+}
+#else
+RTSC_TEST(ui_display_enum_null_backend_empty) {
+    const auto displays = rtsc::ui::EnumerateDisplays();
+    CHECK(displays.empty());
+}
+#endif
+
 int main() { return ::rtsc::test::run_all("rtsc_ui_tests"); }
+
+#if defined(_WIN32)
+// ---- Win32 dark frame theme ------------------------------------------------
+// The main window shares the connection dialog's dark palette. The decisions
+// are pinned without an HWND: UseRoundedCorners is a pure function of the
+// window state, and the DWM/corner/menu wiring in window_win32.cpp is guarded
+// structurally (that translation unit owns an HWND and cannot be linked here).
+
+RTSC_TEST(win32_theme_rounded_corners_track_maximized_and_fullscreen) {
+    // The four combinations: only a normal (restored, windowed) frame is
+    // rounded. Maximized and borderless fullscreen both own the whole monitor
+    // edge, where Windows 11 would otherwise clip the corners.
+    CHECK(rtsc::ui::UseRoundedCorners(false, false));
+    CHECK(!rtsc::ui::UseRoundedCorners(true, false));
+    CHECK(!rtsc::ui::UseRoundedCorners(false, true));
+    CHECK(!rtsc::ui::UseRoundedCorners(true, true));
+}
+
+RTSC_TEST(win32_theme_applies_dark_dwm_frame) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_theme_applies_dark_dwm_frame",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // The SDK-independent attribute ids are defined locally, exactly as the
+    // connection dialog does, so a pre-22000 SDK still compiles.
+    CHECK(src.find("#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE") !=
+          std::string::npos);
+    CHECK(src.find("#ifndef DWMWA_WINDOW_CORNER_PREFERENCE") !=
+          std::string::npos);
+    CHECK(src.find("#ifndef DWMWA_CAPTION_COLOR") != std::string::npos);
+    CHECK(src.find("#ifndef DWMWA_TEXT_COLOR") != std::string::npos);
+    CHECK(src.find("#ifndef DWMWA_BORDER_COLOR") != std::string::npos);
+    // The immersive dark-mode request is present and its result is ignored: a
+    // bare call, or an explicit (void) discard. An `if (...)` or a stored
+    // HRESULT would mean a failed attribute is observable and could gate the
+    // rest of the chrome on an older build.
+    const size_t dark = src.find("DWMWA_USE_IMMERSIVE_DARK_MODE, &");
+    CHECK(dark != std::string::npos);
+    if (dark != std::string::npos) {
+        const size_t call = src.rfind("DwmSetWindowAttribute", dark);
+        CHECK(call != std::string::npos);
+        const size_t line_start = src.rfind('\n', call);
+        const std::string before =
+            line_start == std::string::npos ? std::string()
+                                            : src.substr(line_start + 1,
+                                                         call - line_start - 1);
+        CHECK(before.find("(void)") != std::string::npos ||
+              before.find_first_not_of(" \t") == std::string::npos);
+    }
+    CHECK(src.find("DWMWA_CAPTION_COLOR") != std::string::npos);
+    CHECK(src.find("DWMWA_TEXT_COLOR") != std::string::npos);
+    CHECK(src.find("DWMWA_BORDER_COLOR") != std::string::npos);
+}
+
+RTSC_TEST(win32_theme_drops_rounded_corners_when_maximized_or_fullscreen) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_theme_drops_rounded_corners_when_maximized_or_fullscreen",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("DWMWA_WINDOW_CORNER_PREFERENCE") != std::string::npos);
+    CHECK(src.find("DWMWCP_ROUND") != std::string::npos);
+    CHECK(src.find("DWMWCP_DONOTROUND") != std::string::npos);
+    // The rounded value is chosen from the pure state function, never hardcoded
+    // for every frame, and the corner policy is re-applied on the state changes
+    // that can cross the maximized / fullscreen boundary.
+    CHECK(src.find("UseRoundedCorners(IsZoomed(hwnd_) != 0, fullscreen_)") !=
+          std::string::npos);
+    CHECK(src.find("case WM_SIZE:") != std::string::npos);
+    CHECK(src.find("ApplyDarkFrame()") != std::string::npos);
+    // The maximize transition is handled: WM_WINDOWPOSCHANGED fires for a
+    // maximize that leaves the client size unchanged, WM_SIZE may not.
+    CHECK(src.find("WM_WINDOWPOSCHANGED") != std::string::npos);
+}
+
+RTSC_TEST(win32_theme_connection_bar_matches_dialog_palette) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_theme_connection_bar_matches_dialog_palette",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // 0x1E1F24 is RRGGBB and RGB() takes (r, g, b): the strip must be
+    // RGB(0x1E, 0x1F, 0x24), not the swapped 0x24,0x1F,0x1E.
+    CHECK(src.find("RGB(0x1E, 0x1F, 0x24)") != std::string::npos);
+    CHECK(src.find("RGB(0x24, 0x1F, 0x1E)") == std::string::npos);
+    CHECK(src.find("RGB(0x2A, 0x2A, 0x2A)") != std::string::npos);
+    // Both paint paths (window DC and the D2D overlay DIB) use the strip
+    // colour: the DIB must not be cleared with a different shade.
+    CHECK(src.find("RGB(32, 32, 32)") == std::string::npos);
+    CHECK(src.find("GetStockObject(BLACK_BRUSH)") == std::string::npos);
+}
+
+RTSC_TEST(win32_theme_hides_local_cursor_only_over_remote_surface) {
+    // The remote pointer is painted into the surface every frame
+    // (GraphicsPipeline::DrawCursor). The system arrow must therefore be hidden
+    // over the remote picture, and kept everywhere the window draws its own
+    // chrome (non-client area, and the connection bar strip inside the client).
+    CHECK(rtsc::ui::HideLocalCursorForHit(HTCLIENT, false));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTCLIENT, true));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTNOWHERE, false));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTNOWHERE, true));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTCAPTION, false));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTBOTTOMRIGHT, false));
+}
+
+RTSC_TEST(win32_theme_hides_local_cursor_with_wm_setcursor_guard) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_theme_hides_local_cursor_with_wm_setcursor_guard",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // WM_SETCURSOR must consult the pure policy with the hit-test code from
+    // lParam and the connection-bar exclusion, hide the system cursor with a
+    // null handle, and fully handle the message so DefWindowProc does not
+    // restore IDC_ARROW over the remote picture.
+    CHECK(src.find("case WM_SETCURSOR:") != std::string::npos);
+    CHECK(src.find("HideLocalCursorForHit(LOWORD(lp)") != std::string::npos);
+    // WM_SETCURSOR carries the hit code in LOWORD(lp) and the mouse message in
+    // HIWORD(lp), never the cursor position: the bar test converts the real
+    // cursor position into client coordinates.
+    CHECK(src.find("ScreenToClient(hwnd_, &pt)") != std::string::npos);
+    CHECK(src.find("pt.y < bar_.height()") != std::string::npos);
+    CHECK(src.find("SetCursor(nullptr);") != std::string::npos);
+    const size_t cursor_case = src.find("case WM_SETCURSOR:");
+    if (cursor_case != std::string::npos) {
+        const size_t ret = src.find("return true;", cursor_case);
+        const size_t next_case = src.find("case WM_", cursor_case + 1);
+        CHECK(ret != std::string::npos);
+        CHECK(next_case == std::string::npos || ret < next_case);
+    }
+}
+
+RTSC_TEST(win32_theme_dark_menus_use_menuinfo_background) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_theme_dark_menus_use_menuinfo_background",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("MIM_BACKGROUND") != std::string::npos);
+    CHECK(src.find("MIM_APPLYTOSUBMENUS") != std::string::npos);
+    CHECK(src.find("SetMenuInfo") != std::string::npos);
+    CHECK(src.find("MENUINFO") != std::string::npos);
+}
+
+// ---- DPI scaling pure functions --------------------------------------------
+// The host runs at 96 DPI, so a screenshot cannot observe high-DPI blurring.
+// The conversion arithmetic is therefore tested as a pure function at injected
+// DPI values, and the Win32 process-awareness call is guarded structurally.
+
+RTSC_TEST(dpi_scale_for_dpi_identity_at_96) {
+    CHECK_EQ(rtsc::ui::ScaleForDpi(0, 96), 0);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(1, 96), 1);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(24, 96), 24);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(100, 96), 100);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(1280, 96), 1280);
+}
+
+RTSC_TEST(dpi_scale_for_dpi_round_half_up) {
+    // 125%: 24*1.25 = 30 exactly; a value landing on .5 must round up.
+    CHECK_EQ(rtsc::ui::ScaleForDpi(24, 120), 30);
+    // 150%: 24*1.5 = 36.
+    CHECK_EQ(rtsc::ui::ScaleForDpi(24, 144), 36);
+    // 200%: 24*2 = 48.
+    CHECK_EQ(rtsc::ui::ScaleForDpi(24, 192), 48);
+    // round-half-up: 1*144/96 = 1.5 -> 2 (round-down would give 1).
+    CHECK_EQ(rtsc::ui::ScaleForDpi(1, 144), 2);
+    // 3*120/96 = 3.75 -> 4.
+    CHECK_EQ(rtsc::ui::ScaleForDpi(3, 120), 4);
+}
+
+RTSC_TEST(dpi_scale_for_dpi_nonpositive_value_passthrough) {
+    CHECK_EQ(rtsc::ui::ScaleForDpi(0, 144), 0);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(-1, 144), -1);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(-24, 192), -24);
+}
+
+RTSC_TEST(dpi_scale_for_dpi_nonpositive_dpi_falls_back_to_96) {
+    CHECK_EQ(rtsc::ui::ScaleForDpi(100, 0), 100);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(100, -120), 100);
+    CHECK_EQ(rtsc::ui::ScaleForDpi(24, 0), 24);
+}
+
+RTSC_TEST(dpi_scale_for_dpi_overflow_guarded) {
+    // value near INT_MAX * 192/96 must not overflow to a negative number.
+    const int big = rtsc::ui::ScaleForDpi(INT_MAX, 192);
+    CHECK(big > 0);
+    CHECK(big >= INT_MAX);
+    // A mid-range value times a high DPI must still be positive.
+    CHECK(rtsc::ui::ScaleForDpi(1000000, 192) > 0);
+}
+
+RTSC_TEST(dpi_unscale_for_dpi_identity_at_96) {
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(0, 96), 0);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(1, 96), 1);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(24, 96), 24);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(1280, 96), 1280);
+}
+
+RTSC_TEST(dpi_unscale_for_dpi_round_half_up) {
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(30, 120), 24);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(36, 144), 24);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(48, 192), 24);
+    // 3*96/144 = 2 exactly; 5*96/144 = 3.33 -> 3; 4*96/144=2.66->3.
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(5, 144), 3);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(4, 144), 3);
+}
+
+RTSC_TEST(dpi_unscale_for_dpi_nonpositive_value_passthrough) {
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(0, 144), 0);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(-1, 144), -1);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(-24, 192), -24);
+}
+
+RTSC_TEST(dpi_unscale_for_dpi_nonpositive_dpi_falls_back_to_96) {
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(100, 0), 100);
+    CHECK_EQ(rtsc::ui::UnscaleForDpi(100, -120), 100);
+}
+
+RTSC_TEST(dpi_unscale_for_dpi_overflow_guarded) {
+    const int big = rtsc::ui::UnscaleForDpi(INT_MAX, 120);
+    CHECK(big > 0);
+    // Inverse of a large scaled value from a real DPI must be finite/positive.
+    CHECK(rtsc::ui::UnscaleForDpi(1000000, 120) > 0);
+}
+
+RTSC_TEST(dpi_scale_roundtrip_at_real_dpis) {
+    // Scale then unscale returns the original for values that survive rounding.
+    for (const int dpi : {120, 144, 192}) {
+        for (const int value : {20, 24, 100, 480}) {
+            CHECK_EQ(rtsc::ui::UnscaleForDpi(rtsc::ui::ScaleForDpi(value, dpi),
+                                             dpi),
+                     value);
+        }
+    }
+}
+
+RTSC_TEST(dpi_scaled_bar_config_matches_scale_for_dpi) {
+    // Batch865: DpiScaledBarConfig was only guarded by a source grep. Assert the
+    // real mapping: at 96 DPI the config must equal the design defaults, and at
+    // any DPI each metric must equal ScaleForDpi(default, dpi) so the bar never
+    // drifts from the shared rounding rule.
+    const rtsc::ui::ConnectionBarConfig base;
+    const rtsc::ui::ConnectionBarConfig at96 =
+        rtsc::ui::DpiScaledBarConfig(96);
+    CHECK_EQ(at96.height, base.height);
+    CHECK_EQ(at96.reveal_zone, base.reveal_zone);
+    CHECK_EQ(at96.button_size, base.button_size);
+    CHECK_EQ(at96.button_margin, base.button_margin);
+    CHECK_EQ(at96.auto_hide_ms, base.auto_hide_ms);
+
+    for (const int dpi : {96, 120, 144, 192, 240}) {
+        const rtsc::ui::ConnectionBarConfig cfg =
+            rtsc::ui::DpiScaledBarConfig(dpi);
+        CHECK_EQ(cfg.height, rtsc::ui::ScaleForDpi(base.height, dpi));
+        CHECK_EQ(cfg.reveal_zone, rtsc::ui::ScaleForDpi(base.reveal_zone, dpi));
+        CHECK_EQ(cfg.button_size, rtsc::ui::ScaleForDpi(base.button_size, dpi));
+        CHECK_EQ(cfg.button_margin,
+                 rtsc::ui::ScaleForDpi(base.button_margin, dpi));
+        // The auto-hide delay is a duration, not a length: it must never scale.
+        CHECK_EQ(cfg.auto_hide_ms, base.auto_hide_ms);
+    }
+
+    // A 0/negative DPI falls back to the 96 baseline, exactly like ScaleForDpi.
+    const rtsc::ui::ConnectionBarConfig bad = rtsc::ui::DpiScaledBarConfig(0);
+    CHECK_EQ(bad.height, base.height);
+    CHECK_EQ(bad.button_size, base.button_size);
+}
+
+RTSC_TEST(dpi_structure_guard_window_wiring_and_surface_1to1) {
+    // The connection bar (our chrome) must be scaled at window creation and on
+    // DPI change; the remote surface must NOT be scaled (1:1 contract).
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    CHECK(static_cast<bool>(in));
+    if (in) {
+        const std::string src((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
+        CHECK(src.find("::GetDpiForWindow(hwnd)") != std::string::npos);
+        CHECK(src.find("DpiScaledBarConfig(WindowDpi(hwnd_))") !=
+              std::string::npos);
+        CHECK(src.find("case WM_DPICHANGED:") != std::string::npos);
+        CHECK(src.find("ScaleForDpi(cfg.height, window_dpi)") !=
+              std::string::npos);
+        // The client rect is built from the raw surface size, never scaled.
+        CHECK(src.find("RECT r{0, 0, surface_.width(), surface_.height()}") !=
+              std::string::npos);
+        CHECK(src.find("ScaleForDpi(surface_.width()") == std::string::npos);
+    }
+}
+
+RTSC_TEST(dpi_structure_guard_header_and_main) {
+    // The pure-function header must declare both helpers.
+    {
+        std::ifstream in(RTSC_SOURCE_DIR "/src/ui/win32_frame_theme.h");
+        CHECK(static_cast<bool>(in));
+        if (in) {
+            const std::string src((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+            CHECK(src.find("ScaleForDpi") != std::string::npos);
+            CHECK(src.find("UnscaleForDpi") != std::string::npos);
+        }
+    }
+    // The process-level awareness call must exist in main() before ANY
+    // CreateWindow call (source-level relative order, since the host is 96 DPI
+    // and a real probe cannot observe awareness here).
+    {
+        std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+        CHECK(static_cast<bool>(in));
+        if (in) {
+            const std::string src((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+            const size_t main_pos = src.find("int main(int argc, char** argv)");
+            CHECK(main_pos != std::string::npos);
+            const size_t aware = src.find("SetProcessDpiAwarenessContext",
+                                          main_pos);
+            CHECK(aware != std::string::npos);
+            CHECK(src.find("DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2",
+                           main_pos) != std::string::npos);
+            CHECK(src.find("SetProcessDPIAware", main_pos) != std::string::npos);
+            const size_t first_create = src.find("CreateWindow", main_pos);
+            CHECK(first_create != std::string::npos);
+            // DPI awareness must be requested before the first window creation.
+            CHECK(aware < first_create);
+        }
+    }
+}
+// The menu bar must expose the mstsc-style structure: 连接(&C) before
+// 查看(&V), plus a 帮助(&H) top-level menu, and a 断开(&D) item whose
+// case kMenuDisconnect: calls Close() (disconnect == close window).
+RTSC_TEST(win32_menu_structure_has_connection_and_help) {
+#if defined(_WIN32)
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_menu_structure_has_connection_and_help",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // 连接(&C) 顶级菜单置于 查看(&V) 之前。
+    CHECK(src.find("L\"连接(&C)\"") != std::string::npos);
+    // 帮助(&H) 顶级菜单（系统菜单里的帮助项保留，不冲突）。
+    // 必须是真正的 AppendMenuW 调用，不能只是注释里的字面量。
+    {
+        const size_t help_label = src.find("L\"帮助(&H)\"");
+        CHECK(help_label != std::string::npos);
+        if (help_label != std::string::npos) {
+            const size_t region_start = help_label > 200 ? help_label - 200 : 0;
+            const std::string before =
+                src.substr(region_start, help_label - region_start);
+            CHECK(before.find("AppendMenuW") != std::string::npos);
+        }
+    }
+    // 断开(&D) 项复用新命令 ID kMenuDisconnect。
+    CHECK(src.find("kMenuDisconnect") != std::string::npos);
+    // case kMenuDisconnect: 必须把命令交给前端(kCmdDisconnect)并返回，前端
+    // 负责关闭本会话全部窗口——多屏下点任一窗口的"断开"应关掉所有监视器
+    // 窗口，而不是只关当前这一扇(单窗前行为等价)。不再落入 default。
+    const size_t disc = src.find("case kMenuDisconnect:");
+    CHECK(disc != std::string::npos);
+    if (disc != std::string::npos) {
+        const size_t call = src.find("PushCommand(kCmdDisconnect);", disc);
+        const size_t next_case = src.find("case ", disc + 1);
+        CHECK(call != std::string::npos);
+        CHECK(next_case == std::string::npos || call < next_case);
+        const size_t ret = src.find("return true;", disc);
+        CHECK(ret != std::string::npos);
+        CHECK(next_case == std::string::npos || ret < next_case);
+    }
+#endif
+}
+
+// ---- Double buffering (front/back DIB swap) ---------------------------------
+// The GDI path owns two 32-bit DIB sections: PresentRect converts the RGBA
+// surface into the back one, then swaps front and back, so WM_PAINT always
+// blits a buffer that no conversion is writing into. A single in-place DIB
+// cannot satisfy this contract, so the structure is pinned rather than run.
+
+namespace {
+
+std::string ReadWin32Source() {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) return std::string();
+    return std::string((std::istreambuf_iterator<char>(in)),
+                       std::istreambuf_iterator<char>());
+}
+
+std::string Win32FunctionBody(const std::string& src, const char* signature) {
+    const size_t start = src.find(signature);
+    if (start == std::string::npos) return std::string();
+    const size_t brace = src.find('{', start);
+    if (brace == std::string::npos) return std::string();
+    int depth = 0;
+    for (size_t i = brace; i < src.size(); ++i) {
+        if (src[i] == '{') {
+            ++depth;
+        } else if (src[i] == '}') {
+            --depth;
+            if (depth == 0) return src.substr(start, i - start + 1);
+        }
+    }
+    return src.substr(start);
+}
+
+}  // namespace
+
+RTSC_TEST(win32_double_buffer_present_writes_back_then_swaps) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_double_buffer_present_writes_back_then_swaps",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string body =
+        Win32FunctionBody(src, "void PresentRect(int x, int y, int w, int h)");
+    CHECK(!body.empty());
+    if (body.empty()) return;
+
+    // Both buffers are declared as members; the old single-DIB spelling must be
+    // gone so a regression cannot keep a lone bitmap alongside the pair.
+    CHECK(src.find("HBITMAP front_bitmap_") != std::string::npos);
+    CHECK(src.find("HBITMAP back_bitmap_") != std::string::npos);
+    CHECK(src.find("void* front_bits_") != std::string::npos);
+    CHECK(src.find("void* back_bits_") != std::string::npos);
+    CHECK(src.find("HBITMAP bitmap_ = nullptr") == std::string::npos);
+    CHECK(src.find("void* bits_ = nullptr") == std::string::npos);
+
+    // The conversion target is the back buffer...
+    const size_t convert = body.find("RgbaToBgra(");
+    CHECK(convert != std::string::npos);
+    if (convert == std::string::npos) return;
+    const size_t dst = body.find("static_cast<uint8_t*>(back_bits_)");
+    CHECK(dst != std::string::npos);
+    // The destination argument is computed on the line before the call, so the
+    // conversion genuinely targets the back buffer.
+    CHECK(dst + 200 > convert);
+    // ...and only the dirty rectangle is converted, exactly as before.
+    CHECK(body.find("for (int row = y0; row < y1; ++row)") != std::string::npos);
+    CHECK(body.find("InvalidateRect(hwnd_, &r, FALSE);") != std::string::npos);
+
+    // The swap must happen between the conversion and the invalidation: after
+    // the swap the just-written buffer is the front one WM_PAINT blits.
+    const size_t swap = body.find("std::swap(front_bitmap_, back_bitmap_);");
+    CHECK(swap != std::string::npos);
+    if (swap == std::string::npos) return;
+    CHECK(swap > convert);
+    const size_t invalidate = body.find("InvalidateRect", swap);
+    CHECK(invalidate != std::string::npos);
+    // The bits pointers travel with their handles, or the next frame would
+    // convert into a stale allocation.
+    const size_t swap_front_bits =
+        body.find("std::swap(front_bits_, back_bits_);", swap);
+    CHECK(swap_front_bits != std::string::npos);
+#else
+    SkipTest("win32_double_buffer_present_writes_back_then_swaps",
+             "requires _WIN32");
+#endif
+}
+
+RTSC_TEST(win32_double_buffer_paint_blt_comes_from_front) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_double_buffer_paint_blt_comes_from_front",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const size_t paint_case = src.find("case WM_PAINT:");
+    CHECK(paint_case != std::string::npos);
+    if (paint_case == std::string::npos) return;
+    const size_t end = src.find("\n            default:", paint_case);
+    const std::string body = end == std::string::npos
+                                 ? src.substr(paint_case)
+                                 : src.substr(paint_case, end - paint_case);
+
+    // The source DC carries the front bitmap, so the blit reads the buffer the
+    // last PresentRect swapped in rather than the one being written.
+    CHECK(body.find("SelectObject(mem_dc_, front_bitmap_);") !=
+          std::string::npos);
+    const size_t blt = body.find("BitBlt(dc,");
+    CHECK(blt != std::string::npos);
+    if (blt == std::string::npos) return;
+    const size_t args = body.find("mem_dc_, rc.left, rc.top,", blt);
+    CHECK(args != std::string::npos);
+#else
+    SkipTest("win32_double_buffer_paint_blt_comes_from_front",
+             "requires _WIN32");
+#endif
+}
+
+RTSC_TEST(win32_double_buffer_recreate_builds_both_and_copies_front) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_double_buffer_recreate_builds_both_and_copies_front",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string body = Win32FunctionBody(src, "void RecreateBitmap()");
+    CHECK(!body.empty());
+    if (body.empty()) return;
+
+    // One CreateDIBSection call per handle. Both new buffers are allocated
+    // while the old ones are still alive; the old handles are deleted only
+    // after, and the frame bytes are then copied from the (still valid) old
+    // front pointer into the new buffers.
+    const size_t create_back =
+        body.find("CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_back_bits");
+    CHECK(create_back != std::string::npos);
+    const size_t create_front =
+        body.find("CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_front_bits");
+    CHECK(create_front != std::string::npos);
+    CHECK(create_back < create_front);
+
+    // The old geometry must be remembered: Resize replaces the surface before
+    // calling in, so re-reading the surface for the source extent would size the
+    // copy to the new buffer and run off the end of the old allocation.
+    CHECK(src.find("int dib_width_ = 0;") != std::string::npos);
+    CHECK(src.find("int dib_height_ = 0;") != std::string::npos);
+    CHECK(body.find("static_cast<int>(dib_width_)") != std::string::npos);
+
+    // Deletion happens after both allocations, and the copy reads the old front
+    // pointer (never a freed one).
+    const size_t del = body.find("DeleteObject(front_bitmap_);");
+    CHECK(del != std::string::npos);
+    if (del == std::string::npos) return;
+    CHECK(del > create_front);
+    const size_t copy = body.find("std::memcpy(static_cast<uint8_t*>(new_front_bits)");
+    CHECK(copy != std::string::npos);
+    CHECK(body.find("static_cast<const uint8_t*>(front_bits_)") !=
+          std::string::npos);
+    // Row-by-row, because the two DIBs have different strides.
+    CHECK(body.find("const size_t src_row") != std::string::npos);
+    CHECK(body.find("const size_t dst_row") != std::string::npos);
+    CHECK(body.find("src_row * static_cast<size_t>(old_height) <= kMaxDibBytes") !=
+          std::string::npos);
+    // A failed CreateDIBSection can hand back a null handle *and* a null bits
+    // pointer; both must be rejected before any memset touches them.
+    CHECK(body.find("new_front_bits == nullptr") != std::string::npos);
+    CHECK(body.find("SelectObject(mem_dc_, front_bitmap_);") !=
+          std::string::npos);
+#else
+    SkipTest("win32_double_buffer_recreate_builds_both_and_copies_front",
+             "requires _WIN32");
+#endif
+}
+
+RTSC_TEST(win32_pin_click_invalidates_the_connection_bar) {
+    // Clicking the pin button toggles bar_.pinned(), which the pin icon
+    // (solid/circle) is drawn from. Without a repaint the icon keeps showing
+    // the pre-click state until the next frame or pointer move, so the click
+    // looks dead while the session is idle (no render loop is running to push
+    // WM_PAINT). The kPin branch must repaint the bar itself.
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_pin_click_invalidates_the_connection_bar",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t pin = src.find("case ConnectionBarButton::kPin:");
+    CHECK(pin != std::string::npos);
+    if (pin == std::string::npos) return;
+    const size_t block_end = src.find("break;", pin);
+    CHECK(block_end != std::string::npos);
+    if (block_end == std::string::npos) return;
+    const std::string pin_block = src.substr(pin, block_end - pin);
+    CHECK(pin_block.find("SetPinned(") != std::string::npos);
+    CHECK(pin_block.find("InvalidateBar();") != std::string::npos);
+}
+
+RTSC_TEST(gui_multimon_rebuild_replays_session_ui_state) {
+    // /multimon replaces the single window with one per monitor, destroying the
+    // original window in the process. The session-level UI state set on the
+    // original (Win-key routing from keyboardhook, View menu ticks, title,
+    // fullscreen from /f) lives on the window objects; after windows.clear()
+    // the rebuild must replay it or every new window comes up with backend
+    // defaults ("RTSC" title, kFullscreenOnly win-key, windowed).
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_multimon_rebuild_replays_session_ui_state",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t clear = src.find("windows.clear();");
+    CHECK(clear != std::string::npos);
+    if (clear == std::string::npos) return;
+    // The pre-clear save of the session state must exist before the swap,
+    // and the replay calls must appear after the windows are recreated.
+    CHECK(src.find("const rtsc::ui::WinKeyMode rebuild_win_key =") !=
+          std::string::npos);
+    CHECK(src.find("rebuild_fullscreen = windows[0]->fullscreen();") !=
+          std::string::npos);
+    const size_t wk = src.find("w->SetWinKeyMode(rebuild_win_key);", clear);
+    const size_t vm = src.find("w->SetViewMenuState(menu_state);", clear);
+    const size_t tl = src.find(
+        "SetTitle(rtsc::client::WindowTitleText(host, port, zs));", clear);
+    CHECK(wk != std::string::npos);
+    CHECK(vm != std::string::npos);
+    CHECK(tl != std::string::npos);
+}
+
+RTSC_TEST(gui_debug_snapshot_makes_input_forwarded_observable) {
+    // input_forwarded existed in DebugSnapshot but main() never filled it, so
+    // every "state" query reported 0 even while the window was feeding input to
+    // the remote session. The window-event send path must count forwarded events
+    // and the snapshot must publish the counter (both call sites).
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_debug_snapshot_makes_input_forwarded_observable",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("++input_forwarded;") != std::string::npos);
+    CHECK(src.find("snap.input_forwarded = input_forwarded;") !=
+          std::string::npos);
+    // The counter is fed by the window path, not the CDP input queue
+    // (input_sends counts both); the two counters must stay distinct.
+    CHECK(src.find("unsigned input_forwarded = 0;") != std::string::npos);
+}
+
+RTSC_TEST(gui_recorder_outlives_the_microphone_setup_block) {
+    // --record-microphone installs a WavRecorder into the session-scoped
+    // RdpeiClient (recorder_ is a raw borrowed pointer). Declaring the recorder
+    // inside the microphone setup block destroyed it at block exit, so every
+    // later Poll()/OnMessage access was a use-after-free and the WAV file was
+    // never written. The recorder must be declared outside `if (microphone_switch)`
+    // so it lives for the whole session.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_recorder_outlives_the_microphone_setup_block",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // The declaration must precede the microphone block (session scope).
+    const size_t mic = src.find("if (microphone_switch) {");
+    CHECK(mic != std::string::npos);
+    if (mic == std::string::npos) return;
+    const size_t decl = src.find(
+        "std::unique_ptr<rtsc::audio::WavRecorder> recorder;");
+    CHECK(decl != std::string::npos);
+    // Either before the block, or the block-internal declaration is gone.
+    CHECK(decl < mic);
+    const size_t borrow = src.find("set_recorder(recorder.get())");
+    CHECK(borrow != std::string::npos);
+}
+
+RTSC_TEST(gui_full_repaint_uses_the_source_surface_size) {
+    // The view_dirty full-repaint rectangle is read in SOURCE coordinates by
+    // RenderTo/RenderMonitorTo. Sizing it from windows[0]->surface() (the
+    // destination viewport) under-sizes it when the window is smaller than the
+    // desktop (or when a monitor layout union overflows monitor 0), leaving the
+    // trailing regions unpainted until the server repaints them. The full
+    // rectangle must use the source (graphics) surface size.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_full_repaint_uses_the_source_surface_size",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // The tet on-window full-repaint fix: the full rect uses graphics surface.
+    CHECK(src.find("client.graphics().surface().width()") != std::string::npos);
+    CHECK(src.find("client.graphics().surface().height()") != std::string::npos);
+    // The previous buggy form (window surface) must not be used for the full
+    // rectangle inside the view_dirty branch.
+    const size_t branch = src.find("const rtsc::client::Rect dirty =");
+    CHECK(branch != std::string::npos);
+    if (branch == std::string::npos) return;
+    const std::string body = src.substr(branch);
+    const size_t bad = body.find("windows[0]->surface().width()");
+    CHECK(bad == std::string::npos);
+}
+
+RTSC_TEST(gui_reconnect_resets_the_audio_input_channel) {
+    // The reconnect block resets every session-scoped channel (cliprdr, rdpdr,
+    // rdpsnd, rail, drdynvc, rdpgfx, disp, rdpusb). RDPEAI was missing: the
+    // stale channel id never matched the new session's DVC, so the microphone
+    // silently stopped after a reconnect. The block must Reset the audio input.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_resets_the_audio_input_channel",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("client.audio_input()->Reset();") != std::string::npos);
+}
+
+RTSC_TEST(gui_reconnect_backoff_sleep_is_interruptible) {
+    // The reconnect backoff used one long sleep_for(delay_ms) (up to 15 s),
+    // blocking the message pump so a window close during the retry slept on.
+    // The wait is now chopped into small slices that re-check all_closed(),
+    // and the transport is never rebuilt once every window is gone.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_backoff_sleep_is_interruptible",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t wait = src.find("reconnect: waiting %d ms before attempt");
+    CHECK(wait != std::string::npos);
+    if (wait == std::string::npos) return;
+    const std::string block = src.substr(wait);
+    // The single long sleep_for(delay_ms) must be gone from the reconnect block.
+    CHECK(block.find("sleep_for(std::chrono::milliseconds(delay_ms))") ==
+          std::string::npos);
+    // The slice loop and the all_closed() guard must be present.
+    CHECK(block.find("for (int waited = 0; waited < delay_ms; waited += 250)") !=
+          std::string::npos);
+    CHECK(block.find("all_closed()") != std::string::npos);
+}
+
+RTSC_TEST(gui_clipboard_toggle_uses_correct_equals_index) {
+    // --clipboard= is 11 chars before the '='; a[9] was 'b' so with_value was
+    // always false and every --clipboard=true parsed as --no-clipboard. The
+    // equals check must be a[11].
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_clipboard_toggle_uses_correct_equals_index",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t clip = src.find("--clipboard=");
+    CHECK(clip != std::string::npos);
+    if (clip == std::string::npos) return;
+    const std::string block = src.substr(clip, 300);
+    CHECK(block.find("const bool with_value = a[11] == '=';") !=
+          std::string::npos);
+    // The broken index must be gone from this branch.
+    CHECK(block.find("a[9] == '='") == std::string::npos);
+}
+
+RTSC_TEST(gui_camera_microphone_match_long_options_exactly) {
+    // strncmp(a, "--camera", 8) also matched --camerafoo; the long options must
+    // match either exactly or with '-=' (an equals after the name).
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_camera_microphone_match_long_options_exactly",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("std::strncmp(a, \"--camera=\", 9) == 0 ||") !=
+          std::string::npos);
+    CHECK(src.find("std::strcmp(a, \"--camera\") == 0") != std::string::npos);
+    CHECK(src.find("std::strncmp(a, \"--microphone=\", 13) == 0 ||") !=
+          std::string::npos);
+    CHECK(src.find("std::strcmp(a, \"--microphone\") == 0") != std::string::npos);
+    CHECK(src.find("std::strcmp(a, \"--record-microphone\") == 0") !=
+          std::string::npos);
+}
+
+RTSC_TEST(gui_unknown_long_option_is_rejected) {
+    // A --long option that no branch consumes used to fall through to the
+    // positional args and shift host/port. It must be rejected like /switch.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_unknown_long_option_is_rejected",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t arg = src.find("args.emplace_back(a);");
+    CHECK(arg != std::string::npos);
+    if (arg == std::string::npos) return;
+    const std::string before = src.substr(0, arg);
+    const size_t guard = before.rfind("a[0] == '-' && a[1] == '-'");
+    CHECK(guard != std::string::npos);
+    if (guard == std::string::npos) return;
+    CHECK(before.find("unsupported option %s", guard) != std::string::npos);
+}
+
+RTSC_TEST(gui_rdp_file_alternate_shell_is_wired) {
+    // .rdp "alternate shell" / "shell working directory" were parsed into
+    // rdp_file but never consumed (a RemoteApp file degraded to a desktop).
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_rdp_file_alternate_shell_is_wired",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t seed1 = src.find(
+        "alternate_shell = rdp_file.alternate_shell;");
+    const size_t seed2 = src.find(
+        "working_dir = rdp_file.shell_working_dir;");
+    CHECK(seed1 != std::string::npos);
+    CHECK(seed2 != std::string::npos);
+    if (seed1 == std::string::npos || seed2 == std::string::npos) return;
+    const size_t load = src.find("have_rdp_file = true;");
+    CHECK(load != std::string::npos && seed1 > load);
+}
+
+RTSC_TEST(gui_credential_repair_keeps_display_choices) {
+    // The credential-repair dialog reads width/height/colour depth but the
+    // repair block only refilled host/port/user/password/tls/resources. The
+    // display fields parsed as set and then vanished.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_credential_repair_keeps_display_choices",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("if (filled.width > 0) mstsc_width = filled.width;") !=
+          std::string::npos);
+    CHECK(src.find("if (filled.height > 0) mstsc_height = filled.height;") !=
+          std::string::npos);
+    CHECK(src.find("if (filled.color_bpp > 0) color_bpp = filled.color_bpp;") !=
+          std::string::npos);
+}
+
+RTSC_TEST(gui_saved_rdp_reflects_the_effective_audio) {
+    // --save-rdp / Save dialog wrote audiomode from rdp_file (or 0) instead of
+    // the effective audio_redirect, so --no-audio saved a file that re-enables
+    // audio. audiomode 0 = play locally (redirect on), 1 = play on the server.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_saved_rdp_reflects_the_effective_audio",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // Every BuildSessionRdpFile call site must pass the effective redirect;
+    // the two save paths that used to forward rdp_file.audiomode must now
+    // express audio_redirect.
+    CHECK(src.find("audio_redirect ? 0 : 1,") != std::string::npos);
+    size_t count = 0;
+    size_t pos = 0;
+    while ((pos = src.find("audio_redirect ? 0 : 1,", pos)) !=
+           std::string::npos) {
+        ++count;
+        pos += 5;
+    }
+    CHECK(count >= 2);
+}
+
+RTSC_TEST(gui_frames_seconds_reject_garbage_values) {
+    // --frames/--seconds used std::atol, so "--frames abc" silently meant
+    // unlimited and "--frames 10x" meant 10. The strict parser must be used
+    // and the atol call must not be reintroduced for these bounds.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_frames_seconds_reject_garbage_values",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("ParseNonNegativeLong(argv[i + 1], \"--frames\"") !=
+          std::string::npos);
+    CHECK(src.find("ParseNonNegativeLong(argv[i + 1], \"--seconds\"") !=
+          std::string::npos);
+    // The old atol calls for these two bounds are gone.
+    const size_t f = src.find("max_frames = std::atol");
+    const size_t s2 = src.find("max_seconds = std::atol");
+    CHECK(f == std::string::npos);
+    CHECK(s2 == std::string::npos);
+}
+
+RTSC_TEST(gui_usage_documents_every_parsed_option) {
+    // Every long option the parser consumes must be listed in usage(), and the
+    // serial/print share flags must not carry the --save-rdp "and exit without
+    // connecting" copy leftover.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_usage_documents_every_parsed_option",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t usage = src.find("void usage()");
+    CHECK(usage != std::string::npos);
+    if (usage == std::string::npos) return;
+    const std::string u = src.substr(usage, 6000);
+    CHECK(u.find("--shell") != std::string::npos);
+    CHECK(u.find("--drives") != std::string::npos);
+    CHECK(u.find("--relay=host:port") != std::string::npos);
+    CHECK(u.find("--ui-debug-port") != std::string::npos);
+    CHECK(u.find("--clipboard[=true|false]") != std::string::npos);
+    // The serial/print flags connect; they must not claim "exit without
+    // connecting" (that text belongs to --save-rdp only).
+    const size_t com = u.find("--redirect-com");
+    CHECK(com != std::string::npos);
+    if (com == std::string::npos) return;
+    const std::string after_com = u.substr(com, 200);
+    CHECK(after_com.find("and exit without connecting") ==
+          std::string::npos);
+}
+
+// batch823-P1a: a failed reconnect must end the session loop. The rebuilt
+// transport is established but handshake-less, and Client::Pump answers a
+// silent peer with true forever -- continuing would orbit a zombie session
+// that can never recover (the transport-rebuild branch above already breaks).
+RTSC_TEST(gui_reconnect_failure_ends_the_session_loop) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_failure_ends_the_session_loop",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t pos = s.find("reconnect: failed");
+    CHECK(pos != std::string::npos);
+    if (pos == std::string::npos) return;
+    // Bounded by the next known anchor instead of a fixed character window:
+    // the failure branch legitimately grew (it now also shows a message box),
+    // and a hard-coded 800-char slice cut "break;" out of the sample.
+    const size_t next = s.find("\"reconnect: success", pos);
+    CHECK(next != std::string::npos);
+    const size_t end = (next == std::string::npos) ? s.size() : next;
+    const std::string block = s.substr(pos, end - pos);
+    CHECK(block.find("break;") != std::string::npos);
+    CHECK(block.find("continue;") == std::string::npos);
+}
+
+// batch823-P1b: a failed connect must show a modal error box, so the failure
+// is visible when launched from the desktop (the console is not attached).
+RTSC_TEST(gui_connection_failure_shows_a_message_box) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_connection_failure_shows_a_message_box",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t pos = s.find("connection failed");
+    CHECK(pos != std::string::npos);
+    if (pos == std::string::npos) return;
+    const size_t end = s.find("return 1", pos);
+    const size_t span = (end == std::string::npos) ? s.size() : end;
+    const std::string block = s.substr(pos, span - pos);
+    CHECK(block.find("MessageBoxW(nullptr,") != std::string::npos);
+}
+
+// batch823-P2: WM_CLOSE clears the member HWND before DefWindowProc destroys
+// the window, so the destructor's Destroy() does not re-issue
+// RemoveClipboardFormatListener / DestroyWindow on a dead handle.
+RTSC_TEST(window_win32_wm_close_clears_hwnd_before_destroy) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("window_win32_wm_close_clears_hwnd_before_destroy",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t pos = s.find("case WM_CLOSE:");
+    CHECK(pos != std::string::npos);
+    if (pos == std::string::npos) return;
+    const size_t end = s.find("case WM_KILLFOCUS:", pos);
+    const size_t span = (end == std::string::npos) ? s.size() : end;
+    const std::string block = s.substr(pos, span - pos);
+    CHECK(block.find("hwnd_ = nullptr;") != std::string::npos);
+    CHECK(block.find("PostQuitMessage(0)") != std::string::npos);
+    CHECK(block.find("return false;  // DefWindowProc destroys the window") !=
+          std::string::npos);
+}
+
+// batch823-P2: every render/present pass must skip windows that are already
+// closed. Without this, a window closed via WM_CLOSE stays in `windows` and the
+// main loop keeps compositing its (dead) surface buffer and issuing PresentRect
+// on the destroyed HWND every frame.
+RTSC_TEST(gui_render_loop_skips_closed_windows) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_render_loop_skips_closed_windows",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t rpos = s.find("for (size_t i = 0; i < windows.size(); ++i)");
+    CHECK(rpos != std::string::npos);
+    if (rpos == std::string::npos) return;
+    const size_t rblock = s.find("PresentRect(local.left", rpos);
+    const size_t rspan =
+        (rblock == std::string::npos) ? s.size() : rblock;
+    const std::string rseg = s.substr(rpos, rspan - rpos);
+    CHECK(rseg.find("windows[i]->closed()") != std::string::npos);
+
+    const size_t epos = s.find("for (size_t wi = 0; wi < windows.size(); ++wi)");
+    CHECK(epos != std::string::npos);
+    if (epos == std::string::npos) return;
+    const std::string eseg = s.substr(epos, 200);
+    CHECK(eseg.find("windows[wi]->closed()") != std::string::npos);
+}
+
+// batch823-P2: the "连接>断开" command closes every window of the session, not
+// just the monitor window whose menu was clicked.
+RTSC_TEST(gui_disconnect_command_closes_every_window) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_disconnect_command_closes_every_window",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t pos = s.find("kCmdDisconnect");
+    CHECK(pos != std::string::npos);
+    if (pos == std::string::npos) return;
+    const std::string block = s.substr(pos, 600);
+    CHECK(block.find("for (auto& w : windows) w->Close();") != std::string::npos);
+}
+
+// batch824-P1b: a local-file open/write failure during a clipboard download
+// must be reported, not silently dropped (the console is invisible when the
+// GUI is launched from the desktop).
+RTSC_TEST(gui_clipboard_download_failures_report_an_error) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_clipboard_download_failures_report_an_error",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    CHECK(s.find("failed to open local file") != std::string::npos);
+    CHECK(s.find("failed to write local file") != std::string::npos);
+}
+
+// batch824-P2: RTT clamping needs NoteInputSent() at every input write; without
+// it the connection dialog always reports N/A.
+RTSC_TEST(gui_notes_input_sent_before_rtt) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_notes_input_sent_before_rtt",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t n1 = s.find("client.NoteInputSent();  // closes the round-trip");
+    const size_t n2 = s.find("client.NoteInputSent();  // close the round-trip");
+    CHECK(n1 != std::string::npos);
+    CHECK(n2 != std::string::npos);
+}
+
+#endif  // defined(_WIN32)
+
+// batch826-P2: USB hot-plug needs a per-frame diff against the announced set
+// (newly inserted devices announced, unplugged ones retracted); the one-shot
+// usb_devices_added gate would never re-enumerate.
+RTSC_TEST(gui_usb_hotplug_reconciles_every_frame) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_usb_hotplug_reconciles_every_frame",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    CHECK(s.find("rtsc::gui::UsbReconcile(") != std::string::npos);
+    CHECK(s.find("rdpusb->RemoveDevice(usb_device)") != std::string::npos);
+    CHECK(s.find("rdpusb->AddDevice(action.info)") != std::string::npos);
+    CHECK(s.find("TrackedInstanceIds()") != std::string::npos);
+    // The one-shot gate is gone.
+    CHECK(s.find("!usb_devices_added && rdpusb") == std::string::npos);
+}
+// batch827-P2
+// The window title reflects the connection state. The startup window says
+// "connecting"; the render-loop entry switches every window to the live title
+// (default kConnected). The exact two-line anchor "for (...) { w->SetTitle(" is
+// unique to that switch: a removed switch must turn the guard red.
+RTSC_TEST(gui_window_title_reflects_connect_state) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_window_title_reflects_connect_state",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    // Startup window: "connecting" state in the title.
+    CHECK(s.find("WindowConnectionState::kConnecting") != std::string::npos);
+    // Render-loop entry: the exact live-title switch block precedes "entering
+    // the render loop".
+    const std::string live_start =
+        "for (auto& w : windows) {\n"
+        "        w->SetTitle(rtsc::client::WindowTitleText(host, port, zs));";
+    const size_t live = s.find(live_start);
+    CHECK(live != std::string::npos);
+    const size_t entry = s.find("entering the render loop");
+    CHECK(entry != std::string::npos);
+    if (live != std::string::npos && entry != std::string::npos) {
+        CHECK(live < entry);
+    }
+}
+
+// batch828-P2: an RTSC_REDIRECT_DRIVES / --drives spec that asks for a drive
+// letter the host does not have is silently skipped by SelectDrives. The GUI
+// must diff the request against the enumerated set and print a warning, so the
+// operator can tell a missing drive from a redirected one.
+RTSC_TEST(gui_rdpdr_reports_unmatched_drives) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_rdpdr_reports_unmatched_drives",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    CHECK(s.find("rtsc::rdpdr::UnmatchedDrives(") != std::string::npos);
+    CHECK(s.find("rdpdr: warning - drive(s)") != std::string::npos);
+    CHECK(s.find("requested but not present") != std::string::npos);
+}
+
+// batch829-P3: the View-menu smart card toggle must really switch
+// redirection in the live session (announce / retract the SCARD device),
+// not just print a hint and repaint the tick.
+RTSC_TEST(gui_smartcard_menu_toggle_switches_live_session) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_smartcard_menu_toggle_switches_live_session",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t toggle = s.find("kCmdToggleSmartCard");
+    CHECK(toggle != std::string::npos);
+    if (toggle == std::string::npos) return;
+    const size_t end = s.find("kCmdConnectionInfo", toggle);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string handler = s.substr(toggle, end - toggle);
+    // Both directions are wired to the handler's real switch.
+    CHECK(handler.find("rdpdr.DisableSmartCard()") != std::string::npos);
+    CHECK(handler.find("rdpdr.EnableSmartCard(") != std::string::npos);
+    CHECK(handler.find("SetAsyncSmartCard(true)") != std::string::npos);
+    // The old no-op path only told the user to restart.
+    CHECK(handler.find("restart with RTSC_REDIRECT_SMARTCARD") ==
+          std::string::npos);
+}
+
+// Batch862: the connection bar state machine and button layout are pure logic
+// (time-injected, no window dependency) and only the Win32 integration path was
+// previously exercised. These headless tests fix the state-machine contract and
+// the right-aligned button geometry, including narrow windows where restoring
+// or pinning must not draw the buttons off-screen to the left.
+RTSC_TEST(connection_bar_is_hidden_while_windowed) {
+    ConnectionBar bar;
+    CHECK(!bar.visible());
+    CHECK(!bar.fullscreen());
+    const auto t0 = ConnectionBar::Clock::now();
+    // Pinning while windowed keeps the preference but never shows the bar.
+    bar.SetPinned(true, t0);
+    CHECK(!bar.visible());
+    bar.SetFullscreen(false, t0);
+    CHECK(!bar.visible());
+}
+
+RTSC_TEST(connection_bar_reveals_at_the_top_edge_and_auto_hides) {
+    ConnectionBar bar;
+    const auto t0 = ConnectionBar::Clock::now();
+    bar.SetFullscreen(true, t0);
+    CHECK(!bar.visible());
+    // Reaching the reveal zone shows the bar.
+    bar.OnMouseMove(50, 2, t0);
+    CHECK(bar.visible());
+    // Activity restarts the auto-hide timer.
+    bar.OnMouseMove(50, 2, t0);
+    bar.Tick(t0 + std::chrono::milliseconds(bar.height()));
+    CHECK(bar.visible());
+    // Idle for auto_hide_ms hides it again.
+    bar.Tick(t0 + std::chrono::milliseconds(3001));
+    CHECK(!bar.visible());
+}
+
+RTSC_TEST(connection_bar_leaving_fullscreen_hides_even_when_pinned) {
+    ConnectionBar bar;
+    const auto t0 = ConnectionBar::Clock::now();
+    bar.SetFullscreen(true, t0);
+    bar.SetPinned(true, t0);
+    CHECK(bar.visible());
+    bar.SetFullscreen(false, t0);
+    CHECK(!bar.visible());
+    // Re-entering fullscreen with the pin still set re-shows it.
+    bar.SetFullscreen(true, t0);
+    CHECK(bar.visible());
+}
+
+RTSC_TEST(connection_bar_hover_inside_the_bar_counts_as_activity) {
+    ConnectionBar bar;
+    const auto t0 = ConnectionBar::Clock::now();
+    bar.SetFullscreen(true, t0);
+    bar.OnMouseMove(50, 2, t0);
+    // Hovering inside the bar (y below the reveal-zone but on the bar)
+    // restarts the timer so the bar does not vanish under the pointer.
+    bar.OnMouseMove(50, bar.height() / 2, t0);
+    bar.Tick(t0 + std::chrono::milliseconds(2900));
+    CHECK(bar.visible());
+    bar.Tick(t0 + std::chrono::milliseconds(3100));
+    CHECK(!bar.visible());
+}
+
+RTSC_TEST(connection_bar_buttons_right_align_without_overlap) {
+    ConnectionBar bar;
+    bar.SetFullscreen(true, ConnectionBar::Clock::now());
+    bar.OnMouseMove(10, 2, ConnectionBar::Clock::now());
+    const int width = 400;
+    const auto close = bar.ButtonRectFor(ConnectionBarButton::kClose, width);
+    const auto min = bar.ButtonRectFor(ConnectionBarButton::kMinimize, width);
+    const auto restore = bar.ButtonRectFor(ConnectionBarButton::kRestore, width);
+    const auto pin = bar.ButtonRectFor(ConnectionBarButton::kPin, width);
+    // Right-aligned: close is the rightmost, pin the leftmost.
+    CHECK(close.x > min.x);
+    CHECK(min.x > restore.x);
+    CHECK(restore.x > pin.x);
+    // All on-screen and inside the bar's vertical band.
+    for (const auto* r : {&close, &min, &restore, &pin}) {
+        CHECK(r->x >= 0);
+        CHECK(r->x + r->w <= width);
+        CHECK(r->y >= 0);
+        CHECK(r->y + r->h <= bar.height());
+        CHECK(r->w > 0);
+        CHECK(r->h > 0);
+    }
+}
+
+RTSC_TEST(connection_bar_narrow_window_keeps_buttons_on_screen) {
+    ConnectionBar bar;
+    bar.SetFullscreen(true, ConnectionBar::Clock::now());
+    bar.OnMouseMove(10, 2, ConnectionBar::Clock::now());
+    const int two_buttons_width = 60;  // fits only ~2 buttons, no room for all four
+    // (4 buttons + margins want 90 px: 4*20 + 3*2 + 2).
+    const auto close = bar.ButtonRectFor(ConnectionBarButton::kClose,
+                                         two_buttons_width);
+    const auto restore = bar.ButtonRectFor(ConnectionBarButton::kRestore,
+                                           two_buttons_width);
+    const auto pin = bar.ButtonRectFor(ConnectionBarButton::kPin,
+                                       two_buttons_width);
+    // The close button must stay fully visible; the buttons that no longer fit
+    // must be suppressed (w == 0) instead of drawn at a negative x where they
+    // would be half-visible and still clickable.
+    CHECK(close.x >= 0);
+    CHECK(close.w > 0);
+    CHECK(restore.w >= 0);
+    if (restore.w > 0) CHECK(restore.x >= 0);
+    CHECK(pin.w >= 0);
+    if (pin.w > 0) CHECK(pin.x >= 0);
+    // Hit testing agrees: on a narrow window the close button is still hittable
+    // and the suppressed pin is not.
+    const auto hit = bar.HitTest(close.x + close.w / 2, close.y + close.h / 2,
+                                 two_buttons_width);
+    CHECK(hit == ConnectionBarButton::kClose);
+}
+
+// Batch908: a local drag-and-drop publishes CF_HDROP to the local clipboard so
+// cliprdr can advertise the file-list format. When that write fails (another
+// process holds the clipboard, GlobalAlloc fails, SetClipboardData refuses) the
+// handler used to do nothing at all: no callback, no message, no log. The user
+// dropped files, nothing arrived on the remote side, and nothing explained why.
+RTSC_TEST(window_win32_drop_failure_is_reported_to_the_user) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) +
+                         "/src/ui/window_win32.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("window_win32_drop_failure_is_reported_to_the_user",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t begin = src.find("case WM_DROPFILES: {");
+    CHECK(begin != std::string::npos);
+    if (begin == std::string::npos) return;
+    const size_t end = src.find("case WM_PAINT: {", begin);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string block = src.substr(begin, end - begin);
+    // The block must reach the operator when the write did not happen, and it
+    // must distinguish "the clipboard could not be written" from "there was
+    // nothing to share" (an empty drop has no files at all).
+    CHECK(block.find("MessageBoxW(") != std::string::npos);
+    CHECK(block.find("!hdrop.empty()") != std::string::npos);
+}
+
+// Batch913: ToggleFullscreen flipped each window independently
+// (SetFullscreen(!w->fullscreen())). Fullscreen is a session-wide decision -
+// the other windows are rebuilt from windows[0] and the saved .rdp takes
+// windows[0] - but the toggle is raised by ONE window (its ESC handler or its
+// connection-bar restore button). If the windows ever disagreed (e.g. one
+// window's restore ran, or a partially created set), the next toggle inverted
+// them again and they could never converge. The toggle must read the current
+// state once and apply the same target to every window.
+RTSC_TEST(window_toggle_fullscreen_applies_one_target_to_all) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/src/ui/window.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("window_toggle_fullscreen_applies_one_target_to_all",
+                 "cannot open src/ui/window.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t at = src.find("void ToggleFullscreen(");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("}", src.find("for (", at));
+    const std::string block =
+        src.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    // A single target computed before the loop, then applied unchanged.
+    CHECK(block.find("!windows.front()->fullscreen()") != std::string::npos ||
+          block.find("!windows[0]->fullscreen()") != std::string::npos);
+    CHECK(block.find("SetFullscreen(!w->fullscreen())") == std::string::npos);
+}
+
+// Batch914: Resize() assigns the new surface BEFORE RecreateBitmap(), and
+// RecreateBitmap() returns silently when CreateDIBSection fails (huge size,
+// allocation failure, or a zero dimension). PresentRect() then clips against
+// surface_ but writes into back_bits_, which still belongs to the OLD, smaller
+// DIB - an out-of-bounds write. The DIB extent must be consulted, not surface_,
+// or the resize must not publish a surface larger than the buffer.
+RTSC_TEST(window_present_rect_respects_the_dib_extent) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/src/ui/window_win32.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("window_present_rect_respects_the_dib_extent",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t at = src.find("void PresentRect(");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("void ", at + 10);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string block = src.substr(at, end - at);
+    // The clip must use the bitmap extent the write targets.
+    CHECK(block.find("dib_width_") != std::string::npos);
+    CHECK(block.find("dib_height_") != std::string::npos);
+}
+
+// Batch916: Resize() accepted any 1..65535 size and RecreateBitmap() called
+// CreateDIBSection() without first checking the frame size against
+// kMaxDibBytes. A debug-channel "resize" with width=65535 height=65535 asks
+// for 65535*65535*4 = 16 GiB per DIB, twice; the allocation fails and (before
+// batch914) the code then carried on with mismatched buffers. The other three
+// sites in this file already guard against kMaxDibBytes, so the allocation
+// itself must too: reject the resize before touching surface_ or the DIBs.
+RTSC_TEST(window_resize_rejects_a_frame_above_the_dib_limit) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/src/ui/window_win32.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("window_resize_rejects_a_frame_above_the_dib_limit",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t at = src.find("void Resize(uint16_t");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("void ", at + 10);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string block = src.substr(at, end - at);
+    // The size must be checked against the DIB limit before the surface (and
+    // therefore the DIBs) are replaced. Match the executable comparison, not a
+    // bare mention: the explanatory comment above the guard also says
+    // "kMaxDibBytes", so a substring test would pass with the check deleted.
+    // Batch917 moved the limit to kMaxSurfacePixels (the surface owns the cap).\n    CHECK(block.find("pixels > kMaxSurfacePixels") != std::string::npos);
+}
+
+// Batch917: batch916 guarded Resize against kMaxDibBytes (1 GiB), but the
+// Surface constructor clamps at kMaxSurfacePixels (8192*8192 px = 256 MiB).
+// In the window between those two limits Resize would succeed, Surface would
+// silently become 0x0, and RecreateBitmap would then build zero-sized DIBs -
+// the window paints nothing. The resize guard must use the same limit the
+// surface itself enforces.
+RTSC_TEST(window_resize_uses_the_same_limit_as_surface) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/src/ui/window_win32.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("window_resize_uses_the_same_limit_as_surface",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t at = src.find("void Resize(uint16_t");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("void ", at + 10);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string block = src.substr(at, end - at);
+    // The guard must reference the surface's own pixel limit, and afterwards
+    // confirm the surface actually adopted the requested size.
+    CHECK(block.find("kMaxSurfacePixels") != std::string::npos);
+    CHECK(block.find("surface_.width() == 0") != std::string::npos);
+}

@@ -3422,6 +3422,44 @@ RTSC_TEST(rdgsp_upgraded_each_frame_gets_a_fresh_mask) {
     }
 }
 
+RTSC_TEST(rdgsp_upgraded_frame_backlog_cap_rejects_a_flood) {
+    // batch449: the decoded-but-undelivered data-frame queue must be bounded.
+    // A peer that floods frames while the application never reads used to grow
+    // pending_frames_ without limit (the same family as the cliprdr download
+    // cap, batch445). A frame that does not fit is a hard failure, not a silent
+    // drop: dropping would desynchronise the RDP byte stream.
+    auto out = std::make_shared<ScriptedRdgsp>();
+    auto in = std::make_shared<ScriptedRdgsp>();
+    out->Reply("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+               "Connection: Upgrade\r\nSec-WebSocket-Accept: " +
+               std::string(kWebSocketSampleAccept) + "\r\n\r\n");
+    in->Reply(kInHead200);
+    // Three unmasked binary frames of 4 bytes each in ONE reply, so a single Read
+    // decodes all three at once. The cap is 8 bytes: the first two fit, the
+    // third exceeds it.
+    const std::vector<uint8_t> flood = {
+        0x82, 0x04, 'a', 'b', 'c', 'd',
+        0x82, 0x04, 'a', 'b', 'c', 'd',
+        0x82, 0x04, 'a', 'b', 'c', 'd'};
+    out->Reply(flood);
+    ConfigT c = RdgspTestConfig(out, in);
+    c.websocket_key = kWebSocketSampleKey;
+    c.max_pending_frame_bytes = 8;
+    rtsc::net::RdgspTransport t(c);
+    std::string err;
+    CHECK(t.Connect(err));
+    CHECK(t.upgraded());
+
+    uint8_t buf[16] = {};
+    // One Read pulls the whole 18-byte reply, decodes all three frames, and the
+    // third fails the cap: the transport must fail closed (never drop a frame,
+    // which would desynchronise the RDP stream).
+    const int r = t.Read(buf, sizeof(buf));
+    CHECK(r < 0);
+    CHECK(!t.error().empty());
+    CHECK(t.frame_backlog_reject_count() >= 1);
+}
+
 RTSC_TEST(rdgsp_upgraded_write_can_stay_on_in) {
     // upgrade_steals_write=false: in kUpgraded the write side keeps using the
     // IN channel (the "IN keeps a management stream" fallback, UNVERIFIED).
@@ -3548,20 +3586,74 @@ RTSC_TEST(rdgsp_out_401_refreshes_websocket_key_each_attempt) {
     }
 }
 
-RTSC_TEST(rdgsp_unsupported_auth_scheme_fails_explicitly) {
-    // Negotiate / Claims are not implemented: explicit 0x80004001, never a
-    // silent skip.
+RTSC_TEST(rdgsp_lowercase_ntlm_scheme_is_accepted) {
     auto out = std::make_shared<ScriptedRdgsp>();
     auto in = std::make_shared<ScriptedRdgsp>();
-    out->Reply("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Negotiate\r\n"
+    out->Reply("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: ntlm\r\n"
                "Content-Length: 0\r\n\r\n");
+    out->Reply("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: ntlm " +
+               StubNtlmType2Base64() + "\r\nContent-Length: 0\r\n\r\n");
+    out->Reply(kOutHead200Plain);
     in->Reply(kInHead200);
     ConfigT c = RdgspTestConfig(out, in);
     rtsc::net::RdgspTransport t(c);
     std::string err;
-    CHECK(!t.Connect(err));
-    CHECK_EQ(t.hresult(), 0x80004001u);
-    CHECK(err.find("unsupported") != std::string::npos);
+    CHECK(t.Connect(err));
+    CHECK_EQ(out->requests().size(), static_cast<size_t>(3));
+}
+RTSC_TEST(rdgsp_ntlm_type3_avpairs_end_with_eol) {
+    auto out = std::make_shared<ScriptedRdgsp>();
+    auto in = std::make_shared<ScriptedRdgsp>();
+    out->Reply("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM\r\n"
+               "Content-Length: 0\r\n\r\n");
+    out->Reply("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM " +
+               StubNtlmType2Base64() + "\r\nContent-Length: 0\r\n\r\n");
+    out->Reply(kOutHead200Plain);
+    in->Reply(kInHead200);
+    ConfigT c = RdgspTestConfig(out, in);
+    rtsc::net::RdgspTransport t(c);
+    std::string err;
+    CHECK(t.Connect(err));
+    CHECK_EQ(out->requests().size(), static_cast<size_t>(3));
+    rtsc::credssp::AuthenticateMessage auth;
+    CHECK(DecodeNtlmType3FromRequest(out->requests()[2], auth));
+    const auto& nt = auth.nt_response;
+    CHECK(nt.size() >= size_t{8});
+    CHECK_EQ(nt[nt.size() - 1], static_cast<uint8_t>(0));
+    CHECK_EQ(nt[nt.size() - 2], static_cast<uint8_t>(0));
+    CHECK_EQ(nt[nt.size() - 3], static_cast<uint8_t>(0));
+    CHECK_EQ(nt[nt.size() - 4], static_cast<uint8_t>(0));
+    const size_t eol = nt.size() - 8;
+    CHECK_EQ(nt[eol + 0], static_cast<uint8_t>(0x00));
+    CHECK_EQ(nt[eol + 1], static_cast<uint8_t>(0x00));
+    CHECK_EQ(nt[eol + 2], static_cast<uint8_t>(0x00));
+    CHECK_EQ(nt[eol + 3], static_cast<uint8_t>(0x00));
+}
+RTSC_TEST(rdgsp_negotiate_scheme_uses_ntlm) {
+    // HTTP Negotiate ([MS-TSGU] 3.3.5.1): the server offers NTLM inside the
+    // Negotiate wrapper. The client answers with an NTLM NEGOTIATE (type 1)
+    // message under the "Negotiate" scheme prefix.
+    auto out = std::make_shared<ScriptedRdgsp>();
+    auto in = std::make_shared<ScriptedRdgsp>();
+    out->Reply("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Negotiate\r\n"
+               "Content-Length: 0\r\n\r\n");
+    out->Reply(kOutHead200Plain);
+    in->Reply(kInHead200);
+    ConfigT c = RdgspTestConfig(out, in);
+    rtsc::net::RdgspTransport t(c);
+    std::string err;
+    CHECK(t.Connect(err));
+    // The retry that carried the type-1 token must use the Negotiate prefix.
+    const auto& reqs = out->requests();
+    bool found_negotiate = false;
+    for (const auto& r : reqs) {
+        const std::string text(r.begin(), r.end());
+        if (text.find("Authorization: Negotiate ") != std::string::npos) {
+            found_negotiate = true;
+            break;
+        }
+    }
+    CHECK(found_negotiate);
 }
 
 // ---------------------------------------------------------------------------
@@ -4012,4 +4104,30 @@ RTSC_TEST(tls_byte_transport_queues_plaintext_when_write_sees_a_close) {
     CHECK_EQ(buf[0], ScriptedReadDuringWriteTls::kQueued);
     CHECK_EQ(rawp->read_calls, 1);
 }
+// The status line is "HTTP/x.y NNN reason". std::atoi would accept "200OK" as
+// 200 and turn any non-numeric target into 0, so a malformed gateway reply
+// either looked like a successful tunnel or produced a bogus HRESULT. The
+// parser must require a real three-digit status code.
+RTSC_TEST(http_response_rejects_a_non_numeric_status_code) {
+    const std::string text = "HTTP/1.1 abc OK\r\nContent-Length: 0\r\n\r\n";
+    const std::vector<uint8_t> wire(text.begin(), text.end());
+    HttpMessage out;
+    size_t consumed = 0;
+    CHECK(HttpMessage::parse(wire.data(), wire.size(), out, consumed) !=
+          Status::Ok);
+}
+
+RTSC_TEST(http_response_rejects_a_status_code_outside_three_digits) {
+    HttpMessage out;
+    size_t consumed = 0;
+    for (const char* text : {
+             "HTTP/1.1 9999 OK\r\nContent-Length: 0\r\n\r\n",
+             // A two-digit code must be rejected before the digits are indexed.
+             "HTTP/1.1 20 OK\r\nContent-Length: 0\r\n\r\n"}) {
+        const std::vector<uint8_t> wire(text, text + std::strlen(text));
+        CHECK(HttpMessage::parse(wire.data(), wire.size(), out, consumed) !=
+              Status::Ok);
+    }
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_gateway_tests"); }

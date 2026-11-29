@@ -100,6 +100,12 @@ public:
         uint16_t supported_color_depths = 0x0009;
         uint16_t early_capability_flags = 0x0003;
         uint32_t connection_type = 0;
+        // performanceFlags override ([MS-RDPBCGR] 2.2.5.1.1). Zero means "use the
+        // built-in full-quality set" (font smoothing + desktop composition).
+        // Non-zero replaces it wholesale, which is what mstsc's .rdp properties
+        // do: disable wallpaper / full window drag / menu anims / themes are
+        // separate keys that always overrule the connection-type defaults.
+        uint32_t performance_flags_override = 0;
 
         // Multi-monitor: the client's local monitor layout. When non-empty a
         // Client Monitor Data (CS_MONITOR 0xC005) block is added to the Connect
@@ -110,6 +116,16 @@ public:
         // Advertise RNS_UD_CS_SUPPORT_MONITOR_LAYOUT_PDU so the server sends the
         // Monitor Layout PDU (2.2.12.1). mstsc sets the same flag.
         bool support_monitor_layout_pdu = true;
+        // Directory for the persistent bitmap cache ([MS-RDPBCGR] 3.1.1.13).
+        // Empty disables persistence: no disk read at startup and no write when
+        // tiles arrive. When set, the client reads Cache*.bin files from it before
+        // Confirm Active and advertises their keys in the Persistent Key List PDU.
+        std::string bitmap_cache_dir;
+
+        // Advertise RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL so the server streams
+        // RDPGFX graphics ([MS-RDPEGFX] 1.5.1). Without it the server sends no
+        // RDPGFX traffic at all, so the RdpGfxClient is never useful.
+        bool support_dynvc_gfx_protocol = true;
 
         // Client Network Data: channel names to request, in order.
         std::vector<std::string> channel_names;
@@ -153,6 +169,11 @@ public:
     ConnectStep OnExternalSecurityComplete();
 
     const ConnectState& state() const { return state_; }
+    // Mutable access is test-only: the ConnectionDriver's SetChannelIdsForTest
+    // hook installs post-attach channel ids so a sender-contract unit test does
+    // not need a live handshake peer. Production code reads through the const
+    // overload.
+    ConnectState& state() { return state_; }
     // The configuration this machine was built with (including the reconnect
     // cookie). Exposed so a reconnect can be verified to carry the cookie.
     const Config& config() const { return config_; }

@@ -17,6 +17,20 @@
 
 namespace rtsc::rdpdr {
 
+std::string HostFileSystem::ExtendPath(const std::string& path) {
+#if defined(_WIN32)
+    if (path.rfind("\\\\?\\", 0) == 0) return path;
+    // A UNC root (\\server\share) takes \\?\UNC\ after the prefix; every other
+    // absolute path takes \\?\ directly. A relative path is left alone: the
+    // extended-length form only applies to fully qualified paths.
+    if (path.rfind("\\\\", 0) == 0) return "\\\\?\\UNC\\" + path.substr(2);
+    if (path.size() >= 2 && path[1] == ':') return "\\\\?\\" + path;
+#else
+    (void)path;
+#endif
+    return path;
+}
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -28,6 +42,15 @@ constexpr uint32_t kFileBothDirectoryInformation = 0x03;
 constexpr uint32_t kFileNamesInformation = 0x0C;
 
 constexpr uint64_t kAppendOffset = 0xFFFFFFFFFFFFFFFFULL;
+
+// std::streamoff is signed 64-bit, so a wire offset above INT64_MAX narrows to
+// a negative seek position. seekg then fails and the following read stores
+// nothing, which looks exactly like a clean end-of-file: the caller would
+// answer kStatusSuccess with length 0 for an offset that was never readable.
+bool OffsetFitsStream(uint64_t offset) {
+    return offset <= static_cast<uint64_t>(
+        std::numeric_limits<std::streamoff>::max());
+}
 
 void AppendU16(std::vector<uint8_t>& out, uint16_t v) {
     out.push_back(static_cast<uint8_t>(v & 0xFF));
@@ -266,9 +289,9 @@ uint32_t HostFileSystem::AllocateId() {
 }
 
 bool HostFileSystem::Open(const std::string& local_path, bool for_write,
-                          bool create, bool truncate, uint32_t& file_id) {
+                            bool create, bool truncate, uint32_t& file_id) {
     std::error_code ec;
-    const fs::path path(local_path);
+    const fs::path path(ExtendPath(local_path));
     const bool is_directory = fs::is_directory(path, ec);
     if (is_directory) {
         auto file = std::make_unique<File>();
@@ -323,6 +346,10 @@ bool HostFileSystem::Read(uint32_t file_id, uint64_t offset, uint32_t length,
         out.clear();
         return false;
     }
+    if (!OffsetFitsStream(offset)) {
+        out.clear();
+        return false;
+    }
     file->stream.clear();
     file->stream.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
     try {
@@ -348,6 +375,7 @@ bool HostFileSystem::Write(uint32_t file_id, uint64_t offset,
     if (file == nullptr || file->is_directory || !file->stream.is_open()) {
         return false;
     }
+    if (offset != kAppendOffset && !OffsetFitsStream(offset)) return false;
     file->stream.clear();
     if (offset == kAppendOffset) {
         file->stream.seekp(0, std::ios::end);
@@ -369,11 +397,12 @@ bool HostFileSystem::Close(uint32_t file_id) {
 }
 
 void HostFileSystem::BuildDirectoryEntries(File& file,
-                                           const std::string& local_path) {
+                                              const std::string& local_path) {
     file.entries.clear();
     file.next_entry = 0;
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(local_path, ec)) {
+    for (const auto& entry :
+         fs::directory_iterator(ExtendPath(local_path), ec)) {
         file.entries.push_back(entry.path().string());
     }
     std::sort(file.entries.begin(), file.entries.end());
@@ -512,6 +541,9 @@ bool HostFileSystem::Rename(const std::string& local_path,
     std::error_code ec;
     if (!replace && fs::exists(new_path, ec)) return false;
     if (replace) {
+        // ReplaceIfExists is a file-only rule: replacing a directory would
+        // destroy it, so fail instead of removing it to free the name.
+        if (fs::is_directory(new_path, ec)) return false;
         ec.clear();
         // std::filesystem::rename does not replace on Windows, so drop the
         // target first. A missing target is not an error.

@@ -51,9 +51,40 @@ struct DebugSnapshot {
     // Number of input events main() successfully sent when it processed this
     // "input" command; the reply reports it so an operator sees the effect.
     int input_injected = 0;
+    // Input events the window itself produced (pointer moves, clicks, keys)
+    // and the front-end forwarded to the remote session. Kept separate from
+    // input_injected: sharing one counter makes a CDP query report the local
+    // mouse traffic as if the debug client had injected it.
+    unsigned input_forwarded = 0;
+    // Capability-gated input drops (batch526). Each counter is produced by
+    // Client::EncodeInput/EncodeSlowPathInput when the server did not advertise
+    // the matching input capability, so the event never reaches the wire. Without
+    // these fields an operator sees "clicks/movement do nothing" with no counter
+    // to explain it.
+    size_t input_dropped_hwheel = 0;
+    size_t input_dropped_relative = 0;
+    size_t input_dropped_extended_button = 0;
+    // batch529: wheel rotation units lost to the per-event chunk cap.
+    size_t input_dropped_wheel_units = 0;
     // Set by main() when an input command fails to parse or to send; the
     // handler reports ok:false with this reason instead of a silent zero.
     std::string input_error;
+    // Connection-dialog state, filled by main() while the dialog is open. A
+    // CDP-style client can read and write these fields instead of clicking
+    // the window, so the dialog is drivable from the debug channel (the
+    // channel starts before the dialog, unlike the in-session commands).
+    bool dialog_open = false;
+    std::string dialog_host;
+    std::string dialog_domain;
+    std::string dialog_user;
+    std::string dialog_password;
+    bool dialog_tls_insecure = false;
+    // Written by a "dialog_set_field" command and applied by the dialog.
+    std::string dialog_pending_field;  // "", "host", "domain", "user",
+                                       // "password", "tls"
+    std::string dialog_pending_value;
+    bool dialog_pending_click = false;  // "dialog_click" with button="connect"
+    std::string dialog_click_button;
 };
 
 // One decoded input event from an "input" command body. Coordinates are in
@@ -66,6 +97,8 @@ struct InputEventSpec {
         kMouseMove,
         kMouseWheel,
         kUnicode,
+        // Signed pointer deltas; the front-end turns it into InputEvent::kRelative.
+        kMouseRelative,
     };
     Kind kind = Kind::kKey;
     uint8_t scancode = 0;
@@ -73,6 +106,9 @@ struct InputEventSpec {
     bool extended = false;
     int x = 0;
     int y = 0;
+    // kMouseRelative: signed pointer deltas (the wire form is two's complement).
+    int dx = 0;
+    int dy = 0;
     uint8_t button = 0;
     bool down = false;
     int wheel_delta = 0;
@@ -113,11 +149,19 @@ bool CommandRequestsInput(const std::string& json_body);
 
 // Decodes the "events" array of an input command. Returns false with `error`
 // set when any element is malformed, when a mouse coordinate falls outside the
-// remote desktop, or when the array is empty -- a channel that accepted a typo
-// would inject the wrong keystroke into a live session.
+// remote desktop, when the array is empty -- a channel that accepted a typo
+// would inject the wrong keystroke into a live session -- or when the decoded
+// event count exceeds kMaxInputEvents (batch450: a single "text" element expands
+// to two events per UTF-16 unit, so without a cap a 1 MiB body could decode to
+// ~2M events and ~100 MB of queued input).
 bool ParseInputEvents(const std::string& json_body, int desktop_width,
                       int desktop_height,
                       std::vector<InputEventSpec>& out, std::string& error);
+
+// The decoded-event ceiling for one input command. A legitimate batch (a typed
+// phrase, a click sequence) is far below this; it exists so a hostile or buggy
+// peer cannot drive the parse + queue memory without bound.
+inline constexpr size_t kMaxInputEvents = 64 * 1024;
 
 // Builds the "input" reply body from the number of events the caller injected.
 std::string FormatInputReply(int injected);

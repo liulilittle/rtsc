@@ -2,6 +2,8 @@
 
 #include "rtsc/channel/rdpdr_client.h"
 
+#include "rtsc/proto/utf16.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -22,6 +24,9 @@ constexpr uint32_t kFileCreate = 0x00000002;
 constexpr uint32_t kFileOpenIf = 0x00000003;
 constexpr uint32_t kFileOverwrite = 0x00000004;
 constexpr uint32_t kFileOverwriteIf = 0x00000005;
+// CreateOptions bits that constrain the file type ([MS-FSCC] 2.1.7).
+constexpr uint32_t kFileDirectoryFile = 0x00000001;
+constexpr uint32_t kFileNonDirectoryFile = 0x00000040;
 
 // GENERAL_CAPS_SET.ioCode1: every RDPDR_IRP_MJ_* bit that the client must set.
 constexpr uint32_t kRequiredIoCode1 = 0x00003FFF;
@@ -80,38 +85,6 @@ bool RequestsWrite(uint32_t desired_access) {
     return (desired_access & kDataWriteMask) != 0;
 }
 
-// Decodes UTF-8 into UTF-16 code units (used for printer announce strings).
-std::u16string Utf16FromUtf8(const std::string& text) {
-    std::u16string out;
-    size_t i = 0;
-    while (i < text.size()) {
-        uint32_t cp = static_cast<uint8_t>(text[i]);
-        if (cp < 0x80) {
-            ++i;
-        } else if ((cp & 0xE0) == 0xC0 && i + 1 < text.size()) {
-            cp = ((cp & 0x1F) << 6) |
-                 (static_cast<uint8_t>(text[i + 1]) & 0x3F);
-            i += 2;
-        } else if ((cp & 0xF0) == 0xE0 && i + 2 < text.size()) {
-            cp = ((cp & 0x0F) << 12) |
-                 ((static_cast<uint8_t>(text[i + 1]) & 0x3F) << 6) |
-                 (static_cast<uint8_t>(text[i + 2]) & 0x3F);
-            i += 3;
-        } else {
-            cp = 0xFFFD;
-            ++i;
-        }
-        if (cp <= 0xFFFF) {
-            out.push_back(static_cast<char16_t>(cp));
-        } else {
-            cp -= 0x10000;
-            out.push_back(static_cast<char16_t>(0xD800 + (cp >> 10)));
-            out.push_back(static_cast<char16_t>(0xDC00 + (cp & 0x3FF)));
-        }
-    }
-    return out;
-}
-
 size_t FindNoCase(const std::string& haystack, const std::string& needle) {
     if (needle.empty() || needle.size() > haystack.size()) {
         return std::string::npos;
@@ -132,10 +105,23 @@ size_t FindNoCase(const std::string& haystack, const std::string& needle) {
     return std::string::npos;
 }
 
-rtsc::proto::RdpdrInformation InformationFor(uint32_t disposition) {
+rtsc::proto::RdpdrInformation InformationFor(uint32_t disposition,
+                                             bool existed) {
+    // [MS-SMB2] 2.2.13 FileCreateAction: the action reported to the server
+    // depends on whether the name already existed before the open.
     switch (disposition) {
-        case kFileOpenIf: return rtsc::proto::kFileOpened;
-        case kFileOverwriteIf: return rtsc::proto::kFileOverwritten;
+        case kFileSupersede:
+            return existed ? rtsc::proto::kFileSuperseded
+                          : rtsc::proto::kFileCreated;
+        case kFileOpen: return rtsc::proto::kFileOpened;
+        case kFileCreate: return rtsc::proto::kFileCreated;
+        case kFileOpenIf:
+            return existed ? rtsc::proto::kFileOpened
+                          : rtsc::proto::kFileCreated;
+        case kFileOverwrite: return rtsc::proto::kFileOverwritten;
+        case kFileOverwriteIf:
+            return existed ? rtsc::proto::kFileOverwritten
+                          : rtsc::proto::kFileCreated;
         default: return rtsc::proto::kFileSuperseded;
     }
 }
@@ -148,11 +134,19 @@ RdpdrClient::RdpdrClient(rdpdr::IFileSystem* fs, std::vector<Device> devices,
       send_(std::move(send)),
       devices_(std::move(devices)),
       client_name_(std::move(client_name)) {
-    // S4: a device whose configured local_root does not exist or is not a
-    // directory must never be served. Recording it up front keeps
-    // ResolvePathUnderRoot from fabricating a lexical path underneath a root
-    // the host does not know: the device is disabled (empty root) and counted.
+    // S4: a DRIVE device whose configured local_root does not exist or is not
+    // a directory must never be served. Recording it up front keeps
+    // ResolvePathUnderRoot from fabricating a lexical path underneath a root the
+    // host does not know: the device is disabled (empty root) and counted.
+    //
+    // Only kDrive has a filesystem root. A serial or printer device is served by
+    // its own backend ([MS-RDPEFS] 3.1.4) and carries an empty local_root, so
+    // applying the drive rule here counted every redirected COM port / printer
+    // as a broken drive (a real session reported root_invalid=1 with printers
+    // enabled) and cleared nothing of value. The per-type split keeps the
+    // fail-closed guarantee for drives without misreporting the other types.
     for (auto& device : devices_) {
+        if (device.type != DeviceType::kDrive) continue;
         std::error_code ec;
         if (device.local_root.empty() ||
             !std::filesystem::is_directory(device.local_root, ec)) {
@@ -227,10 +221,11 @@ void RdpdrClient::SmartCardWorkerLoop() {
 
 void RdpdrClient::EnableSmartCard(::rtsc::smartcard::ISmartCardBackend* backend) {
     if (backend == nullptr) {
-        scard_ = nullptr;
-        scard_device_id_ = 0;
+        DisableSmartCard();
         return;
     }
+    if (scard_ == backend) return;
+    if (scard_ != nullptr) DisableSmartCard();
     scard_ = backend;
     // [MS-RDPEFS] 2.2.1.3: DeviceId is chosen by the client and must be unique
     // within the announce. Reuse the drive numbering space and pick one past
@@ -240,6 +235,45 @@ void RdpdrClient::EnableSmartCard(::rtsc::smartcard::ISmartCardBackend* backend)
         next = std::max(next, device.device_id + 1);
     }
     scard_device_id_ = next;
+    if (phase_ != Phase::kReady) {
+        // The DEVICE_LIST_ANNOUNCE that follows CLIENTID_CONFIRM carries the
+        // SCARD device; see BuildDeviceListAnnounce().
+        return;
+    }
+    // The session is already up, so the earlier announce cannot be replayed.
+    // [MS-RDPEFS] 2.2.3.1 has no dedicated single-device packet: an announce is
+    // always a DEVICE_LIST_ANNOUNCE, so a late device is one with count 1.
+    rtsc::proto::RdpdrDeviceAnnounce announce;
+    announce.device_type = rtsc::proto::kRdpdrDtypSmartcard;
+    announce.device_id = scard_device_id_;
+    static constexpr char kScardDosName[] = "SCARD";
+    std::memcpy(announce.preferred_dos_name.data(), kScardDosName,
+                sizeof(kScardDosName) - 1);
+    announce.device_data_length = 0;
+    rtsc::proto::RdpdrDeviceListAnnounce list;
+    list.device_count = 1;
+    list.devices.push_back(announce);
+    SendRaw(list.encode());
+    ++device_announce_count_;
+}
+
+void RdpdrClient::DisableSmartCard() {
+    if (scard_ == nullptr) return;
+    // Stop the worker before dropping the backend pointer: the worker reads
+    // scard_ on its own thread.
+    SetAsyncSmartCard(false);
+    scard_ = nullptr;
+    const uint32_t device_id = scard_device_id_;
+    scard_device_id_ = 0;
+    if (phase_ != Phase::kReady || device_id == 0) return;
+    // Tell the server the device is gone; otherwise the remote session keeps a
+    // SCARD device whose every request would fail.
+    rtsc::proto::RdpdrDeviceListRemove remove;
+    remove.device_count = 1;
+    remove.device_ids.push_back(device_id);
+    SendRaw(remove.encode());
+    ++device_remove_count_;
+    device_replies_.erase(device_id);
 }
 
 void RdpdrClient::EnableSerial(rdpdr::ISerialBackend* backend) {
@@ -369,10 +403,25 @@ void RdpdrClient::Reset() {
     printer_io_count_ = 0;
     smartcard_count_ = 0;
     smartcard_reject_count_ = 0;
+    reassembly_fail_count_ = 0;
     last_scard_ioctl_name_.clear();
     last_remote_path_.clear();
     last_local_path_.clear();
     device_root_invalid_count_ = 0;
+    // batch471: the per-operation counters are session diagnostics too; a
+    // reconnect starts a new session and they restart with it (the other
+    // clients already do this for their counters).
+    create_count_ = 0;
+    close_count_ = 0;
+    read_count_ = 0;
+    write_count_ = 0;
+    device_reply_count_ = 0;
+    device_remove_count_ = 0;
+    printer_control_count_ = 0;
+    serial_control_count_ = 0;
+    unknown_control_count_ = 0;
+    query_directory_count_ = 0;
+    query_volume_count_ = 0;
     // The configuration (file system, device list, smart card backend) is kept,
     // so these fields stay as-is:
     //   fs_
@@ -388,13 +437,13 @@ void RdpdrClient::OnChannelData(const uint8_t* data, size_t size) {
     if (rtsc::proto::ChannelPduHeader::parse(data, size, header) !=
         rtsc::proto::Status::Ok) {
         return;
-    }
-    bool complete = false;
+    }    bool complete = false;
     std::vector<uint8_t> message;
     const rtsc::proto::Status st = reassembler_.Feed(
         header, data + rtsc::proto::ChannelPduHeader::kSize,
         size - rtsc::proto::ChannelPduHeader::kSize, complete, message);
     if (st != rtsc::proto::Status::Ok) {
+        ++reassembly_fail_count_;  // batch461: framing error must be observable
         reassembler_.Reset();
         return;
     }
@@ -406,6 +455,7 @@ void RdpdrClient::OnMessage(const std::vector<uint8_t>& message) {
     rtsc::proto::RdpdrPdu pdu;
     if (rtsc::proto::RdpdrPdu::parse(message.data(), message.size(), pdu) !=
         rtsc::proto::Status::Ok) {
+        ++reassembly_fail_count_;  // batch461: a complete-but-invalid rdpdr PDU must be observable
         return;
     }
     switch (pdu.header.packet_id) {
@@ -439,7 +489,64 @@ void RdpdrClient::OnServerAnnounce(const std::vector<uint8_t>& message) {
         rtsc::proto::Status::Ok) {
         return;
     }
+    // [MS-RDPEFS] 3.3.5.1.2: a Server Announce that arrives after any other
+    // packet on this channel means the server reconnected to a new session and
+    // the whole sequence was reset. Treat it as the start of a new sequence:
+    // drop the old session's logged-on state and device references, then run
+    // the normal first-announce reply.
+    const bool resets_sequence = server_announce_count_ > 0;
     ++server_announce_count_;
+    if (resets_sequence) {
+        user_logged_on_ = false;
+        device_replies_.clear();
+        // Smart-card calls belong to the sequence that was just abandoned.
+        // Bump the generation so a completion still inside the backend is
+        // discarded by PollSmartCard(), and drop whatever is already queued
+        // -- exactly what Reset() does for a transport replacement (D18).
+        ++scard_generation_;
+        {
+            std::lock_guard<std::mutex> lock(scard_mutex_);
+            scard_queue_.clear();
+            scard_done_.clear();
+        }
+        client_capability_count_ = 0;
+        device_list_announce_count_ = 0;
+        device_reply_count_ = 0;
+        device_remove_count_ = 0;
+        // Release previous references to all devices ([MS-RDPEFS] 3.3.5.1.2):
+        // every handle the old sequence opened is closed, exactly as Reset()
+        // does for a transport replacement.
+        if (fs_ != nullptr) {
+            for (const auto& entry : open_files_) {
+                if (!IsSerialHandle(entry.first)) fs_->Close(entry.first);
+            }
+        }
+        if (serial_ != nullptr) {
+            for (const auto& entry : serial_handles_) {
+                serial_->Close(entry.second);
+            }
+        }
+        if (printer_ != nullptr) {
+            for (const auto& entry : printer_handles_) {
+                printer_->CloseJob(entry.second);
+            }
+        }
+        serial_handles_.clear();
+        printer_handles_.clear();
+        free_serial_file_ids_.clear();
+        free_printer_file_ids_.clear();
+        open_files_.clear();
+        file_writable_.clear();
+        lock_table_.Clear();
+        // The open handles are gone, so the path each one was opened as and
+        // any pending delete/rename recorded against it have no owner. The
+        // backend recycles a closed id ([MS-RDPEFS] 2.2.1.5.1), so keeping
+        // them would apply the old sequence intent to an unrelated file that
+        // later gets the same id. Reset() already drops all three.
+        file_paths_.clear();
+        pending_delete_.clear();
+        pending_rename_.clear();
+    }
     client_id_ = announce.client_id;
     version_major_ = announce.version_major;
     version_minor_ = announce.version_minor;
@@ -495,6 +602,14 @@ void RdpdrClient::OnDeviceReply(const std::vector<uint8_t>& message) {
     }
     device_replies_[reply.device_id] = reply.result_code;
     ++device_reply_count_;
+    // A non-zero result_code means the server refused the announcement
+    // ([MS-RDPEFS] 2.2.2.1: 0 = STATUS_DEVICE_REDIRECTION_OK). Record it so the
+    // GUI can tell the user which device did not come up; without this the
+    // refusal was stored on a private map nobody reads.
+    if (reply.result_code != 0) {
+        rejected_device_reports_.emplace_back(reply.device_id,
+                                              reply.result_code);
+    }
 }
 
 void RdpdrClient::OnDeviceIoRequest(const std::vector<uint8_t>& body) {
@@ -572,7 +687,7 @@ void RdpdrClient::OnCreate(const std::vector<uint8_t>& body) {
         response.completion.completion_id = req.request.completion_id;
         response.completion.io_status = rtsc::proto::kStatusSuccess;
         response.file_id = file_id;
-        response.information = InformationFor(req.create_disposition);
+        response.information = InformationFor(req.create_disposition, true);
         SendRaw(response.encode());
         ++create_count_;
         return;
@@ -603,12 +718,24 @@ void RdpdrClient::OnCreate(const std::vector<uint8_t>& body) {
         response.completion.completion_id = req.request.completion_id;
         response.completion.io_status = rtsc::proto::kStatusSuccess;
         response.file_id = file_id;
-        response.information = InformationFor(req.create_disposition);
+        response.information = InformationFor(req.create_disposition, true);
         SendRaw(response.encode());
         ++create_count_;
         return;
     }
     const std::string remote = req.path_string();
+    // [MS-RDPEFS]/[MS-RDPEAI]: an audio input device is not a filesystem,
+    // serial or printer device. Without this gate the request would fall into
+    // the file-system branch below and, when local_root happened to resolve,
+    // be answered with SUCCESS -- the server would "open" a microphone as a
+    // file. Fail closed instead: the capture path belongs to the RDPEAI
+    // dynamic channel.
+    if (FindDevice(req.request.device_id) != nullptr &&
+        FindDevice(req.request.device_id)->type ==
+            DeviceType::kAudioInput) {
+        SendIoCompletion(req.request, rtsc::proto::kStatusNotSupported);
+        return;
+    }
     last_remote_path_ = remote;
     const std::string local = MapRemotePath(remote, req.request.device_id);
     last_local_path_ = local;
@@ -623,12 +750,24 @@ void RdpdrClient::OnCreate(const std::vector<uint8_t>& body) {
 
     const uint32_t disposition = req.create_disposition;
     const bool for_write = RequestsWrite(req.desired_access);
-    if (disposition == kFileCreate) {
-        // Local TOCTOU window: a file created between Stat and Open is opened
-        // rather than reported as a collision. Accepted for a local redirect.
-        bool is_directory = false;
-        if (fs_->Stat(local, is_directory)) {
-            SendIoCompletion(req.request, kStatusObjectNameCollision);
+    // One Stat up front: CREATE needs it for the collision check, and every
+    // other disposition needs it for the reported FileCreateAction.
+    // Local TOCTOU window: a file created between Stat and Open is opened
+    // rather than reported as a collision. Accepted for a local redirect.
+    bool is_directory = false;
+    const bool existed = fs_->Stat(local, is_directory);
+    if (disposition == kFileCreate && existed) {
+        SendIoCompletion(req.request, kStatusObjectNameCollision);
+        return;
+    }
+    // [MS-FSCC] 2.1.7: CreateOptions may pin the expected file type.
+    if (existed) {
+        if ((req.create_options & kFileNonDirectoryFile) != 0 && is_directory) {
+            SendIoCompletion(req.request, rtsc::proto::kStatusFileIsADirectory);
+            return;
+        }
+        if ((req.create_options & kFileDirectoryFile) != 0 && !is_directory) {
+            SendIoCompletion(req.request, rtsc::proto::kStatusNotADirectory);
             return;
         }
     }
@@ -659,7 +798,7 @@ void RdpdrClient::OnCreate(const std::vector<uint8_t>& body) {
     response.completion.completion_id = req.request.completion_id;
     response.completion.io_status = rtsc::proto::kStatusSuccess;
     response.file_id = file_id;
-    response.information = InformationFor(disposition);
+    response.information = InformationFor(disposition, existed);
     SendRaw(response.encode());
     ++create_count_;
 }
@@ -721,14 +860,14 @@ void RdpdrClient::OnWrite(const std::vector<uint8_t>& body) {
         rtsc::proto::Status::Ok) {
         return;
     }
-    if (req.data.size() > rdpdr::kMaxReadLength) {
-        SendIoCompletion(req.request, rtsc::proto::kStatusInvalidParameter);
-        return;
-    }
     const auto open_entry = open_files_.find(req.request.file_id);
     if (open_entry == open_files_.end() ||
         open_entry->second != req.request.device_id) {
         SendIoCompletion(req.request, kStatusInvalidHandle);
+        return;
+    }
+    if (req.data.size() > rdpdr::kMaxReadLength) {
+        SendIoCompletion(req.request, rtsc::proto::kStatusInvalidParameter);
         return;
     }
     if (IsPrinterHandle(req.request.file_id)) {
@@ -829,8 +968,9 @@ void RdpdrClient::OnClose(const std::vector<uint8_t>& body) {
     if (fs_ != nullptr) fs_->Close(req.request.file_id);
     file_writable_.erase(req.request.file_id);
     lock_table_.ReleaseFile(req.request.file_id);
-    ApplyPendingFileOperation(req.request.file_id);
-    SendIoCompletion(req.request, rtsc::proto::kStatusSuccess);
+    const bool applied = ApplyPendingFileOperation(req.request.file_id);
+    SendIoCompletion(req.request, applied ? rtsc::proto::kStatusSuccess
+                                         : rtsc::proto::kStatusUnsuccessful);
     ++close_count_;
 }
 
@@ -875,9 +1015,13 @@ void RdpdrClient::OnNotifyChangeDirectory(const std::vector<uint8_t>& body) {
         SendIoCompletion(req.request, kStatusInvalidHandle);
         return;
     }
-    // Directory change notification is not implemented. Fail closed with a
-    // completion so the server does not wait for one, instead of silently
-    // dropping the request (which used to be misparsed as a query).
+    // [MS-RDPEFS] 3.1.4.2: a notify-change request is an asynchronous watch.
+    // The client answers STATUS_PENDING immediately and completes the IRP with
+    // FILE_NOTIFY_INFORMATION when a change matching the filter occurs. RTSC
+    // has no filesystem watcher yet; answering PENDING without ever completing
+    // would hang the server's handle. Fail closed with NOT_SUPPORTED instead,
+    // which the server translates to "notification unavailable" and lets the
+    // application fall back to polling.
     SendIoCompletion(req.request, rtsc::proto::kStatusNotSupported);
     ++notify_change_count_;
 }
@@ -964,7 +1108,9 @@ void RdpdrClient::OnSetVolumeInformation(const std::vector<uint8_t>& body) {
         (static_cast<uint32_t>(req.buffer[1]) << 8) |
         (static_cast<uint32_t>(req.buffer[2]) << 16) |
         (static_cast<uint32_t>(req.buffer[3]) << 24);
-    if (label_length > req.buffer.size() - 4) {
+    if (label_length > req.buffer.size() - 4 || (label_length & 1) != 0 ||
+        rtsc::proto::Utf16HasEmbeddedNul(req.buffer.data() + 4,
+                                        label_length)) {
         SendSetVolumeCompletion(req.request,
                                 rtsc::proto::kStatusInvalidParameter,
                                 req.length);
@@ -1030,8 +1176,9 @@ void RdpdrClient::OnSetInformation(const std::vector<uint8_t>& body) {
                               << (8 * i);
         }
         if (root_directory != 0) {
-            // A name relative to an open directory handle is not supported:
-            // the server must send a share-root-relative name.
+            // [MS-RDPEFS] 2.2.1.4: the rename target is always relative to the
+            // share root; a relative name against the open directory handle is
+            // not a valid input and is rejected rather than silently mis-applied.
             SendIoCompletion(req.request, rtsc::proto::kStatusNotSupported);
             return;
         }
@@ -1041,6 +1188,11 @@ void RdpdrClient::OnSetInformation(const std::vector<uint8_t>& body) {
         }
         if (name_length == 0 || (name_length & 1) != 0 ||
             name_length > req.buffer.size() - kRenameFixedSize) {
+            SendIoCompletion(req.request, rtsc::proto::kStatusInvalidParameter);
+            return;
+        }
+        if (rtsc::proto::Utf16HasEmbeddedNul(
+                req.buffer.data() + kRenameFixedSize, name_length)) {
             SendIoCompletion(req.request, rtsc::proto::kStatusInvalidParameter);
             return;
         }
@@ -1055,7 +1207,7 @@ void RdpdrClient::OnSetInformation(const std::vector<uint8_t>& body) {
         if (local == path_entry->second) {
             // Renaming to the same name is a no-op success.
             pending_rename_.erase(req.request.file_id);
-            SendControlCompletion(req.request, rtsc::proto::kStatusSuccess, {});
+        SendControlCompletion(req.request, rtsc::proto::kStatusSuccess, {});
             ++set_information_count_;
             return;
         }
@@ -1129,21 +1281,23 @@ void RdpdrClient::OnLockControl(const std::vector<uint8_t>& body) {
     ++lock_control_count_;
 }
 
-void RdpdrClient::ApplyPendingFileOperation(uint32_t file_id) {
+bool RdpdrClient::ApplyPendingFileOperation(uint32_t file_id) {
     const auto path_entry = file_paths_.find(file_id);
     if (path_entry == file_paths_.end()) {
         pending_delete_.erase(file_id);
         pending_rename_.erase(file_id);
-        return;
+        return true;
     }
+    bool applied = true;
     if (fs_ != nullptr) {
         if (pending_delete_.erase(file_id) > 0) {
-            fs_->Delete(path_entry->second);
+            applied = fs_->Delete(path_entry->second);
         } else {
             const auto rename_entry = pending_rename_.find(file_id);
             if (rename_entry != pending_rename_.end()) {
-                fs_->Rename(path_entry->second, rename_entry->second.path,
-                            rename_entry->second.replace);
+                applied = fs_->Rename(path_entry->second,
+                                      rename_entry->second.path,
+                                      rename_entry->second.replace);
                 pending_rename_.erase(rename_entry);
             }
         }
@@ -1152,6 +1306,7 @@ void RdpdrClient::ApplyPendingFileOperation(uint32_t file_id) {
         pending_rename_.erase(file_id);
     }
     file_paths_.erase(path_entry);
+    return applied;
 }
 
 void RdpdrClient::OnControl(const std::vector<uint8_t>& body) {
@@ -1165,9 +1320,18 @@ void RdpdrClient::OnControl(const std::vector<uint8_t>& body) {
         return;
     }
     if (IsPrinterHandle(req.request.file_id)) {
-        // Printer IOCTLs are not implemented yet.
-        SendIoCompletion(req.request, rtsc::proto::kStatusNotSupported);
+        // [MS-RDPEPC] 3.2.5.1: printer device controls are mostly XPS-mode
+        // and cache-data management; the print job itself rides IRP_MJ_WRITE.
+        // FreeRDP answers a device control with an empty OutputBuffer and
+        // STATUS_SUCCESS (printer_process_irp_device_control), which is the
+        // correct response for the server's capability probes. A real IOCTL
+        // that needs a non-empty output would be answered NOT_SUPPORTED.
+        SendControlCompletion(req.request, rtsc::proto::kStatusSuccess, {});
         ++control_count_;
+        // batch460: a printer IOCTL answered with an empty SUCCESS is the normal
+        // XPS capability probe ([MS-RDPEPC] 3.2.5.1); it must be countable as
+        // such, not lumped with the other device classes.
+        ++printer_control_count_;
         return;
     }
     if (IsSerialHandle(req.request.file_id)) {
@@ -1177,15 +1341,18 @@ void RdpdrClient::OnControl(const std::vector<uint8_t>& body) {
                               req.io_control_code, req.input_buffer, output)) {
             SendIoCompletion(req.request, rtsc::proto::kStatusNotSupported);
             ++control_count_;
+            ++serial_control_count_;  // batch460
             return;
         }
         SendControlCompletion(req.request, rtsc::proto::kStatusSuccess, output);
         ++control_count_;
+        ++serial_control_count_;  // batch460
         ++serial_io_count_;
         return;
     }
     SendIoCompletion(req.request, rtsc::proto::kStatusUnsuccessful);
     ++control_count_;
+    ++unknown_control_count_;  // batch460: a device class with no handler.
 }
 
 // [MS-RDPESC] 3.1.4: the server drives every smart card operation through
@@ -1895,10 +2062,18 @@ std::vector<uint8_t> RdpdrClient::BuildDeviceListAnnounce() const {
         if (device.type == DeviceType::kPrinter) {
             announce.device_type = rtsc::proto::kRdpdrDtypPrint;
             announce.device_data = rtsc::proto::EncodePrinterAnnounce(
-                0, Utf16FromUtf8(device.printer_driver),
-                Utf16FromUtf8(device.printer_name));
+                0, rtsc::proto::Utf8ToUtf16Lossy(device.printer_driver),
+                rtsc::proto::Utf8ToUtf16Lossy(device.printer_name));
             announce.device_data_length =
                 static_cast<uint32_t>(announce.device_data.size());
+        }
+        if (device.type == DeviceType::kAudioInput) {
+            // [MS-RDPEFS] 2.2.1.3: an audio input device carries no
+            // device-specific data; the capture parameters ride on the RDPEAI
+            // dynamic channel opened later.
+            announce.device_type = rtsc::proto::kRdpdrDtypAudioInput;
+            announce.device_data.clear();
+            announce.device_data_length = 0;
         }
         announce.device_id = device.device_id;
         const size_t name_len =

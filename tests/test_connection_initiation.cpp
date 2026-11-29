@@ -330,4 +330,24 @@ RTSC_TEST(read_framed_pdu_needs_more_data_on_partial) {
           Status::NeedMoreData);
 }
 
+// X.224 LI ([T123] 13.1) is one byte and counts the header plus body, so the
+// CRQ body can never exceed 249 bytes. TPKT length is a u16. A cookie or
+// routing token longer than that used to wrap both fields and the peer would
+// read a short frame and treat the rest as a new PDU.
+RTSC_TEST(crq_encode_rejects_a_body_that_does_not_fit_the_li_field) {
+    X224ConnectionRequest req;
+    req.cookie = std::string(248, 'x');  // 248 + 2 = 250 > 0xFF - 6
+    req.include_neg_req = false;
+    CHECK(req.encode().empty());
+}
+
+RTSC_TEST(crq_encode_accepts_the_largest_body_that_fits) {
+    X224ConnectionRequest req;
+    req.cookie = std::string(247, 'x');  // 6 + 247 + 2 = 255
+    req.include_neg_req = false;
+    const auto bytes = req.encode();
+    CHECK_EQ(bytes.size(), static_cast<size_t>(4 + 7 + 249));
+    CHECK_EQ(bytes[4], static_cast<uint8_t>(255));
+}
+
 int main() { return rtsc::test::run_all("rtsc_tests"); }

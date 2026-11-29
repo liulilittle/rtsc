@@ -7,11 +7,27 @@
 #include <cstdlib>
 #include <cstring>
 
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#include <tmmintrin.h>
+#define RTSC_UI_HAVE_SSSE3_PATH 1
+#else
+#define RTSC_UI_HAVE_SSSE3_PATH 0
+#endif
+
 namespace rtsc::ui {
 
 Surface::Surface(uint16_t width, uint16_t height)
     : width_(width), height_(height) {
-    pixels_.assign(static_cast<size_t>(width) * height * 4, 0);
+    // batch478: `uint16_t * uint16_t` reaches 4.29e9 pixels (17 GiB at 4 bytes),
+    // which would throw bad_alloc out of a constructor that every decoder feeds
+    // dimensions into. Clamp to an empty surface instead; callers detect it via
+    // size() or the zero dimension.
+    if (static_cast<uint64_t>(width) * height > kMaxSurfacePixels) {
+        width_ = 0;
+        height_ = 0;
+    }
+    pixels_.assign(static_cast<size_t>(width_) * height_ * 4, 0);
 }
 
 void Surface::Fill(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
@@ -149,15 +165,31 @@ void Surface::Line(int x0, int y0, int x1, int y1, uint8_t r, uint8_t g,
     }
 }
 
-void RgbaToBgra(uint8_t* dst_bgra, const uint8_t* src_rgba, size_t pixel_count) {
-    const size_t n = pixel_count * 4;
-    // Two pixels per 64-bit word. A little-endian RGBA8888 pixel reads as
-    // R | G<<8 | B<<16 | A<<24; swapping bytes 0 and 2 (and 4 and 6 of the
-    // second pixel) yields B | G<<8 | R<<16 | A<<24 = BGRA8888. The three
-    // mask-and-shift terms move the R bytes up and the B bytes down in one pass
-    // and keep G/A in place; the compiler widens this to SIMD on x86-64.
+namespace {
+
+// Converts the bytes after the 16-byte block path: one pixel per 32-bit word,
+// then any trailing byte (cannot occur for whole RGBA pixels) copied as-is.
+void RgbaToBgraTail(uint8_t* dst_bgra, const uint8_t* src_rgba, size_t offset,
+                    size_t bytes) {
+    size_t o = offset;
+    for (; o + 4 <= bytes; o += 4) {
+        uint32_t v;
+        std::memcpy(&v, src_rgba + o, 4);
+        const uint32_t w = ((v & 0x000000FFu) << 16) |
+                           ((v & 0x00FF0000u) >> 16) | (v & 0xFF00FF00u);
+        std::memcpy(dst_bgra + o, &w, 4);
+    }
+    for (; o < bytes; ++o) dst_bgra[o] = src_rgba[o];
+}
+
+// Baseline path: two pixels per 64-bit word. A little-endian RGBA8888 pixel
+// reads as R | G<<8 | B<<16 | A<<24; swapping bytes 0 and 2 (and 4 and 6 of the
+// second pixel) yields B | G<<8 | R<<16 | A<<24 = BGRA8888. The three
+// mask-and-shift terms move the R bytes up and the B bytes down in one pass and
+// keep G/A in place.
+void RgbaToBgraU64(uint8_t* dst_bgra, const uint8_t* src_rgba, size_t bytes) {
     size_t o = 0;
-    for (; o + 16 <= n; o += 16) {
+    for (; o + 16 <= bytes; o += 16) {
         uint64_t v0;
         std::memcpy(&v0, src_rgba + o, 8);
         uint64_t v1;
@@ -171,16 +203,52 @@ void RgbaToBgra(uint8_t* dst_bgra, const uint8_t* src_rgba, size_t pixel_count) 
         std::memcpy(dst_bgra + o, &w0, 8);
         std::memcpy(dst_bgra + o + 8, &w1, 8);
     }
-    // One pixel per 32-bit word tail (n % 16 != 0).
-    for (; o + 4 <= n; o += 4) {
-        uint32_t v;
-        std::memcpy(&v, src_rgba + o, 4);
-        const uint32_t w = ((v & 0x000000FFu) << 16) |
-                           ((v & 0x00FF0000u) >> 16) | (v & 0xFF00FF00u);
-        std::memcpy(dst_bgra + o, &w, 4);
+    RgbaToBgraTail(dst_bgra, src_rgba, o, bytes);
+}
+
+#if RTSC_UI_HAVE_SSSE3_PATH
+// SSSE3 path: one pshufb per 16 bytes swaps bytes 0<->2 of all four pixels at
+// once. Measured 0.15 ms against 0.35 ms for the 64-bit path over a 1280x1024
+// frame on the same machine. Selected at run time (see CpuHasSsse3) because a
+// binary built for a baseline x86-64 target cannot assume it.
+void RgbaToBgraSsse3(uint8_t* dst_bgra, const uint8_t* src_rgba, size_t bytes) {
+    // Per 16-byte lane: destination byte i takes source byte mask[i], i.e.
+    // RGBA -> BGRA for each of the four pixels.
+    const __m128i mask =
+        _mm_set_epi8(15, 12, 13, 14, 11, 8, 9, 10, 7, 4, 5, 6, 3, 0, 1, 2);
+    size_t o = 0;
+    for (; o + 16 <= bytes; o += 16) {
+        const __m128i v =
+            _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_rgba + o));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst_bgra + o),
+                         _mm_shuffle_epi8(v, mask));
     }
-    // Trailing bytes of a partial pixel (cannot occur for RGBA) copy as-is.
-    for (; o < n; ++o) dst_bgra[o] = src_rgba[o];
+    RgbaToBgraTail(dst_bgra, src_rgba, o, bytes);
+}
+
+// True when the CPU implements SSSE3 (CPUID.1:ECX bit 9). Cached on first use:
+// the answer cannot change within a process.
+bool CpuHasSsse3() {
+    static const bool has = [] {
+        int info[4] = {0, 0, 0, 0};
+        __cpuid(info, 1);
+        return (info[2] & (1 << 9)) != 0;
+    }();
+    return has;
+}
+#endif
+
+}  // namespace
+
+void RgbaToBgra(uint8_t* dst_bgra, const uint8_t* src_rgba, size_t pixel_count) {
+    const size_t bytes = pixel_count * 4;
+#if RTSC_UI_HAVE_SSSE3_PATH
+    if (CpuHasSsse3()) {
+        RgbaToBgraSsse3(dst_bgra, src_rgba, bytes);
+        return;
+    }
+#endif
+    RgbaToBgraU64(dst_bgra, src_rgba, bytes);
 }
 
 }  // namespace rtsc::ui

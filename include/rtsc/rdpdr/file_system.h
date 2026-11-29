@@ -140,6 +140,13 @@ class HostFileSystem final : public IFileSystem {
   HostFileSystem();
   ~HostFileSystem() override;
 
+  // Prepends the Win32 extended-length prefix (\\?\) to an absolute path so a
+  // redirected tree deeper than MAX_PATH (260) can still be enumerated and
+  // opened. Both the read side (std::filesystem) and the write side (std::fstream)
+  // are subject to the same limit; without it a long filename silently fails to
+  // appear in QueryDirectory while its creation appeared to succeed. Non-Windows
+  // and already-prefixed paths are returned unchanged.
+  static std::string ExtendPath(const std::string& path);
   HostFileSystem(const HostFileSystem&) = delete;
   HostFileSystem& operator=(const HostFileSystem&) = delete;
 

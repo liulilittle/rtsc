@@ -233,6 +233,14 @@ ConnectAttempt ConnectAddresses(addrinfo* addr_head) {
         ::closesocket(s);
         return ConnectAttempt{nullptr, any_timed_out};
     }
+    // TCP_NODELAY: interactive RDP sends many small packets (input events,
+    // acks). With Nagle enabled a small write waits for the ACK of the
+    // previous one, and the peer's delayed-ACK timer adds up to ~40 ms per
+    // event -- exactly the "dragging a window feels stuck" symptom. mstsc
+    // sets NoDelay on its RDP sockets; this client must do the same.
+    const int no_delay = 1;
+    ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY,
+                 reinterpret_cast<const char*>(&no_delay), sizeof(no_delay));
     return ConnectAttempt{std::make_unique<WinsockTransport>(s), false};
 }
 

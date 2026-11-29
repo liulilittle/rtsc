@@ -7,6 +7,8 @@
 #include <cstring>
 #include <utility>
 
+#include "rtsc/proto/utf16.h"
+
 namespace rtsc::channel {
 
 namespace {
@@ -16,26 +18,6 @@ constexpr uint16_t kGeneralCapsLength = 0x000C;
 constexpr uint32_t kCbCapsVersion2 = 0x00000002;
 constexpr size_t kShortFormatNameSize = 36;   // formatId(4) + formatName(32)
 constexpr size_t kShortFormatNameField = 32;
-
-// Converts a UTF-16 code unit sequence to UTF-8. Clipboard format names are
-// ASCII in practice; the encode handles the BMP without surrogate pairs.
-std::string Utf16ToUtf8(const std::u16string& in) {
-    std::string out;
-    for (const char16_t c : in) {
-        const uint32_t cp = static_cast<uint32_t>(c);
-        if (cp < 0x80) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp < 0x800) {
-            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        } else {
-            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        }
-    }
-    return out;
-}
 
 uint16_t ReadU16Le(const uint8_t* p) {
     return static_cast<uint16_t>(static_cast<uint16_t>(p[0]) |
@@ -86,20 +68,29 @@ void CliprdrServer::Start() {
     if (started_) return;
     started_ = true;
     // [MS-RDPECLIP] 1.3.2.1 with the server speaking first (design §1 "服务器
-    // 先发"): Clipboard Capabilities, then Monitor Ready, then a Format List.
-    // The Format List is sent even when the local clipboard is empty; the
-    // ordering (and the Monitor Ready) is what orders the client's answer and
-    // avoids the server/client initialization deadlock.
+    // 先发"): Clipboard Capabilities, then Monitor Ready.
+    // Its Format List waits until the client's capabilities arrive, so the
+    // negotiated long/short variant is known ([MS-RDPECLIP] 3.3.1.1).
     SendClipCaps();
     SendPdu(rtsc::proto::CliprdrMsgType::kMonitorReady, 0, {});
     ++monitor_ready_count_;
     // Seed the sequence-based change detection so the poll does not mistake
-    // the initial state for a change.
+    // the initial state for a change. The advertised-content snapshot is seeded
+    // here too: otherwise the first observed sequence bump would be treated as
+    // the first content change and push a list identical to what we already
+    // offered at Start (batch747).
     if (clipboard_ != nullptr) {
         last_observed_seq_ = clipboard_->sequence_number();
         has_observed_seq_ = true;
+        observed_formats_ = clipboard_->formats();
+        observed_file_clip_ = file_clip_enabled_ && provider_ != nullptr;
+        for (uint32_t format : observed_formats_) {
+            std::vector<uint8_t> bytes;
+            if (clipboard_->read(format, bytes)) {
+                observed_data_[format] = std::move(bytes);
+            }
+        }
     }
-    SendFormatList();
 }
 
 void CliprdrServer::OnChannelData(const uint8_t* data, size_t size) {
@@ -141,6 +132,8 @@ void CliprdrServer::OnMessage(const std::vector<uint8_t>& message) {
         offset += rtsc::proto::CliprdrHeader::kSize +
                   static_cast<size_t>(pdu.header.data_len);
     }
+    // Bytes that cannot form a header are a framing error, not data.
+    if (offset != message.size()) ++malformed_pdu_count_;
 }
 
 void CliprdrServer::OnPdu(const rtsc::proto::CliprdrPdu& pdu) {
@@ -195,6 +188,8 @@ void CliprdrServer::OnClientClipCaps(const std::vector<uint8_t>& body) {
         ++malformed_pdu_count_;
         return;
     }
+    uint32_t parsed_flags = 0;
+    bool general_seen = false;
     for (uint16_t i = 0; i < count; ++i) {
         uint16_t type = 0;
         uint16_t length = 0;
@@ -213,12 +208,19 @@ void CliprdrServer::OnClientClipCaps(const std::vector<uint8_t>& body) {
                 ++malformed_pdu_count_;
                 return;
             }
-            client_general_flags_ = flags;
+            parsed_flags = flags;
+            general_seen = true;
             r.skip(static_cast<size_t>(length) - kGeneralCapsLength);
         } else {
             r.skip(static_cast<size_t>(length) - 4);
         }
     }
+    // cCapabilitiesSets is authoritative: trailing bytes are a framing error.
+    if (!r.empty()) {
+        ++malformed_pdu_count_;
+        return;
+    }
+    if (general_seen) client_general_flags_ = parsed_flags;
     // The long format name variant is used only when both endpoints
     // advertise CB_USE_LONG_FORMAT_NAMES. This server always advertises it,
     // so the client flag decides the negotiated variant.
@@ -227,13 +229,23 @@ void CliprdrServer::OnClientClipCaps(const std::vector<uint8_t>& body) {
         (client_general_flags_ & kClipCapsUseLongFormatNames) != 0;
     client_caps_received_ = true;
     ++client_caps_count_;
+    // The negotiated variant is known now: advertise the local clipboard with
+    // the first Format List ([MS-RDPECLIP] 1.3.2.1 step 5).
+    if (!initial_format_list_sent_) {
+        initial_format_list_sent_ = true;
+        SendFormatList();
+    }
 }
 
 void CliprdrServer::OnFormatList(const rtsc::proto::CliprdrPdu& pdu) {
-    remote_formats_.clear();
+    // Parse into locals and commit once: a malformed list must leave the last
+    // good list intact, mirroring the client-side parser. Clearing the member
+    // first would leave the server believing the client offers nothing.
+    std::vector<uint32_t> formats;
     const std::vector<uint8_t>& data = pdu.data;
     size_t offset = 0;
     bool well_formed = true;
+    uint32_t file_list_format_id = 0;
     if (long_format_names_) {
         while (offset + 4 <= data.size()) {
             const uint32_t format = ReadU32Le(data.data() + offset);
@@ -253,7 +265,15 @@ void CliprdrServer::OnFormatList(const rtsc::proto::CliprdrPdu& pdu) {
                 well_formed = false;  // malformed: no null terminator
                 break;
             }
-            remote_formats_.push_back(format);
+            // [MS-RDPECLIP] 1.3.1.2 / 1.3.2.1: the File List format is
+            // identified by its registered name, not a constant id.
+            if (name == rtsc::proto::kFileGroupDescriptorName) {
+                file_list_format_id = format;
+            } else if (file_list_format_id == 0 &&
+                       format == rtsc::proto::kDeFactoFileListFormatId) {
+                file_list_format_id = format;
+            }
+            formats.push_back(format);
         }
         // A trailing partial entry (bytes left past the last whole format) is
         // also malformed.
@@ -261,20 +281,36 @@ void CliprdrServer::OnFormatList(const rtsc::proto::CliprdrPdu& pdu) {
     } else {
         while (offset + kShortFormatNameSize <= data.size()) {
             const uint32_t format = ReadU32Le(data.data() + offset);
-            remote_formats_.push_back(format);
+            formats.push_back(format);
+            if (format == rtsc::proto::kDeFactoFileListFormatId) {
+                file_list_format_id = format;
+            }
             offset += kShortFormatNameSize;
         }
         // Short format entries are fixed-size; a ragged tail is malformed.
         if (offset != data.size()) well_formed = false;
     }
     if (!well_formed) {
+        // The previous list stays authoritative: nothing is committed.
         ++malformed_pdu_count_;
-        remote_formats_.clear();
         return;
     }
+    remote_formats_ = std::move(formats);
+    remote_file_list_format_id_ = file_list_format_id;
     first_format_list_received_ = true;
     ++remote_format_list_count_;
     SendFormatListResponse(true);
+    // The new list invalidates an outstanding request for a format the client
+    // no longer offers. Its late answer is still on the wire and Format Data
+    // Response carries no format id, so no new request may be issued now (it
+    // would be matched by the stale answer instead of its own). The eager sync
+    // below attempts one anyway; RequestClientFormat refuses while a request is
+    // outstanding, which is what keeps the two from being confused.
+    if (pending_format_ != 0 &&
+        std::find(remote_formats_.begin(), remote_formats_.end(),
+                  pending_format_) == remote_formats_.end()) {
+        pending_format_stale_ = true;
+    }
     // Eager sync: request the data for the preferred remote format so a local
     // paste sees the client's clipboard immediately. File formats are skipped.
     const uint32_t preferred = PickPreferredFormat();
@@ -282,9 +318,18 @@ void CliprdrServer::OnFormatList(const rtsc::proto::CliprdrPdu& pdu) {
 }
 
 void CliprdrServer::OnFormatListResponse(const rtsc::proto::CliprdrPdu& pdu) {
+    // The verdict is in msgFlags; the response has no data payload
+    // ([MS-RDPECLIP] 2.2.3.2), so a body is malformed.
+    if (!pdu.data.empty()) {
+        ++malformed_pdu_count_;
+        return;
+    }
     ++format_list_response_received_count_;
+    // OK and FAIL are mutually exclusive; both set is ambiguous -> failure
+    // (fail-close, matching the file-contents path).
     last_format_list_response_ok_ =
-        (pdu.header.msg_flags & rtsc::proto::kClipResponseOk) != 0;
+        (pdu.header.msg_flags & rtsc::proto::kClipResponseOk) != 0 &&
+        (pdu.header.msg_flags & rtsc::proto::kClipResponseFail) == 0;
 }
 
 void CliprdrServer::OnFormatDataRequest(const std::vector<uint8_t>& body) {
@@ -352,17 +397,35 @@ void CliprdrServer::OnFormatDataResponse(
     const rtsc::proto::CliprdrPdu& pdu) {
     ++format_data_response_received_count_;
     const bool ok =
-        (pdu.header.msg_flags & rtsc::proto::kClipResponseOk) != 0;
-    if (!ok || clipboard_ == nullptr) {
+        (pdu.header.msg_flags & rtsc::proto::kClipResponseOk) != 0 &&
+        (pdu.header.msg_flags & rtsc::proto::kClipResponseFail) == 0;
+    if (!ok) {
+        // CB_RESPONSE_FAIL means "no data" ([MS-RDPECLIP] 2.2.3.3); a payload
+        // makes the PDU malformed. The request is still resolved so a broken
+        // peer cannot wedge the channel.
+        if (!pdu.data.empty()) ++malformed_pdu_count_;
         pending_format_ = 0;
+        pending_format_stale_ = false;
+        return;
+    }
+    if (clipboard_ == nullptr) {
+        pending_format_ = 0;
+        pending_format_stale_ = false;
         return;
     }
     // A response with no outstanding request is stray: not written.
     if (pending_format_ == 0) return;
+    if (pending_format_stale_) {
+        pending_format_ = 0;
+        pending_format_stale_ = false;
+        return;
+    }
     // A file-list answer is a CLIPRDR_FILELIST, never clipboard data; v1 has
     // no local file store, so it is dropped (it rides a request we never
     // issue for this format).
-    if (pending_format_ == rtsc::proto::kDeFactoFileListFormatId) {
+    if (pending_format_ == rtsc::proto::kDeFactoFileListFormatId ||
+        (remote_file_list_format_id_ != 0 &&
+         pending_format_ == remote_file_list_format_id_)) {
         pending_format_ = 0;
         return;
     }
@@ -378,27 +441,29 @@ void CliprdrServer::OnFormatDataResponse(
 
 void CliprdrServer::OnTempDirectory(const std::vector<uint8_t>& body) {
     std::u16string wide;
-    size_t offset = 0;
-    while (offset + 2 <= body.size()) {
-        const uint16_t ch = ReadU16Le(body.data() + offset);
-        offset += 2;
-        if (ch == 0) break;
-        wide.push_back(static_cast<char16_t>(ch));
+    if (!rtsc::proto::ParseTempDirectoryBody(body.data(), body.size(), wide)) {
+        ++malformed_pdu_count_;
+        return;
     }
-    temp_directory_ = Utf16ToUtf8(wide);
+    temp_directory_ = rtsc::proto::Utf16ToUtf8(wide);
     ++temp_directory_count_;
 }
 
 void CliprdrServer::OnLockClipData(const std::vector<uint8_t>& body,
                                    bool lock) {
-    if (body.size() < 4) {
+    // Exactly one 4-byte clipDataId ([MS-RDPECLIP] 2.2.5.5/2.2.5.6).
+    if (body.size() != 4) {
         ++malformed_pdu_count_;
         return;
     }
-    locked_clipdata_id_ = ReadU32Le(body.data());
+    const uint32_t id = ReadU32Le(body.data());
     if (lock) {
+        locked_clipdata_id_ = id;
         ++lock_clipdata_count_;
     } else {
+        // [MS-RDPECLIP] 2.2.5.9: an unlock releases the named lock; a mismatched
+        // id leaves the outstanding lock untouched.
+        if (id == locked_clipdata_id_) locked_clipdata_id_ = 0;
         ++unlock_clipdata_count_;
     }
 }
@@ -436,10 +501,24 @@ void CliprdrServer::SendFormatList() {
     // sides agree. (A pre-capability long variant is harmless for the common
     // empty table -- a long-named null name and a short-named null name both
     // cost one entry and an empty list is all zero bytes.)
-    const bool use_long = long_format_names_ || !client_caps_received_;
-    rtsc::proto::ByteWriter w;
+    const bool use_long = long_format_names_;
+    // Only advertise formats whose bytes this server can actually produce:
+    // CF_BITMAP becomes CF_DIB, GDI-handle-only formats are dropped, and a
+    // format that maps onto one already listed is not repeated (same rule as
+    // the client side).
+    std::vector<uint32_t> advertised;
     for (const uint32_t format : formats) {
-        if (format == rtsc::proto::kDeFactoFileListFormatId) continue;
+        const uint32_t mapped = rtsc::clipboard::MapAdvertisedFormat(format);
+        if (mapped == 0) continue;
+        if (mapped == rtsc::proto::kDeFactoFileListFormatId) continue;
+        if (std::find(advertised.begin(), advertised.end(), mapped) !=
+            advertised.end()) {
+            continue;
+        }
+        advertised.push_back(mapped);
+    }
+    rtsc::proto::ByteWriter w;
+    for (const uint32_t format : advertised) {
         w.u32le(format);
         if (use_long) {
             // A nameless format is a single null UTF-16 code unit.
@@ -448,7 +527,10 @@ void CliprdrServer::SendFormatList() {
             for (size_t i = 0; i < kShortFormatNameField; ++i) w.u8(0);
         }
     }
-    if (provider_ != nullptr) {
+    // Advertise the file format only when this server would actually serve
+    // it: OnFileContentsRequest fails without EnableFileClip(), so offering
+    // it here would advertise a service that always answers FAIL.
+    if (provider_ != nullptr && file_clip_enabled_) {
         w.u32le(rtsc::proto::kDeFactoFileListFormatId);
         if (use_long) {
             for (const char16_t c : rtsc::proto::kFileGroupDescriptorName) {
@@ -492,7 +574,9 @@ void CliprdrServer::SendFileContentsResponse(uint32_t stream_id, bool ok,
 uint32_t CliprdrServer::PickPreferredFormat() const {
     // The file-list format is never eager-synced as text data.
     const auto is_file_format = [&](uint32_t f) {
-        return f == rtsc::proto::kDeFactoFileListFormatId;
+        return f == rtsc::proto::kDeFactoFileListFormatId ||
+               (remote_file_list_format_id_ != 0 &&
+                f == remote_file_list_format_id_);
     };
     for (const uint32_t f : remote_formats_) {
         if (f == rtsc::clipboard::kCfUnicodetext && !is_file_format(f)) return f;
@@ -521,17 +605,45 @@ void CliprdrServer::OnLocalClipboardChanged() {
         if (seq == last_applied_seq_) return;
         has_last_applied_seq_ = false;
     }
-    // The server speaks first (Start), so a Format List may only be pushed
-    // after it has spoken ([MS-RDPECLIP] 1.3.2.1).
-    if (!started_) return;
+    // A Format List may only be pushed after the capability exchange
+    // completed, so the negotiated variant is known ([MS-RDPECLIP] 1.3.2.1).
+    if (!started_ || !client_caps_received_) return;
+    // The sequence counter is system-wide, so a bump alone does not mean the
+    // content this server advertises changed: any process on the desktop writing
+    // the clipboard moves it. Compare what we would offer -- the format set and
+    // each advertised format's bytes -- and stay silent when nothing moved
+    // (batch747). A failed read keeps the old snapshot rather than treating the
+    // clipboard as emptied, which would push a misleading empty list.
+    if (clipboard_ != nullptr) {
+        std::vector<uint32_t> formats = clipboard_->formats();
+        std::map<uint32_t, std::vector<uint8_t>> data;
+        for (uint32_t format : formats) {
+            std::vector<uint8_t> bytes;
+            if (clipboard_->read(format, bytes)) data[format] = std::move(bytes);
+        }
+        const bool unchanged =
+            formats == observed_formats_ && data == observed_data_ &&
+            (file_clip_enabled_ && provider_ != nullptr) == observed_file_clip_;
+        observed_formats_ = std::move(formats);
+        observed_data_ = std::move(data);
+        observed_file_clip_ = file_clip_enabled_ && provider_ != nullptr;
+        if (unchanged) return;
+    }
     SendFormatList();
 }
 
 bool CliprdrServer::RequestClientFormat(uint32_t format) {
     if (!started_ || pending_format_ != 0) return false;
     if (format == rtsc::proto::kDeFactoFileListFormatId) return false;
+    if (format != 0 && format == remote_file_list_format_id_) return false;
     if (format == 0) return false;
     pending_format_ = format;
+    // The request is a wait and a wait must be releasable: a client that never
+    // answers would otherwise hold the slot forever (batch744).
+    if (format_request_timeout_ms_ != 0) {
+        format_deadline_ = std::chrono::steady_clock::now() +
+                           std::chrono::milliseconds(format_request_timeout_ms_);
+    }
     rtsc::proto::ByteWriter w;
     w.u32le(format);
     SendPdu(rtsc::proto::CliprdrMsgType::kFormatDataRequest, 0, w.take());
@@ -539,8 +651,17 @@ bool CliprdrServer::RequestClientFormat(uint32_t format) {
     return true;
 }
 
+void CliprdrServer::SetFormatRequestTimeoutMs(uint32_t ms) {
+    format_request_timeout_ms_ = ms;
+}
+
 void CliprdrServer::Poll(std::chrono::steady_clock::time_point now) {
-    (void)now;  // no timed housekeeping in v1
+    if (format_request_timeout_ms_ != 0 && pending_format_ != 0 &&
+        now >= format_deadline_) {
+        ++format_request_timeout_count_;
+        pending_format_ = 0;
+        pending_format_stale_ = false;
+    }
     if (clipboard_ == nullptr) return;
     const uint64_t seq = clipboard_->sequence_number();
     if (has_observed_seq_ && seq == last_observed_seq_) return;
@@ -594,6 +715,15 @@ void CliprdrServer::OnFileContentsRequest(
     // G3 / direction-B store gate: file clip is off by default (v1) and a
     // request cannot be served without a provider either; both fail.
     if (!file_clip_enabled_ || provider_ == nullptr) {
+        respond_fail();
+        return;
+    }
+    // G2 / F8: locked clip data needs CB_CAN_LOCK_CLIPDATA negotiated (the
+    // server never advertises it) and the current lock id; otherwise the
+    // request fails ([MS-RDPECLIP] 3.1.5.4.2 / 3.1.5.4.7).
+    if (req.has_clip_data_id &&
+        ((server_general_flags_ & rtsc::channel::kClipCapsCanLockClipData) == 0 ||
+         req.clip_data_id != locked_clipdata_id_)) {
         respond_fail();
         return;
     }
@@ -654,6 +784,12 @@ void CliprdrServer::ServeFileSizeRequest(
         respond_fail();
         return;
     }
+    // A directory carries no file contents: never answer a SIZE/RANGE probe
+    // with a meaningless size or bytes.
+    if (info.is_directory) {
+        respond_fail();
+        return;
+    }
     std::vector<uint8_t> size_bytes(8, 0);
     const uint64_t size = info.size;
     for (size_t i = 0; i < 8; ++i) {
@@ -675,6 +811,12 @@ void CliprdrServer::ServeFileRangeRequest(
     }
     rtsc::clipboard::FileInfo info;
     if (!provider_->file_info(static_cast<uint32_t>(req.lindex), info)) {
+        respond_fail();
+        return;
+    }
+    // A directory carries no file contents: never answer a SIZE/RANGE probe
+    // with a meaningless size or bytes.
+    if (info.is_directory) {
         respond_fail();
         return;
     }

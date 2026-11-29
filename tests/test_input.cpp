@@ -142,4 +142,93 @@ RTSC_TEST(fastpath_input_pdu_rejects_empty_and_oversize) {
     CHECK(EncodeFastPathInputPdu(too_many).empty());
 }
 
+RTSC_TEST(slow_path_keyboard_event_is_12_bytes) {
+    // [MS-RDPBCGR] 2.2.8.1.1.3.1.1.1: eventTime(4) + messageType(0x0004)(2) +
+    // keyboardFlags(2) + keyCode(2) + pad2Octets(2) = 12 bytes.
+    const auto down = EncodeSlowPathKeyboardEvent(0x1E, false, false, false);
+    CHECK_EQ(down.size(), static_cast<size_t>(12));
+    CHECK(Hex(down) == "00000000040000001e000000");
+
+    const auto up = EncodeSlowPathKeyboardEvent(0x53, true, true, false);
+    CHECK_EQ(up.size(), static_cast<size_t>(12));
+    // KBDFLAGS_RELEASE 0x8000 | EXTENDED 0x0100 = 0x8100, keyCode 0x53.
+    CHECK(Hex(std::vector<uint8_t>(down.begin() + 6, down.end())) ==
+          "00001e000000");
+    CHECK(Hex(std::vector<uint8_t>(up.begin() + 6, up.end())) ==
+          "008153000000");
+}
+
+RTSC_TEST(slow_path_unicode_and_sync_events_are_12_bytes) {
+    // TS_UNICODE_KEYBOARD_EVENT: messageType 0x0005 + flags(2) + code(2) + pad.
+    const auto u = EncodeSlowPathUnicodeEvent(0x4E2D, false);
+    CHECK_EQ(u.size(), static_cast<size_t>(12));
+    CHECK(Hex(std::vector<uint8_t>(u.begin() + 4, u.end())) ==
+          "050000002d4e0000");
+
+    // TS_SYNC_EVENT: messageType 0x0000 + pad(2) + toggleFlags(4).
+    const auto s = EncodeSlowPathSyncEvent(0x05);  // NumLock | CapsLock
+    CHECK_EQ(s.size(), static_cast<size_t>(12));
+    CHECK(Hex(std::vector<uint8_t>(s.begin() + 4, s.end())) ==
+          "0000000005000000");
+}
+
+RTSC_TEST(slow_path_pointer_event_is_12_bytes) {
+    // TS_POINTER_EVENT (0x8001): pointerFlags(2) + xPos(2) + yPos(2).
+    const auto p = EncodeSlowPathPointerEvent(kPtrMove, 0x1234, 0x5678,
+                                              false);
+    CHECK_EQ(p.size(), static_cast<size_t>(12));
+    CHECK(Hex(std::vector<uint8_t>(p.begin() + 4, p.end())) ==
+          "0180000834127856");
+
+    // TS_POINTERX_EVENT uses messageType 0x8002.
+    const auto px =
+        EncodeSlowPathPointerEvent(kPtrXButton1, 0, 0, true);
+    CHECK_EQ(px.size(), static_cast<size_t>(12));
+    CHECK(static_cast<uint16_t>(px[4] | (px[5] << 8)) == 0x8002);
+}
+
+// The SAS and Pause sequences must also be representable in slow-path framing:
+// a server without INPUT_FLAG_FASTPATH_INPUT2 would not decode the fast-path
+// PDU, so these multi-event sequences need their own TS_INPUT_PDU_DATA form.
+RTSC_TEST(slow_path_sas_and_pause_sequences_are_spec_conformant) {
+    const auto sas = EncodeSlowPathCtrlAltDel();
+    CHECK_EQ(sas.size(), static_cast<size_t>(6));
+    for (const auto& e : sas) CHECK_EQ(e.size(), static_cast<size_t>(12));
+
+    // Ctrl down: flags 0x0000, keyCode 0x1D.
+    CHECK(Hex(std::vector<uint8_t>(sas[0].begin() + 4, sas[0].end())) ==
+          "040000001d000000");
+    // Delete down: KBDFLAGS_EXTENDED (0x0100), keyCode 0x53.
+    CHECK(Hex(std::vector<uint8_t>(sas[2].begin() + 4, sas[2].end())) ==
+          "0400000153000000");
+    // Delete up: RELEASE | EXTENDED (0x8100).
+    CHECK(Hex(std::vector<uint8_t>(sas[3].begin() + 4, sas[3].end())) ==
+          "0400008153000000");
+
+    const auto pause = EncodeSlowPathPauseKey();
+    CHECK_EQ(pause.size(), static_cast<size_t>(4));
+    // CTRL down: KBDFLAGS_EXTENDED1 (0x0200), keyCode 0x1D.
+    CHECK(Hex(std::vector<uint8_t>(pause[0].begin() + 4, pause[0].end())) ==
+          "040000021d000000");
+    // NUMLOCK down: no flags, keyCode 0x45.
+    CHECK(Hex(std::vector<uint8_t>(pause[1].begin() + 4, pause[1].end())) ==
+          "0400000045000000");
+    // CTRL up: RELEASE | EXTENDED1 (0x8200).
+    CHECK(Hex(std::vector<uint8_t>(pause[2].begin() + 4, pause[2].end())) ==
+          "040000821d000000");
+}
+
+RTSC_TEST(slow_path_pdu_framing_matches_the_expected_layout) {
+    // numEvents(2) + pad2Octets(2) followed by the events.
+    const auto pdu = EncodeSlowPathInputPdu(EncodeSlowPathCtrlAltDel());
+    CHECK_EQ(pdu.size(), static_cast<size_t>(4 + 6 * 12));
+    CHECK(static_cast<uint16_t>(pdu[0] | (pdu[1] << 8)) == 6);
+    CHECK(static_cast<uint16_t>(pdu[2] | (pdu[3] << 8)) == 0);
+
+    CHECK(EncodeSlowPathInputPdu({}).empty());
+    std::vector<std::vector<uint8_t>> too_many(
+        0x10000, EncodeSlowPathSyncEvent(0));
+    CHECK(EncodeSlowPathInputPdu(too_many).empty());
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_input_tests"); }

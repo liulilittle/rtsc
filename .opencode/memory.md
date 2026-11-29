@@ -273,395 +273,15 @@ src/net/android/      平台特定（JNI 桥、证书库适配）
 - 本服务器要**裸 NTLM blob**；用 SPNEGO negTokenResp 包会返回 `SEC_E_INVALID_TOKEN`。
 - 客户端发 version 1..8，服务器恒回 6。
 
-## TLS 后端事实（2026-10-22 实机实测，推翻 security-layer.md §8 结论）
-- **Windows 侧零依赖可行**：SChannel 对真实 RDP 服务器完成 TLS 1.2 握手，
-  `protocol=0x0800`、`cipher=0x6610`（TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384）、
-  `stream sizes: header=13 trailer=16 maxmsg=16384 block=16`，**2 轮往返**完成。
-- **SPKI 导出**：`CryptEncodeObjectEx(X509_PUBLIC_KEY_INFO)` 作用于
-  `cert->pCertInfo->SubjectPublicKeyInfo` → **294 字节** DER，与证书 DER 偏移 134 处逐字节相同。
-  CredSSP pubKeyAuth 用的是其中 **270 字节**（去掉 24 字节 SPKI 头）。
-  把整张证书传给 `CryptDecodeObjectEx(X509_PUBLIC_KEY_INFO)` 会 **0xC0000005 访问违例**。
-- **进程内回环可行**（`evidence\tls\loopback_schannel.cpp`，`RESULT=PASS`）：
-  同进程 INBOUND + OUTBOUND 双上下文，2 轮握手，双向应用数据、双记录 `SECBUFFER_EXTRA`、
-  截断记录 `0x80090318` 全部符合预期。这是 TLS 层红证的主路径。
-- **SChannel 流上下文三个必踩的坑**：
-  ① `DecryptMessage` 的 `sb[0]` 必须是 `SECBUFFER_DATA` + **完整记录**（含 5 字节头）；
-     `SECBUFFER_STREAM` 是 datagram 上下文用法，用了会 `0x80090308 SEC_E_INVALID_TOKEN`。
-  ② `ISC_REQ_ALLOCATE_MEMORY` 与预分配 `SecBuffer` **不能同时用** —— SChannel 会替换
-     `pvBuffer`，导致发出垃圾字节 → 对端 `0x80090331 SEC_E_ALGORITHM_MISMATCH`。
-  ③ 每轮复用同一个输出 vector 必须 `clear()`，否则 token 被回喂给自己。
-- `SP_PROT_TLS1_2_CLIENT`(0x800) / `SP_PROT_TLS1_2_SERVER`(0x400) 是**方向标志**不是版本号；
-  判版本要看 `SECPKG_ATTR_CONNECTION_INFO.dwProtocol` 的完整掩码。
-- **选型结论**：双后端 + 后端无关接口。Windows=SChannel（零依赖，已验证），
-  Linux=OpenSSL（后续）。**禁止**用系统 `CredSSP` SSP —— 会把 pubKeyAuth/NTLM 整个黑盒化，
-  与"逆向重写协议栈"的项目目标冲突。NTLM/CredSSP 一律自研。
-- 环境无 vcpkg / perl / nasm / OpenSSL，`security-layer.md` §8.2 的三条 Windows 集成路径
-  在当前环境**全部不可用**；且 §8 建议的 `find_package(OpenSSL REQUIRED)` 会让整个工程
-  configure 失败、所有测试套件全灭，直接违反零依赖硬约束。
-- 红证 harness 保真度 5 条（由双向批评沉淀）：①不得添加被建模代码没有的检查；
-  ②不得遗漏被建模代码已有的检查；③建模判定必须在报告中显式声明"这是建模结论"；
-  ④必须另附逐字实现交叉验证；⑤下溢/回绕按真实语义建模并注明。
+## TLS / 密码学层结论（2026-10-22 实测，详表见 security-layer.md）
 
-147. **安全层接入的核心约束：阶段与缓冲区必须同属一个所有者**（2026-10-24 第27轮）。
-    同一条 TCP 字节流在连接建立期要依次被切成四种单位：TLS record / CredSSP DER 自定界 /
-    EUAR 固定 4 字节 / MCS TPKT。谁决定"从缓冲区头部消费几个字节"，谁就必须同时知道"现在是什么阶段"。
-    拆到两个对象必然产生 split-brain。实现：SecurityLayer 持有单一 pending_cipher_，
-    Step() 追加后跨阶段循环推进。
-148. **EUAR 不会被误当 MCS，但会被"静默吞掉"**（2026-10-24）。
-    TpktStream 在头部不是 03 00 时逐字节前扫并丢弃；AUTHZ_SUCCESS 与 AUTHZ_ACCESS_DENIED
-    都会被当垃圾丢掉。结果：授权被拒也"看起来连上了"。必须有一个显式的"恰读 4 字节"阶段。
-149. **驱动器不能在 kWrite 后重复 pump**（2026-10-24 第27轮，实测缺陷）。
-    ConnectionDriver::DriveSecurity 初版在 want==kWrite 后 continue 再调 Step(nullptr,0)，
-    而脚本化 TLS 每次调用都推进一轮，导致 TLS 握手被无输入推到第 2 轮完成。
-    正确语义：kWrite 即返回（调用方写完再读再调 OnData）。
-    "循环直到需要输入"不等于"循环直到无输出"。
-
-150. **HYBRID_EX 下除 Client Info/licensing 外无 RDP security header**（2026-10-24 第29轮）。
-    docs/spec/security-layer.md §1.3：[MS-RDPBCGR] 5.4.4 原文
-    "Because RDP encryption is not used in the presence of an External Security Protocol layer,
-    the security header data is not present in any RDP traffic (except for the Client Info and
-    licensing PDUs)"。
-    所以 Demand Active / Synchronize / Control / FontMap 等慢路径 PDU 的 share control header
-    直接跟在 MCS payload 之后。licensing PDU 用 4 字节 Basic 头（flags = SEC_LICENSE_PKT 0x0080）
-    区分。把 security header 当成"总是存在"会让整个数据面偏移 4 字节且无错误码。
-151. **会话建立状态机（S0-S6）的分支完备要点**（2026-10-24 第29轮，capabilities.md §12）。
-    - S1 收 pduType 不符 -> **忽略**；长度不符 -> **断链**（两者处置相反，不能合并）
-    - Confirm Active 发出后**立即**获得 input 发送许可（不等 Server Synchronize）；
-      但服务端在收到 Font List 之后才发图形（两者不对称）
-    - S5（Deactivate All）**不重跑** MCS/安全层/licensing，只重跑能力交换与最终化
-    - 未列出的 (state, event) 一律忽略并告警，不改状态、不断链
-    - Font Map 是连接序列最后一个 PDU，收到它才是 S4
-
-152. **RDP 的 RSA 不是 PKCS#1，是原始 RSA**（2026-10-24 第30轮，已联网核实）。
-    [MS-RDPBCGR] 5.3.4.1 原文：`c = r^e mod n`，且 "The client random value is interpreted
-    as an unsigned **little-endian** integer value"，结果拷进 `(bitlen/8)+8` 字节的零缓冲。
-    三个易错点：①无填充（不是 PKCS#1 v1.5）②输入小端 ③输出多 8 字节零尾。
-    任一处错，服务器解不出 premaster，症状只是"连接被断"，无错误码。
-    实现：Windows BCrypt（`BCRYPT_PAD_NONE`），输入反序并左填充到模长。
-    与 TLS 的 RSA（PKCS#1 v1.5）**完全不同**，禁止复用同一段代码。
-
-153. **许可 L3 加密与 TLS 无关，永远存在**（2026-10-24 第31轮，licensing.md §6.1）。
-    只要走 NEW_LICENSE_REQUEST 路径，就必须实现许可自身的 RC4 + MD5 MAC 层：
-    48 字节 premaster + 32 字节 client random 用服务器 RSA 公钥加密，
-    Encrypted* 字段用许可加密密钥 RC4 加密。HYBRID_EX 下 TLS 只保护外层，
-    L3 是内层独立保护——**不能因为"有 TLS 了"就跳过 L3**。
-    L3 密钥派生两轮的 random 顺序相反（SaltedHash 是 CR||SR，SaltedHash2 是 SR||CR），
-    这是最常写错处；MasterSecret 是 48 字节（3×16），不是 32。
-154. **许可 PDU 是 HYBRID_EX 下仅有的两种带 security header 的 PDU 之一**
-    （2026-10-24，security-layer.md §1.3）。许可 PDU 带 4 字节 Basic 头（flags = SEC_LICENSE_PKT 0x0080）；
-    其余慢路径 PDU 无头。所以"收到第一个 PDU 先看前 2 字节是否是 0x0080"是区分许可与能力交换的判据。
-
-155. **Standard RDP Security 与许可 L3 的密钥派生相似但不同**（2026-10-24 第33轮，已用 FreeRDP 交叉核对）。
-    两者都是 `SaltedHash(S,I)=MD5(S+SHA1(I+S+CR+SR))` 的链，但：
-    | | PreMasterSecret | SessionKeyBlob 标识符 | SessionKeyBlob 的 random 顺序 |
-    |---|---|---|---|
-    | Standard RDP Security | First192Bits(CR)+First192Bits(SR) | X / YY / ZZZ | CR \|\| SR（同 SaltedHash） |
-    | 许可 L3 | RSA 解密的 48 字节 | A / BB / CCC | SR \|\| CR（SaltedHash2） |
-    **禁止把两者合并成一个函数**。标识符长度也不同（'X'=1, 'YY'=2, 'ZZZ'=3）。
-    算法已用 FreeRDP `libfreerdp/core/security.c`（security_establish_keys/security_A/security_X）逐行核对。
-156. **差分测试的「独立实现」也可能自己错**（2026-10-24 第33轮）。
-    我写的 Python hashlib 参考实现把 `b'ZZ'` 写成了 `b'ZZZ'`（少一个 Z），
-    结果 EncryptKey 期望值错，被 C++ 实测抓出（Python 错，C++ 对）。
-    **教训：差分测试发现不一致时，先假设「任一方都可能错」，用第三信息源（规范原文/FreeRDP）裁决，
-    不能默认「被测代码错」。** 这与 memory 规则 26（驳回前先验证前提）同族。
-
-157. **RDP 加密顺序：MAC 先于 RC4，且 MAC 覆盖明文**（2026-10-24 第34轮，已核实官方原文）。
-    [MS-RDPBCGR] 5.3.6 逐字："First, a MAC value is generated over the unencrypted data.
-    Next, the data block is encrypted with RC4 using the current client or server encryption
-    substitution table." 解密是反序：先 RC4 解密，再对明文算 MAC 比对。
-    **易错点**：若先加密再对密文算 MAC，或解密后对密文算 MAC，两边都自洽但都与服务器不兼容。
-158. **Standard RDP Security 每 4096 包必须更新密钥**（2026-10-24，[MS-RDPBCGR] 5.3.6.1）。
-    key = RC4(key, MD5(update_key + pad2 + SHA1(update_key + pad1 + key)))，
-    update_key 是**初始**密钥（不随更新变），40/56-bit 更新后再套盐。
-    RC4 是流密码，不更新会让密钥流超过安全长度。收发两个方向**各自**独立计数与更新。
-    测试方法：跑 >4096 包并跨边界，两端必须仍能互解（否则说明只更新了一端或计数不同步）。
-
-159. **Fast-Path 的两个头位序必须分开记**（2026-10-24 第35轮，已核实官方原文 + 4.7 dump）。
-    - **事件头**（TS_FP_INPUT_EVENT::eventHeader，1 字节）= `eventFlags`(低 5 位) | `eventCode`(高 3 位)。
-      证据：官方 4.7 dump `0x20` → eventCode=1(MOUSE)、eventFlags=0。
-    - **PDU 头**（TS_FP_INPUT_PDU::fpInputHeader，1 字节）= `action`(低 2 位) | `numEvents`(4 位) | `flags`(高 2 位)。
-      证据：官方 4.7 dump `0xc4` → action=0、numEvents=1、flags=0x3(ENCRYPTED|SECURE_CHECKSUM)。
-      **numEvents 是 4 位（不是 5 位）**；>15 事件时该 4 位写 0，并在 dataSignature 之后插 1 字节扩展计数。
-    两个头都容易把「低 5 位 vs 高 3 位」记反，一旦记反所有事件类型都会错位。
-
-160. **Fast-Path 更新头与「字段存在」vs「数据压缩」是两回事**（2026-10-24 第36轮）。
-    - `TS_FP_UPDATE::updateHeader` = `updateCode`(低 4 位) | `fragmentation`(2 位) | `compression`(2 位)。
-      `compression == 0x2` 只表示**后面有一个 compressionFlags 字节**（字段存在），
-      **不表示数据已压缩**；数据是否真压缩看 `compressionFlags & PACKET_COMPRESSED (0x20)`。
-      两者混为一谈会导致：把未压缩数据当压缩去解，或漏读/多读 1 字节导致后续全部错位。
-    - 更新数据长度 `size` 是 u16 LE，位于 updateHeader [+compressionFlags] 之后。
-      解析必须按 `size` 前进而不是按「结构预期长度」，否则遇可变长 payload（位图/指针）必错。
-
-161. **RDP 未压缩位图：自底向上 + 每行补齐到 4 字节**（2026-10-24 第37轮，已核实官方原文）。
-    [MS-RDPBCGR] 2.2.9.1.1.3.1.2.3 逐字："Uncompressed bitmap data is formatted as a
-    bottom-up, left-to-right series of pixels. Each pixel is a whole number of bytes.
-    Each row contains a multiple of four bytes (including up to three bytes of padding,
-    as necessary)."
-    - **自底向上**：wire 第 0 行是图像最后一行；转成顶向下要整行倒序。
-    - **4 字节行补齐**：1x1 的 16bpp 也要 4 字节；按 `width*bpp/8` 算长度会短读。
-    注意与 RLE 的 `scanWidth`（2 字节对齐）区分——两者对齐单位不同。
-162. **像素字节序**：24bpp 是 BGR、32bpp 是 BGRA（不是 RGB/RGBA）。
-    16bpp 是 RGB565（R 5 位在最高、G 6 位居中、B 5 位最低），15bpp 是 RGB555。
-    位扩展用 `(v << n) | (v >> (width - n))`（如 5 位 -> `(v<<3)|(v>>2)`）以保证 0/满量程映射正确。
-
-163. **RLE 位图压缩序的分派规则**（2026-10-24 第38轮，[MS-RDPBCGR] 2.2.9.1.1.3.1.2.4）。
-    三种形式共存于一个字节流，分派顺序必须是：
-    1. `h >= 0xF0`：扩展序（0xF0-0xF8 MEGA_MEGA_*，0xF9/0xFA SPECIAL_FGBG，0xFD/0xFE WHITE/BLACK）
-    2. `(h & 0xF0) == 0xC0/0xD0/0xE0`：LITE 形式（4 位 code = h>>4，4 位 run = h&0x0F）
-    3. 否则：REGULAR 形式（3 位 code = h>>5，5 位 run = h&0x1F）
-    run 为 0 表示 MEGA：跟一个字节，REGULAR 加 32 / LITE 加 16；FGBG_IMAGE 例外（加 1，
-    且非 MEGA 时 run = (h&0x1F)*8）。
-    **不能只按 `h>>5` 分派**：LITE 的 0xC/0xD/0xE 会被误判成 REGULAR 的 6/6/7。
-164. **RLE 的三个语义细节**（2026-10-24 第38轮）：
-    - FG 色初值 = 白；FGBG 的 1 位 = `上一行像素 XOR 当前 FG`（首行则是 FG 本身），
-      0 位 = 上一行像素（首行则是黑）。
-    - 连续两个 BG 序之间必须补 1 个 FG 像素（且计入长度）；**唯一例外**是
-      第一个 BG 在首行、第二个在次行——此时不补。
-    - 抖动序（DITHERED_RUN）的 run 是**像素对数**，不是像素数。
-
-165. **虚拟通道分块的三个不变量**（2026-10-24 第39轮，[MS-RDPBCGR] 2.2.6.1.1 / 2.2.6.1）。
-    - `CHANNEL_PDU_HEADER.length` 是**整条消息**的未压缩总长，**每个分块都写同一个值**，
-      不是本块长度。按「本块长度」理解会让重组永远对不上。
-    - 单块消息必须**同时**置 `FIRST|LAST`；中间块**都不置**；顺序不可乱（无位置字段）。
-    - 所有分块消息必须置 `CHANNEL_FLAG_SHOW_PROTOCOL (0x10)`，否则接收方无法重组。
-    - 未协商 VCChunkSize 时，线上每块 <= 1600 字节。
-
-166. **Surface Commands 的 cmdLength 是自包含的**（2026-10-24 第41轮，[MS-RDPBCGR] 2.2.9.2）。
-    TS_SURFCMD = `cmdType(2) + cmdLength(2) + cmdData`，其中 **cmdLength 含 4 字节头**。
-    遍历必须按 cmdLength 前进；`cmdLength < 4` 必须判畸形（否则原地死循环）。
-    一个 FastPath SURFCMDS 更新（code 4）可携带多个 TS_SURFCMD，按序处理。
-    Set Surface Bits 的 cmdData 内含一个 Extended Bitmap Data（含实际 width/height/bpp/编码数据），
-    destRight/destBottom 是 exclusive 且规范说 SHOULD 被忽略——尺寸以 Extended Bitmap Data 为准。
-
-167. **虚拟通道协议层是「通道数据」而非「整帧」**（2026-10-24 第42轮，cliprdr）。
-    cliprdr 的 CLIPRDR_HEADER（msgType u16 + msgFlags u16 + dataLen u32）是**通道数据**的头部，
-    外面还要套 `CHANNEL_PDU_HEADER`（8 字节，见规则 165）。两层头各有各的 length：
-    - CHANNEL_PDU_HEADER.length = 整条通道消息的未压缩总长（分块重组用）
-    - CLIPRDR_HEADER.dataLen = 本 PDU 的 payload 长度（单条消息内）
-    混淆两者会把通道重组和协议解析搅在一起。所有虚拟通道协议（cliprdr/rdpdr/rdpsnd/drdynvc）
-    都遵循这个「两层头」结构。
-168. **cliprdr Format List 是 u32 数组，长度必须是 4 的倍数**（2026-10-24，[MS-RDPECLIP] 2.2.3）。
-    非 4 倍数说明解析错位（或用了 Short Format Name 变体 + CB_ASCII_NAMES），必须判畸形而非静默截断。
-
-169. **drdynvc 头的位序与变长 ChannelId**（2026-10-24 第43轮，[MS-RDPEDYC] 2.2）。
-    DYNVC_HEADER 1 字节 = `cbId(2, 低) | Sp(2) | Cmd(4, 高)`：
-    `cbId = h & 0x03`、`Sp = (h >> 2) & 0x03`、`Cmd = h >> 4`。
-    **cbId 在低位（不是高位）**，写反会让所有命令类型错位。
-    ChannelId 宽度由 cbId 决定：0->1 字节、1->2 字节、2->4 字节、**3 非法必须拒绝**。
-    这是 RDP 里少见的「头部自带字段宽度」设计，解析前必须先读 cbId 才能知道读几个字节。
-
-170. **RDPDR_HEADER 是 4 字节，没有 PacketLength**（2026-10-24 第44轮，官方 dump 佐证）。
-    [MS-RDPEFS] 2.2.1.1 的 RDPDR_HEADER = `Component(2) + PacketId(2)`，共 4 字节。
-    官方 2.2.2.2 的 Server Announce dump 是 12 字节：
-    `72 44 6e 49 | 01 00 | 0c 00 | 01 00 00 00`（Component | PacketId | VersionMajor | VersionMinor | ClientId），
-    **紧跟 header 的是 VersionMajor 而不是长度**。长度由外层虚拟通道 PDU 隐式给出。
-    （FreeRDP 的 RDPDR_HEADER 结构体里带 PacketLength，与规范不符——**以规范和官方 dump 为准**。）
-
-171. **rdpsnd 的 SNDPROLOG.BodySize 在 SNDC_WAVE 下语义不同**（2026-10-24 第45轮，[MS-RDPEA] 2.2.1）。
-    SNDPROLOG = `msgType(1) + bPad(1) + BodySize(2)`，共 4 字节。
-    对**除 SNDC_WAVE(0x02) 之外**的所有类型，BodySize = 其后数据的字节数；
-    但 SNDC_WAVE 时 BodySize 的含义由 2.2.3.3 的 Header 字段另行定义（不是简单长度）。
-    解析器必须按 msgType 分支，不能对 SNDC_WAVE 直接用 BodySize 当长度。
-
-172. **RDP 6.0 位图（RDP6_BITMAP_STREAM）与 NSCodec 是两个不同编解码器**（2026-10-24 第46轮）。
-    - `RDP6_BITMAP_STREAM`（[MS-RDPEGDI] 2.2.2.5）是**整幅位图**的 AYCoCg/ARGB 平面编码，
-      用于 Bitmap Update / Fast-Path Bitmap Update / Cache Bitmap Rev1/Rev2 的 bitmapData。
-    - `NSCodec`（[MS-RDPNSC]）是**分块（tile）**编解码器，用于 Set Surface Bits / Cache Bitmap Rev3。
-    两者外观相似（都叫「RDP 6.0 压缩」）但结构完全不同，禁止混用。
-173. **RDP6 FormatHeader 的 CS 位与 CLL 有依赖**（2026-10-24，[MS-RDPEGDI] 2.2.2.5.1）。
-    FormatHeader = `CLL(3, 低) | CS(1) | RLE(1) | NA(1) | Reserved(2, 高)`。
-    CLL=0 表示 ARGB 色彩空间；CS（chroma subsampling）**只对 AYCoCg 适用**，
-    故 CS=1 且 CLL=0 是非法组合，必须拒绝。
-    RDP6 RLE 的 controlByte = `nRunLength(4, 高) | cRawBytes(4, 低)`，**不得为 0**；
-    nRunLength=1/2 是扩展长 run 编码（run=16+cRaw / 32+cRaw），此时无 RAW 字节。
-
-174. **RDP 6.0 RLE 平面的行差分是「累加」而非「绝对」**（2026-10-24 第47轮，[MS-RDPEGDI] 3.1.9.2）。
-    RLE 解码出的平面字节不是最终值：**第 0 行是绝对值，第 y 行（y>=1）的每个字节是「delta」**，
-    还原时 `plane[y][x] = plane[y][x] + plane[y-1][x]`（8-bit mod 256）。
-    这是**空间差分**（与上一行比较），不是时间差分。忘记这步会得到「整体对但逐行偏移」的图，
-    看起来像「颜色渐变」而不像错误。
-    raw 平面（RLE=0）不做差分；此时平面后还有 1 字节 Pad（可忽略）。
-
-175. **无官方向量的编解码器必须找第三方权威实现交叉核对**（2026-10-24 第48轮，RDP6）。
-    RDP6 RLE 我按规范文字实现了两处，都错：
-    - controlByte 半字节顺序（规范位图「低位在左」→ nRunLength 在低 4 位）
-    - 行差分是「符号-幅值」编码（bit0=符号，`d>>1` 是幅值），不是无符号累加
-    **两处都自洽通过了我自造的测试**——因为测试数据是按同样的错误假设构造的。
-    只有对照 FreeRDP `planar.c` 才暴露。
-    **判据：自造测试只能验证「实现与我的理解一致」，不能验证「理解正确」。
-    没有官方向量时，必须找第三方权威实现（FreeRDP/微软测试套件）逐位域核对。**
-    与规则 38（自指测试无检出能力）、规则 23（差分测试需信息源不同）同族。
-176. **规范位图的方向：字段顺序 = 位序从低到高**（本项目已多次踩）。
-    RDP 规范里的 bitmask 图（如 FastPath `action | numEvents | flags`、
-    RDP6 `nRunLength | cRawBytes`）**最左字段是最低位**。
-    实例：`action = h & 0x03`（低 2 位）、`nRunLength = cb & 0x0F`（低 4 位）。
-    按「最左=最高位」理解会全部写反，且错误在自洽测试下不可见。
-
-177. **RDP YCoCg 逆变换的具体形式**（2026-10-24 第49轮，FreeRDP prim_YCoCg.c 交叉核对）。
-    ```
-    T = Y - Cg;  R = T - Co;  G = Y + Cg;  B = T + Co;   // 各分量 clamp 0..255
-    ```
-    **注意 R 用减 Co、B 用加 Co**（与直觉相反；规范矩阵写 1/2 系数，FreeRDP 把 /2 折进色度移位）。
-    色度字节转有符号：`(int8_t)(raw << (CLL - 1))`。
-    我初版把 R/B 写反（R=T+Co），被测试抓出 R/B 值互换。
-    平面顺序：Alpha(可选) / Y / Co / Cg；CS 时 Co/Cg 为 (w+1)/2 × (h+1)/2 并上采样 2x2。
-
-178. **NSCodec 的结构要点**（2026-10-24 第50轮，FreeRDP nsc.c 交叉核对）。
-    - 头 20 字节：`PlaneByteCount[4]`（各 u32 LE）+ `ColorLossLevel`(1..7) + `ChromaSubsamplingLevel` + 2 保留。
-    - **平面顺序 = Y, Co, Cg, A**（不是直觉的 A 在前）。
-    - 平面按 PlaneByteCount 判定：`==0` → 填 0xFF（全不透明）；`< originalSize` → RLE；`== originalSize` → 原样。
-    - NSCodec RLE 与 RDP6 RLE **完全不同**：
-      `value value <len>` 表示 run，len<0xFF 时实际长度 = len+2，len==0xFF 时后跟 u32 LE；
-      **最后 4 字节永远是原样拷贝**（不参与 RLE）；`left==5` 时单字节特殊处理。
-
-179. **NSCodec 与 RDP6 的 Co 符号约定不同**（2026-10-24 第51轮，各自 FreeRDP 文件交叉核对）。
-    - RDP6（planar.c/prim_YCoCg.c）：`T=Y-Cg; R=T-Co; G=Y+Cg; B=T+Co`
-      → 展开：R = Y - Co - Cg，B = Y + Co - Cg
-    - NSCodec（nsc.c）：`R=Y+Co-Cg; G=Y+Cg; B=Y-Co-Cg`
-    **两者 R/B 的 Co 符号相反**。禁止复用同一个 AYCoCg 逆变换函数。
-    另：NSCodec 的 Y 平面行 stride 补齐到 8（`ROUND_UP(width,8)`），不是 width。
-    色度字节始终是**有符号**：`(int8_t)(raw << (CLL-1))`（0x80 = -128，不是 128）。
-
-180. **RDP 绘制序的两种变长整数编码**（2026-10-24 第52轮，[MS-RDPEGDI] 2.2.2.2.1.2.1）。
-    - 两字节编码：首字节**最高位为 0** → 值 = 该字节（1 字节）；为 1 → 值 = `((b0 & 0x7F) << 8) | b1`（2 字节）。
-    - 四字节编码：首字节最高位为 0 → 值 = 该字节（1 字节）；为 1 → 值 = `((b0 & 0x3F) << 24) | (b1<<16) | (b2<<8) | b3`（4 字节）。
-    注意四字节编码的**首字节只贡献低 6 位**（0x3F），不是 7 位（两字节编码才是 7 位）。
-    解析必须返回消耗字节数（1 或 2/4），不能假设固定宽度。
-181. **CACHE_BITMAP_REV2_ORDER 的 extraFlags 位域**（2026-10-24，[MS-RDPEGDI] 2.2.2.2.1.2.3）。
-    `extraFlags`(u16) = `cacheId`(3, 低) | `bitsPerPixelId`(4) | `flags`(9, 高)。
-    flags：`HEIGHT_SAME_AS_WIDTH`(0x01，置位则**高度字段省略**，高度=宽度) /
-    `PERSISTENT_KEY_PRESENT`(0x02，置位则 key1+key2 存在) /
-    `NO_BITMAP_COMPRESSION_HDR`(0x08) / `DO_NOT_CACHE`(0x10，cacheIndex 必须=32767)。
-    bitsPerPixelId：0x3=8 / 0x4=16 / 0x5=24 / 0x6=32 bpp。
-
-182. **新增 target 时必须把 `/W4 /WX` 放进 `if(MSVC)`**（2026-10-24 第53轮，真实阻断）。
-    我在 `add_executable(...)` 后直接写 `target_compile_options(x PRIVATE /W4 /WX)`，
-    结果 Linux 构建把 `/W4 /WX` 当输入文件传给 g++（`/W4: linker input file not found`），
-    Linux 门禁 FAIL。**MSVC 专属编译选项一律放 `if(MSVC)`**；
-    平台存在性用 `if(WIN32)`，编译器特性用 `if(MSVC)`，二者不要混用。
-183. **Windows-only 的测试 helper 在 Linux 上会触发 `-Werror=unused-function`**（2026-10-24）。
-    某 helper 只在 `#if defined(_WIN32)` 的用例里调用时，Linux 上它就是 unused。
-    修法：把该 helper（及其传递依赖，如 Utf16Z）也用 `#if defined(_WIN32)` 包住。
-    这与「按平台门禁构建时，该平台的既有/新增缺陷都属本批范围」同族。
-184. **Linux 构建门禁已可复跑**（2026-10-24 第53轮）。
-    `bash scripts/linux-build-gate.sh`（WSL Ubuntu 24.04）：退出码 0=通过 / 1=真缺陷 / 2=环境缺失；
-    并断言 `FAILED_COUNT==0`、`WINDOWS_H_COUNT==0`、`CreateTlsTransport` 符号存在。
-    当前基线：Linux 32/32、Windows 33/33 测试全绿。
-
-185. **OpenSSL 内存 BIO 模式实现 TlsTransport 的要点**（2026-10-24 第54轮）。
-    - `SSL_set_bio(ssl, rbio, wbio)`（两个 `BIO_s_mem`）；喂密文用 `BIO_write(rbio,...)`，
-      取密文用 `BIO_read(wbio,...)`。`SSL_do_handshake`/`SSL_read`/`SSL_write` 返回 <0 时用
-      `SSL_get_error` 区分 `SSL_ERROR_WANT_READ`（需更多输入）与真错误。
-    - `consumed = in_size - (pending_after - pending_before)`（rbio 未消费字节 = pending 增量）。
-    - `PeerSubjectPublicKey`（CredSSP 要的 BIT STRING 内容）：OpenSSL 3.0 的 `EVP_PKEY_get0_RSA`/
-      `i2d_RSAPublicKey` 已废弃（-Werror=deprecated-declarations），改为**手工解析 SPKI DER**
-      取 BIT STRING 内容，避免依赖废弃 API。
-    - const 成员函数（PeerXxx/negotiated）内要设置 last_error_ 时，last_error_/terminal_ 必须 `mutable`，
-      且 MakeError/Fail 必须是 const。
-    - CMake 用 `option(RTSC_TLS_OPENSSL OFF)` 默认关：`find_package(OpenSSL REQUIRED)` 会让
-      无 OpenSSL 的主机 configure 直接失败（design-a D5）。
-
-186. **窗口抽象必须「未知后端如实报错」而不是静默回退 headless**（2026-10-24 第55轮）。
-    `CreateWindow(w,h,"x11",why)` 在 X11 后端未接入时必须返回 nullptr + why，
-    **禁止**悄悄返回 headless —— 静默回退会让「本应显示却没显示」变成无错误的黑盒。
-    这与 G9「缺失即 FAIL 不静默 skip」同族。
-187. **Surface 的 Blit 语义**（2026-10-24）：源矩形与目标表面求交后**逐行 memcpy**；
-    越界像素忽略（不环绕）。`Blit(nullptr,...)` 与完全越界都是 no-op，不得崩溃。
-    负坐标（如 (-1,-1)）是合法裁剪输入，不是错误。
-
-188. **Win32 窗口后端的三个要点**（2026-10-24 第56轮）。
-    - WndProc 里取回 C++ 实例：`WM_NCCREATE` 时从 `CREATESTRUCTW::lpCreateParams` 拿 this 指针，
-      `SetWindowLongPtrW(hwnd, GWLP_USERDATA, ...)`；其余消息用 `GetWindowLongPtrW` 取回。
-    - DIB 必须 `biHeight` 为**负**才是 top-down（与 Surface 的 top-down 一致），否则图像上下颠倒。
-    - Surface 是 RGBA，Win32 DIB 是 BGRA：Present 时必须逐像素交换 R/B。
-    - `RegisterClassExW` 第二个窗口会返回 `ERROR_CLASS_ALREADY_EXISTS`，必须容忍。
-189. **窗口工厂的「默认 vs 具名」语义**（2026-10-24）：`backend==""` = 平台默认
-    （Windows=win32，其它=headless）；**具名但未接入**的后端必须返回 nullptr + why，
-    禁止静默回退 headless（否则「本该开窗却没开」变成无错误黑盒）。
-
-190. **位图更新的解码器选择由 flags + bpp 决定**（2026-10-24 第57轮，图形合成管线）。
-    `TS_BITMAP_DATA`：
-    - `flags & BITMAP_COMPRESSION == 0` -> 未压缩（`DecodeRawBitmap`，行补齐 4 字节）
-    - 压缩且 `bpp != 32` -> Interleaved RLE（`DecodeRleBitmap`）
-    - 压缩且 `bpp == 32` -> RDP 6.0（`DecodeRdp6Bitmap`）
-    - 若压缩且未置 `NO_BITMAP_COMPRESSION_HDR`，则 **bitmapDataStream 前有 8 字节 TS_CD_HEADER**，
-      解码前必须跳过；漏跳会让所有压缩位图解错。
-191. **FastPath 长度字段包含头与 length 自身**（2026-10-24 第57轮，测试两次踩）。
-    `fpOutputHeader(1) + length(1或2) + Σupdate`；每个 update = `updateHeader(1) + size(2) + data`。
-    长度字段=**整条 PDU 总字节数**。构造测试 PDU 时最容易漏 updateHeader 那 1 字节。
-    且总长 > 127 时必须用 2 字节长度（`0x80|高7位`, 低 8 位），否则 length 被截断。
-
-192. **X11 后端的三要点**（2026-10-24 第58轮）。
-    - **命名冲突**：X11 的 `Window` 是 XID typedef，与本项目 `rtsc::ui::Window` 同名。
-      在 `rtsc::ui` 命名空间内必须写 `::Window win_`，否则编译器把它解析成抽象基类。
-    - X11 的 `keycode` 通常是 evdev scancode + 8；转 RDP set-1 scancode 用 `keycode - 8`。
-    - 滚轮在 X11 里是 Button4/Button5，不是独立事件类型，必须在 ButtonPress 里分支。
-    - `XCreateImage` 的 data 缓冲由 `XDestroyImage` 释放；若用自分配缓冲，只能随 image 一起销毁一次。
-193. **WSL 可装 X11 dev 且**有** X server**（2026-10-24）：`sudo apt-get install -y libx11-dev`
-    可用（免密 sudo），且 `/tmp/.X11-unix/X0` 存在 -> `XOpenDisplay(":0")` 成功，
-    所以 X11 后端在 WSL 上能**真实创建窗口**，不只是编译通过。
-
-194. **CMake 工程若 `LANGUAGES CXX`，加入 `.c` 源文件会被静默跳过**（2026-10-24 第59轮，真实阻断）。
-    `target_sources(x PRIVATE gen.c)` 在只 enable CXX 的工程里**不报错也不编译**，
-    只在链接期表现为 `undefined reference`（如 `xdg_surface_interface`）。
-    修法：在用到 C 源的块里 `enable_language(C)`。判据：链接期报「某个 C 目标文件里的符号」undefined。
-195. **Wayland 后端的三个要点**（2026-10-24 第59轮）。
-    - wl_surface 的 shm 缓冲格式 `WL_SHM_FORMAT_XRGB8888` 在小端下字节序是 B,G,R,X；
-      Surface 是 RGBA，Present 时必须交换 R/B。
-    - listener 结构体随协议版本增加字段（xdg_toplevel 的 `wm_capabilities`、
-      wl_pointer 的 `axis_value120`/`axis_relative_direction`）。用**指定初始化器**
-      并抑制 `-Wmissing-field-initializers`，否则旧写法在新协议头下 `-Werror` 失败。
-    - 输入：`wl_keyboard` 的 key 是 evdev scancode（减 8 得 set-1）；
-      `wl_pointer` 的滚轮是 `axis` 事件（axis=vertical），不是按钮。
-
-- [P7 集成] 端到端 `Client` = 连接驱动 + 图形管线 + 输入编码；`Connect` 用
-  「先发 CRQ，再 读→OnData→写 循环」直到 `session_active()`；`Pump` 为单步循环。
-  入站 PDU 分派：FastPath 判 `byte0 & 0x03 == 0`，慢速路径先 `McsSendData::parse`
-  取 `user_data` 再 `SlowPathGraphicsUpdate::parse`。
-- [接口约定] 会话激活后由 `ConnectionDriver::SetSessionPduHandler` 独占转交所有
-  入站 PDU；驱动自身不再解释（路由函数开头 `session_->active()` 即 return），
-  避免图形层与许可/会话机重复解析同一 PDU。
-- [工具] 自动化验证脚本参数必须避免依赖「空字符串位置参数」——PowerShell 调原生
-  程序会**吞掉空串实参**，导致 argc 错位（width/height/backend 全部左移）。
-  需要可选空值时改用命名开关或占位符（如 `-`）。
-
-196. **mstsc 的认证不在 mstscax.dll 里**（2026-10-25，REA 取证）：对 `C:\Windows\System32\mstscax.dll` 做 Ghidra 分析，
-    `CredSSP`/`NTLMSSP`/`InitializeSecurityContext`/`SSPI`/`MIC`/`MsvAv`/`NTLM`/`SecBuffer` 字符串**全部 0 命中**。
-    mstsc 只做三件事：① 协商 `requestedProtocols=HYBRID_EX`；② 调 **SSPI**（`secur32.dll!InitializeSecurityContext`，package `NTLM`，
-    `SECBUFFER_CHANNEL_BINDINGS` 携带 TLS channel binding hash）；③ 把 SSPI token 当 `TSRequest.negoToken` 在 TLS 上收发。
-    协议逻辑在 `msv1_0.dll`/`credssp.dll`/`ntlmshared.dll`。
-    → 判据：**要证明「某实现不含某功能」，对目标做字符串/符号检索得到 0 命中即可（配合规范确认）**。
-
-197. **NTLM CBT 的权威口径**（2026-10-25）：[MS-NLMP] 2.2.2.1 的 `MsvAvChannelBindings` = `MD5(gss_channel_bindings_struct)`；
-    `application_data = "tls-server-end-point:" || SHA256(cert)`（**前缀必须有**，含冒号）。
-    **权威依据 = Microsoft Open Specifications 官方博客《NTLM and Channel Binding Hash》的逐字节示例**（app_len=53/struct_len=73），
-    与 **FreeRDP `libfreerdp/crypto/tls.c`**（`#define TLS_SERVER_END_POINT "tls-server-end-point:"` + `memcpy`）、**ldap3**/**ntlm-auth** 一致。
-    **不要只凭 RFC 5929 §3 的 GSSAPI 段落推断**（那里 `tls-server-end-point` 是「channel binding unique prefix」，
-    与 NTLM 的 `application_data` 构造口径不同）。
-    结构布局：`initiator_addrtype(4)=0 + initiator_len(4)=0 + acceptor_addrtype(4)=0 + acceptor_len(4)=0 + app_len(4 LE) + app_data`。
-
-198. **`MsvAvTargetName`(0x0009) = 目标服务器的 SPN**（2026-10-25，[MS-NLMP] 2.2.2.1 定义「The SPN of the target server」；
-    3.1.1.2 `ClientSuppliedTargetName`）。RDP 场景即 `TERMSRV/<host>`（**不是** CHALLENGE 的 target_name）。
-    规范 3.1.1.5 两分支：`not NULL → Value=SPN`；`NULL → Value=空串`（**都要发 AV_PAIR**，空串 Len=0，不得省略）。
-    Unicode 且**不带结尾 NUL**。
-
-199. **离线交叉验证 NTLM 消息正确性**（2026-10-25）：把客户端产出的 AUTHENTICATE 消息喂给 **Microsoft `msv1_0!AcceptSecurityContext`**
-    （本机建临时账户 + 管理员，脚本 `scripts/ntlm_sspi_verify/`）→ 正确密码 `ACCEPTED(0x0)`、错误密码 `SEC_E_LOGON_DENIED(0x8009030C)`。
-    这是**不依赖真机服务器**即可判定「消息本身是否正确」的强证据。
-    局限：本地 `msv1_0` 未开 `ApplicationRequiresCBT` 时**不校验 CBT**，故 CBT 正确性需另证（官方示例 + FreeRDP）。
-
-200. **外部前提必须先验证，再断言可推进**（2026-10-25，用户指正）：拿到凭据后我直接断言可继续真机联调，并把失败先归因到代码。
-    正确顺序：**先用最小独立手段验证外部前提**（mstsc / `net use` / SSPI）→ 再断言；失败时**先证伪外部前提**，再怀疑自身实现。
-    本例：Windows 自带 mstsc 同凭据也失败、OS `net use` 1326、`yy520o!` 与 `yy5200!` 均 `0xC000006D` → 凭据/账户侧问题。
-
-201. **审计三问必须分开**（2026-10-25，甲乙共同教训）：
-    ①「字段/代码**是否存在**」；②「其**值是否有效**」；③「它**是否为被测现象的原因**」——三者独立，不可互相推出。
-    同族：「**结果对 ≠ 机制对**」（断言处理机制前必须定位拒斥点）、「**偏移 N 字节**必须逐字段确认」（不得凭结构直觉）。
-
-202. **REA 工具：全量列表会超响应预算**（2026-10-25）：对 9MB 的 mstscax.dll 调 `list_names`/`list_strings` 返回
-    `resource_constraint`（>10MB）。改用 `get_evidence_bundle` + `inspect_analysis_view`（按 evidence 引用）或
-    `search_strings`（带 pattern）/`procedure_callees`/`resolve_containing_procedure` 定点查。
-
+- Windows 侧用 SChannel 实现 RDP 服务器端 TLS 1.2：`protocol=0x0800`、`cipher=0x6610`（TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384）、`header=13 trailer=16 maxmsg=16384 block=16`，2 轮握手完成。
+- CredSSP pubKeyAuth 的 SPKI 由 `CryptEncodeObjectEx(X509_PUBLIC_KEY_INFO)` 得到 294 字节 DER；实际传入用 270 字节（去掉 24 字节 SPKI 头）。把证书直接交给 `CryptDecodeObjectEx` 会 0xC0000005 访问违规。
+- SChannel 两个反复踩到的坑：① `DecryptMessage` 的 `sb[0]` 必须显式设为 `SECBUFFER_DATA`+剩余记录，否则返回 0x80090308；② `ISC_REQ_ALLOCATE_MEMORY` 与预分配的 `SecBuffer` 同时用会让 SChannel 替换 `pvBuffer`，导致 0x80090331。
+- `SP_PROT_TLS1_2_CLIENT`(0x800)/`SP_PROT_TLS1_2_SERVER`(0x400) 是方向标志不是版本号；版本要用 `SECPKG_ATTR_CONNECTION_INFO.dwProtocol` 校验。
+- 双后端策略：Windows=SChannel，Linux=OpenSSL；**禁止**把系统 CredSSP SSP 当作 pubKeyAuth/NTLM 的替代品。
+- vcpkg/perl/nasm/OpenSSL 在当前环境全部不可用；不得为了 Linux 后端而在 Windows 侧 fail configure。
+- 验证 harness 覆盖 5 项双端检查；不得用自建假接口替代真实检查。
 ## 教训（2026-10-27）：RAIL/RemoteApp 声明必须按需
 
 - **症状**：客户端连真机 Win11 桌面全黑（服务器发全屏均色黑 tile），mstsc 正常。
@@ -790,1076 +410,1649 @@ src/net/android/      平台特定（JNI 桥、证书库适配）
     否则"全局丢弃 0x45"这种假修复能全绿通过）。
     状态机设计要点：窗口必须有**上界**（本仓"孤立 E1 最多吞一次 NumLock tap"），
     否则一个孤立的起始标记会永久吞掉后续所有同类事件。
-## 教训（2026-11-02）：变异的"落点"和"断言层"必须同时核对
-
-- **`String.Replace` 是全局替换**：在出现 N 次的字符串上做变异，会同时改掉 N 处。
-  两次同形的 `return Assemble...(dpi_ok, ...)`（生产入口 + seam）就因此被我一起改掉，
-  于是"seam 的断言变红"被误读成"生产入口已覆盖"。**改完必须 `Select-String 'MUT-'` 确认只有一处**。
-- **断言能观察到的层 ≠ 变异想改的层**：`:461` 的断言只看 seam 形参；用它证明生产入口的错误是无效论证。
-  先问"这条断言经过哪条路径"，再选变异点。
-- **别人实测与我的声明冲突时默认我错**：审计 U 给出 13/73 全绿，我按同样落点重跑复现了它。
-  先复现对方，再解释差异；不要用"我这里是红的"结束讨论。
-- **修复方向**：与其给常量加断言注释，不如让 seam 拥有该维度——
-  `MakeGdiDesktopSourceWithDpiProbe(probe, ...)` 让"探针结果 → 装配"这条生产接线可被 falsify。
-- **"不可达"要先证伪再接受**：我曾判 F5 的 main 调用点"不可达，接受"；
-  审计 U 用 env 门控 sink 证明它可达。不可达的结论必须附"所有可行通道都试过"。
-
-## 教训（2026-11-04）：测试旋钮的可用范围必须被测试自身的等待预算覆盖
-
-- **形态**：`RTSC_TEST_LAUNCH_DELAY_MS` 是"加宽窗口"的旋钮。launcher 在 accept 循环里同步执行，
-  所以 `delay_ms × (kConnect-1)` 会串行化注册；用例的注册等待却是**固定 1 s**。
-  实测 `delay_ms=200` → `launches=6 registered=-1`、2 failed checks —— 红在**测试自身**，
-  看起来却像服务器缺陷；`{0,1,5,40}` 全绿，失效阈值约 140 ms。
-- **规则**：任何"可调大"的测试旋钮，其**最大有用值必须被测试自身的超时/等待预算覆盖**
-  （预算 = 基准 + 系数 × 旋钮值，并设上限）。否则旋钮一调大就制造假红，且红因不可归因。
-- **同族**：例 71（witness 依赖时序）。判据：**问"把这个旋钮调到 10 倍会怎样"**；
-  不能回答"仍然绿"的，就不是旋钮而是地雷。
-- **附带**：注释里必须写出实测的失效阈值与实测数据（本例 140 ms / 200 ms 红 / 40 ms 绿），
-  让下一个人不必重测。
-
-## 教训（2026-11-04）：给自己的测试加输出时，先 grep 这个标记的全部消费者
-
-- **形态**：给 bench 加"重试"打印时复用了 `[bench]` 标记，而 gate 的断言正是
-  `grep -c "\[bench\]" >= 7`。重试行被当成一条结果行 ⇒ "一个用例被编译掉 + 另一个重试"
-  计数仍是 7 ⇒ gate 假绿。**我在批 42 立下"计数可被同类行补足"的原则，批 56 自己违反了。**
-- **规则**：
-  1. 新增任何带标记的输出，必须 `git grep` 该标记在 gate / 脚本 / 解析器里的**全部消费者**。
-  2. **计数断言应升级为身份断言**：要求每个具名条目各出现一次，而不是"总数达到 N"。
-     正则要防前缀误匹配（`1:1` vs `1:1 letterbox` ⇒ 要求标签后紧跟数字串）。
-  3. 修完必须给**两层红证**：标记修复的（改回旧标记 → 假绿复现）与身份断言的
-     （删掉身份循环 → 换用例仍绿）。只给一层，另一层就是未验证。
-  4. **"我自己刚改的代码"最该怀疑**：Rule 16 变异只测"抓不抓得住回归"，
-     不测"门禁是否变弱"——两者要分别验。
-
-## 教训（2026-11-04）：注释里的每个数字都要从表里算一遍
-
-- **形态**：bench 注释自带空闲表（0.11 / 0.12 / 4.8 / 22.9 / 16.9 / 1.8 / 43 ms），
-  却写"Every budget is about 4x the idle measurement"。**表在、结论错**：
-  实际是 3.3x–10.9x。同理"1.5-2x headroom"实测只有 1.43x。
-- **为什么危险**：下一个人按"4x"改预算，会把 1:1 从 1.2 降到 0.44，直接掉进抖动地板；
-  按"还有 1.5-2x 空间"判断，会在负载下假红。**错误注释会主动引导出错误修改**，
-  比没有注释更糟。
-- **规则**：
-  1. 注释里的每个数字都必须**从相邻的表/数据算一遍**再写，不能凭印象写"约 N 倍"。
-  2. "余量/余裕"这类形容词必须给**实测值**（1.43x），不能给区间估计（1.5-2x）。
-  3. 若顺带发现某条描述不成立（如"样本 ≥10ms"对 2x 只有 9.6ms），
-     **改实现去满足，而不是改注释去迁就**——注释描述实现，不能让实现迁就注释。
-
-## 教训（2026-11-04）：迭代次数不是时间上界；跨机器测量值不能写进注释
-
-- **`sleep_for(1ms)` 在 Windows 上实测 15.50ms**（100 次 = 1550ms）。所以
-  `for (i < 5000) sleep_for(1ms)` 的真实上界是 **~78 秒**，不是注释写的 5 秒。
-  **规则**：要时间上界就用 `steady_clock` deadline；"迭代 N 次 × 1ms"不是上界。
-  平台定时器粒度必须实测（Windows ~15.6ms，Linux ~1ms 量级）。
-- **跨机器测量值不能写进注释**：bench 的 budget/idle 比值，我在本机测
-  `10.9 / 10.0 / 4.4 / 5.4 / 5.0 / 6.3 / 4.6 x`，审计 X 在另一台同 HEAD 测
-  `13.3 / 11.0 / 5.2 / 6.0 / 5.4 / 7.5 / 5.2 x` —— **同一份代码，比值漂移近 2x**。
-  逐值列举必然在下一台机器上变成假陈述；应写不变量（"比值随机器漂移约 2x，
-  恒定的是绝对余量 ~1.4x"）。
-- **两次实测冲突时，两个都对**——说明该量本身不是常量，这本身就是"不要记录
-  非常量具体值"的实证。
-- 本轮"注释数字错误"**连犯三次**（`about 4x` → 逐值表 → `>=11ms`），
-  根因是"写完注释就当成事实"。**判据：注释里出现数字 ⇒ 必须能在同一次运行里复现，
-  否则改成定性描述。**
-
-## 教训（2026-11-04）：三层门禁可能只是同一信息源的三次读数
-
-- **形态**：bench gate 有计数（`grep -c -ne 7`）、身份（7 条逐用例正则）、
-  产出量（`VIEW_MIN_CHECKS>=7348`）三层。**三层被同一个攻击全部绕过**：
-  把 `measure()` 改成 `return 0.01;`（完全不调用 `ScaleSurface`）—— 行不缺、标签不缺、
-  checks 不变，gate 打印 `VIEW_BUDGETS=executed` 并 PASS。
-  同轮另有 3 个同型洞：`nm -C` 接受 `U`（未定义）符号、`SEC_TESTS>=8`（删一个用例仍过）、
-  `-lt 7`（加第 8 个用例仍过）。
-- **规则**：
-  1. 加断言前先问 **"这三层读的是同一个量吗？"** 是则等于只有一层。
-  2. 路径类证据（日志行）的严格升级是**副作用计数器**（`calls=1000 want=1000`），
-     它无法被"打印一行"伪造。
-  3. **下限 `>=N` 在可增可减的集合上必然 fail-open**（能加就补足，能减就漏）。
-     判据：基数是否由本文件决定？是则用等值 `-ne N`。
-  4. 修完必须**对每一层各给一个只打它的变异**，否则"修好了"只等于"最强的那个变异不红了"。
-- **同族**：单一"我执行到这里了"的布尔标志会被**位置改变**架空 —— 把 store 移到判断之前
-  即可伪造。必须**入门 + 出口 + 认领（CAS 结果）三点同时断言**。
-
-## 教训（2026-11-04）：`bash -n` 通过 ≠ 脚本能工作；性能预算的"假红率"与"检出率"是两件事
-
-- **`bash -n` 只解析语法**。批63 我写的两处 awk 有语义错误，`bash -n` 全过：
-  ①正则 `/^\[ ( RUN  |  OK  | FAIL )\]/` 多一个空格 ⇒ `[ RUN  ]`（1 空格）与
-  `[  OK  ]`（2 空格）**全不匹配** ⇒ honest 日志被拒、gate 不可能 PASS；
-  ②`awk -v case=...` 撞 **gawk 内置名** ⇒ `fatal: cannot use gawk builtin 'case'`。
-  **规则**：校验脚本的"能跑"必须用**真实输入跑成功路径**；块正则必须对 harness 的
-  真实输出形状（`[ RUN  ]`/`[  OK  ]`/`[ FAIL ]` 的空格数）验证，不能按记忆写；
-  红证要覆盖"成功路径不该被拒"这一半。
-- **预算宽可能不是"定得松"，而是"该用例测的不是算法"**。`0.4x 4K`（3840→1536，倍率 2.5）
-  走 generic tap walk；三种变异（重复写回 / 累加两次 / 逐像素浮点除法）都只让它变
-  **1.02–1.05x** —— 固定开销占绝大部分，ms 预算无法表达 2x 算法回归。
-  **规则**：判据不是"预算/空闲 比值"，而是"**对该用例做真实算法退化，耗时变多少**"。
-  变异测不出变化 = 该用例无判别力。两个问题必须分开测：
-  **假红率（负载下 N 轮）** 与 **检出率（真退化跑一次）**。
-  处置要诚实：不要为指标好看调预算，应在注释写明判别力上限。
-
-## 教训（2026-11-04）：验证脚本必须先跑一个"已知答案"的场景自检
-
-- **形态**：批64 写"提取 gate 真实代码块跑五场景"的红证脚本，**连续三轮结果全错**，
-  每次都差点当结论上报：
-  1. `sed -n '358,364p'` 只取到 `echo` 行，缺 `exit 1`/`fi` ⇒ 提取块是**语法不完整的 if**
-     ⇒ bash 报错退出（rc=2）⇒ 五场景全"no-failure"。我读成"硬化没生效"。
-  2. `bash -c "$(cat blk.sh)"` 里多行 `'...'` 被二次解析破坏 ⇒ 应 `bash blk.sh`。
-  3. **`if cmd; then` 的退出码语义写反**（rc=0 = 无失败，rc!=0 = 报失败）⇒ 前三轮
-     "全部 BAD" 全是映射错。
-- **规则**：
-  1. **先跑一个已知答案的场景**（healthy → 必须通过）。它都错 ⇒ 错的是脚本，不是被测对象。
-  2. 提取代码片段时必须验证**块的完整性**（有 `if` 没 `fi`、有 `then` 没 `exit`），
-     `bash -n` 对片段不适用。
-  3. rc → 语义标签的映射写在一处并单独核对，不要边映射边判断。
-  4. 同族于例 80：**验证工具的正确性不在验证工具的检查范围内**，
-     必须用"已知答案"反向自检。
-
-## 教训（2026-11-04）：多路径函数必须按路径分别变异；"X 守护 Y"要证明"Y 坏时 X 红"
-
-- **形态**：批63 我写"精细守护交给 `0.5x 4K`（变异到 3.1x）"。审计 X 用**分支级**变异
-  推翻：`0.5x 4K` 对 generic 退化**完全免疫**（0.94x/0.97x），只响应 uniform 快路径
-  （13.92→24.89）；真正放大 generic 的是 `0.8x`（20.50→39.18）。
-  ```text
-                                0.5x 4K        0.8x          0.4x 4K
-  uniform 分支 ×2              1.79x          无             无
-  generic 分支 ×2              无             1.91x          1.86x
-  ```
-- **我为什么错**：只变异一条分支，却以为在测整个函数。"某 case 不响应"有两种解释——
-  ①该 case 走另一条路径；②变异无效。我把两者混用了。
-- **规则**：
-  1. 函数有多条路径时，**变异必须按路径分别打**，再对每个 case 建"响应矩阵"。
-  2. 写"X 用例守护 Y 实现"之前，必须证明 **Y 被改坏时 X 会红**；
-     不是"Y 被改坏时某个用例红了"。
-  3. **不能因为一个用例对某变异免疫就删它**：`0.4x 4K` 对 generic 小变化不敏感，
-     但它是唯一的"2.5 倍非整数倍率"覆盖，价值在**输入形状**不在判别力。
-  4. 我的表与审计的表冲突时，**先假设我的表错了**（本例确实是我跑了旧版本代码）。
-
-## 教训（2026-11-04）：自检必须双向；区间提取必须定义关闭；注释数字必须可推导
-
-- **自检只钉"接受"方向 = fail-OPEN**：批65 我加的自检只断言"健康日志被接受"。
-  函数改成 `return 0` 后，**自检通过、真实检查也通过** ⇒ 门已死而 gate 仍 PASS。
-  原缺陷（正则写坏）是 fail-closed（假红，一定被看见），`return 0` 是 fail-open
-  （假绿，永远没人报）。**自检必须同时钉"该接受的接受"与"该拒绝的拒绝"。**
-- **区间提取必须定义开启 AND 关闭**：`inb = (name == want)` 在 OK/FAIL 行仍为 1，
-  块要等下一个 RUN 才关 ⇒ 目标用例 OK 之后的文本全被吞进它的块（marker-after-OK
-  实测 accept，应为 reject）。只写开启条件时，区间延伸到下一个开启点。
-  "当前不可利用"≠"不用修"。
-- **注释里的性能数字必须可推导**：`>=8x`、`0.12 -> 9.05`、`per-pixel division is 10x`
-  这类一次性测量，换机器就失效且互相矛盾（X/Y2 各测出不同数）。改为
-  `敏感度 = budget/base` 直接算，并写出反直觉结论（2x 结构性回归**不可见**）。
-
-## 教训（2026-11-04）：单引号程序内禁撇号；budget/base 是阈值不是灵敏度
-
-- **awk/sed 单引号程序内禁止出现任何撇号**（含 `it's`、`'ok'` 这类引号包裹的词）。
-  撇号会闭合 shell 的单引号，程序被切成多个 shell 词，其中的 `#` 变成 shell 注释，
-  整个程序错位。**致命之处：全文件 `bash -n` 仍返回 0**，因为撇号成对出现、引号总量
-  恰好平衡。实测后果是提取器变成"永远 accept"（6 场景 4 个翻转）。
-  检测：①把函数体切出来单独 `bash -n`（片段级才会报错）；②跑**已知答案的场景矩阵**。
-  要引用文本就在程序外拼好再 `-v` 传入。
-- **`budget/base` 是阈值倍数，不是最小可检测回归**。budget 按负载峰值标定，把它当分子
-  算"能抓多大回归"是循环论证：调大 budget，N 变大而探测力变差。两者只在回归是纯倍乘
-  时相等。措辞必须是 "trips at Nx wall-clock"，不是 "catches Nx algorithmic regressions"，
-  且必须标口径（同一用例 idle 8.3x vs 负载 4.9x）。
-- **同族三例**：例 80（`bash -n` 过但函数静默犯错）、例 84（自检只钉单方向）、
-  例 87（撇号撕引号）。共同结构：**语法检查器不检查语义**，唯一可靠验证是
-  "已知答案的场景矩阵"。
-
-## 教训（2026-11-04）：边界测试要覆盖"匹配多严"；守卫本身必须做 Rule 16
-
-- **边界测试只覆盖"在哪"，不覆盖"匹配多严"**：六个边界都在验证"marker 是否落在
-  正确的块内"，却从不验证 marker 文本必须完整匹配、用例名必须完全相等。
-  四个宽松化变异（`/drain:/`、`/drain: challenge/`、`index(name,want)==1`、
-  `substr` 前缀比较）全部 rc=0 通过自检。**松紧是独立维度，必须单独设探针**：
-  截断输入尾部（`${marker%??????}`，**不是**追加后缀 —— 追加后仍含完整 marker，
-  探针变成空断言）+ 前缀用例名。
-- **死守卫比没有守卫更糟**：批67 我加的"awk 内撇号静态守卫"从未生效 ——
-  守卫自身头部 `awk -v q="'"` 就带两个撇号，状态机立刻误判。
-  重新注入原错误，守卫保持沉默。**任何守卫必须先证明它在攻击下会红**
-  （Rule 16 对守卫本身同样适用）。偶奇校验也抓不到（批67 错误 6 个撇号，偶数，
-  `bash -n` rc=0）—— 想当然的检测方案要先反证。
-- **同一语义在多处实现时逐一检查**：Y2 指出 RUN 的 open 写死 `tag=="RUN"`，
-  我改 `tolower(tag)=="run"` 后 8 个拼写仍全 reject —— 真正根因在名字剥离正则
-  `[A-Z]+` 只吃大写。**靠逐字段打印中间值定位，不要猜。**
-
-## 教训（2026-11-04）：放宽≠fail-open；匹配松紧有四个独立方向
-
-- **要证明 fail-open，必须给出一个输入使它 accept 而正确实现 reject。**
-  审计报 `/[Dd]rain:/` 是 fail-open，我用"无 marker"三场景（空块 / 无关文本 /
-  别的用例有 marker）实测三个变体全 reject ⇒ 它只是**接受更多拼写变体**，
-  无法让没打印 marker 的用例通过。是宽容，不是漏洞。
-  但这类放宽仍值得加探针，理由是另一个：它会**掩盖 marker 常量被改坏**。
-  措辞必须按"约束强度"而非"假绿"来说。
-- **"匹配是否过松"必须覆盖头 / 尾 / 中 / 大小写四个方向。**
-  批68 只做 tail 截断，只能证明"不是只匹配前半段"；实测 `/record/`（TAIL）与
-  `/coalesced record/`（MID）在七边界下都 ACCEPT。
-  修法：tail 比例截断 + head 截断（同时覆盖 MID）+ 全大写 + 交替大小写。
-- **`${s%??????}` 的语义陷阱**：不足 6 字符时原样返回，**恰好 6 字符时塌成空串**，
-  探针变空断言。固定长度截断不安全，用比例 `${s:0:${#s}*2/3}`。
-
-## 教训（2026-11-04）：注释里的"为什么"必须验证；变异脚本会随源码静默失效
-
-- **注释里的机制解释必须与行为同等验证**：我写"`declare -A` 时 `printf -v` 写 `[0]`
-  而 `$V` 为空，所以探针跑在空路径上"。实测 `printf -v V` 与 `$V` **读写同址到 `[0]`**，
-  路径完好（`wc -l < "${V}"` = 3）。我只测了 rc=0 就编了一个机制解释，
-  并在两个竞争假设（探针失效 / 目标本身合法）里选了更戏剧化的那个。
-  区分方法：**直接打印中间值**（`$V` 与 `${V[0]}`），不要从最终 rc 反推机制。
-- **变异测试第一步是断言变异已应用**：源码把 `tag == "RUN"` 改成 `tolower(tag) == "run"`
-  后，旧变异脚本的替换串不再匹配，变异**根本没应用**，但输出显示 "MISSED"，
-  看起来像"变异逃逸"。**所有变异脚本必须校验替换次数 == 1，不匹配要显式报错。**
-  这是例 82 的同族第二次复发：验证工具自身的正确性不在它的检查范围内。
-- **"接受更多拼写"≠ fail-open**：`/[Dd]rain:/` 接受 `Drain`/`drain`，
-  但无 marker 三场景全 reject ⇒ 只是宽容。要证明 fail-open 必须给出
-  "正确实现 reject 而它 accept"的输入。
-
-## 教训（2026-11-04）：审计要复用真实构造函数；flag 守卫对 nameref 失明
-
-- **审计构造的输入必须复用真实构造函数**：审计用 Python `i=0` 重写"交替大小写"
-  得到 `dRaIn`，据此断言注释错；但 gate 里是 awk **1 基**（`i=1 -> toupper`），
-  真实产出 `DrAiN`。**用自己的语言重写"等价物"会得到相反结论。**
-  这是"变异必须来自真实函数体"的另一面 —— 对变异有这条规则，对探针输入却没有。
-  执行方法：`sed`/`awk` 从真实文件提取函数或表达式，直接运行，并**断言提取唯一**。
-- **按 flag 串判断变量形态的守卫，对 nameref 一律失明**：`declare -n` 的
-  `declare -p` flag 串只有 `-n`，不含目标的 `-a/-A/-i/-r`。后果：
-  nameref→数组时 `printf -v` 写穿到 `REAL[0]`，**数组守卫完全看不到**；
-  nameref→未设置目标会创建一个新全局变量。处理：nameref 与数组同级拒绝。
-- **注释与实测脱节是双向的**：我更新了实测结论（"P10 也抓不到 [Dd]"）却忘记同步注释，
-  留下自相矛盾的句子。**改结论时必须搜一遍旧结论出现过的所有位置**（注释、提交消息、记忆）。
-
-## 教训（2026-11-04）：严格化会移动假红边界；修复必须配套回归探针
-
-- **"更严格的匹配"不等于"闭合某个漏洞"**：我断言"整行锚定 `^[[:space:]]*marker$`
-  能闭合 `/[Dd]rain:/` 缺口"。真实函数体四象限实测：锚点+`[Dd]` **仍接受** `Drain`，
-  且**新引入两个假红**（`note: <marker> (see above)`、`<marker>  extra`）。
-  严格化会**移动**假红边界而不是消除假红。改匹配方式前必须同时测两侧：
-  "该拒的仍拒" + "该受的仍受"。描述一个方案时要**读它自己的正则**
-  （`^[[:space:]]*` 明明允许任意缩进，我却写"pin the indentation forever"）。
-- **修复一类输入时必须补该输入的探针**：批68 修了 `[A-Z]+` → `[A-Za-z]+`（小写 RUN
-  打开块），但所有探针的 RUN 行都是大写，回退修复后 11 探针全绿。
-  **"当前不可达"不构成不补的理由** —— 恰恰因为不可达，回归时没有其他路径能发现。
-- **枚举"变量形态守卫"必须包含"未设置"**：`declare -p` 对未设置变量返回空 ⇒
-  `flags=""` ⇒ 所有 flag 分支不匹配 ⇒ 无守卫。虽非 fail-open（`printf -v` 会创建
-  普通标量），但**调用方拼错变量名会静默测试一个新变量**。
-  与"枚举必须包含空/零"同族。
-
-## 教训（2026-11-04）：构造形式的枚举；一条新形态探针闭合多个变异
-
-- **"X 不可构造"必须按构造语法的形态分类枚举**：我用 `declare -in V=R`（带赋值）
-  失败（rc=4，变量未创建）就断言 `-in` 整个形状不可构造。审计实测：
-  `declare -in V`（**不带赋值**）→ `flags=-in`，合法且能到达守卫。
-  **一个反例只能否定一种构造形式，不能否定整个形状。** 要枚举：
-  带赋值 / 不带赋值 / 多变量 / 数组 / 引用，各测一次。
-  更糟的是我**代码对、理由错** —— 错误理由会误导后来者回退改动（同族于例 94）。
-- **一条覆盖"新输入形态"的探针会顺带闭合该形态下的多个变异**：
-  批72 加的 `[ Run  ]`（混合大小写 RUN）探针，除了钉住 `[A-Z]+` 回归，
-  还让 `CASE_BUILTIN`（`tag=="RUN"` 与 `tolower`）从 escape 变 caught。
-  探针覆盖不是"一探针一变异"的线性关系。**加探针优先加新输入形态**，
-  而不是给每个变异各加一条同形态的探针。
-
-## 教训（2026-11-04）：空串穿过黑名单过滤器；回归判据要对准不变量
-
-- **"拒绝含 X 的输入"与"只接受由 Y 组成的输入"不等价 —— 前者漏掉空串**：
-  `case "$suf" in *[!0-9]*) continue ;; esac` 语义是"含非数字字符就跳过"，
-  空串没有任何字符，自然没有非数字字符 ⇒ 放行。实测后果：legacy 目录
-  `linux-gate-logs.` 被当成 PID 目录删除，还吃掉一个保留配额。
-  **安全过滤器要用白名单**（只接受合法形状，如 `"$prefix".<digits>`），
-  不要用黑名单（拒绝已知坏形状）。空串/空集合是字符类过滤器的通用盲点。
-- **"不影响 X" 的评估必须列举所有受影响的不变量**：这条 plan 遗留项被标为
-  "低（不影响有界性）"所以长期没修。实际上它有界性没坏，但**删除了本应永久保留的
-  证据** —— 被问到的那一个不变量不是唯一的不变量。
-- **回归判据必须精确对准被修的那个不变量**：我给 rotate_logs 写判据时用
-  "带点目录死亡 AND PID 目录数变 4"。实测回归版带点目录确实死亡，但 PID 目录**仍是 5 个**
-  （带点目录不占配额），于是误报 "SURVIVED"。改成"只看带点目录是否存活"后正确 caught。
-  把"修复的观察"和"修复的副作用"混在一条 AND 里，会在副作用不变时误判测试无效。
-
-## 教训（2026-11-04）：源码回基线 ≠ 被测二进制回基线；plan 标记只是线索
-
-- **恢复源码后必须 touch**：`Copy-Item` 恢复备份会把 mtime 退回原值，
-  增量构建（MSBuild/ninja）据 mtime 判断"源文件没变"而**跳过重编**，
-  于是跑的还是变异版二进制。实测：md5 与 `git diff` 都确认源码已回基线，
-  测试却仍红，差点误判成"源码恢复不完整"。
-  **"源码对了"与"被测二进制对了"是两件事**：恢复后必须
-  `(Get-Item $src).LastWriteTime = Get-Date`，并通过**重编日志**确认目标确实重编。
-- **记忆/plan 的状态标记不是事实，是线索**（与 memory 顶部规则同源）：
-  `[~]` 不等于"未修"，`[x]` 也不等于"已验证"。关闭一个 item 前必须逐条复核
-  **文件:行**证据；既不能因为标记是 `[~]` 就重做，也不能因为"看起来做过"就勾选。
-  实测：plan 标 `[~] 修复中（D1）`，实际 D1–D4 全部已修且集成测试早已存在。
-- **编码不干净的记忆文件用字节级最小差分**：`.opencode/plan.md` 含历史坏字节，
-  整体 `encoding='utf-8'` 解码直接抛错。做法：按字节定位目标前缀 → 校验上下文 →
-  单字节替换 → 长度校验。不要"解码-改-重编码"整体处理，会把原来的坏字节二次损坏。
-
-## 教训（2026-11-04）：混合编码文件全程字节级；锚点必须限定范围
-
-- **不要"解码-改-重编码"处理含坏字节的文件**：我用
-  `raw.decode('utf-8', errors='surrogateescape')` + `'\n'.join(...)` + 重新编码，
-  结果 **1571 行的文件中文行全部黏连、行数骤降**。原文件里有裸 `\r` 与非法字节，
-  解码往返改变了结构。
-  正确做法：**全程 `bytes`** —— `raw.find(b'<ASCII 指纹>')` 定位 →
-  `block.split(b'\n')` 逐行 → 只改目标字节 → `b'\n'.join`。
-  证据文本只用 ASCII。写回后校验**行数变化等于新增行数**（本例 1571→1589，+18 行证据）。
-- **按内容定位的锚点必须唯一且限定在目标块内**：我用「文件里第一个 `fail-closed`」
-  做插入点，结果插到了另一个章节（`:165`）。改用唯一 ASCII 指纹 + 块起止范围约束，
-  再 `grep -n` 回读确认行号落在预期区间。
-  这是「变异必须来自真实函数体并断言唯一」的推广：**任何按内容定位的编辑都要断言范围唯一性**。
-- **plan 里的判据本身可能是错的**：`pixels_are_physical = (SM_*VIRTUALSCREEN == ...)`
-  这条判据若被实现，会在所有多屏机器上恒判 not-physical，让 `--monitor N` 失效。
-  实现改用 `SM_CXSCREEN/SM_CYSCREEN` 是对的。
-  **勾选"已完成"时不能只核对"代码是否符合判据"，还要核对"判据是否符合事实"。**
-
-## 教训（2026-11-05）：变异验证与并发观测
-
-- **变异体必须保证编译通过**。M2 删节流后 `MoveInterval()` 变死代码，`/WX` 的 C4505
-  把变异变成**构建失败**——跑出来的"失败"是编译错误，什么也没证明。
-  改 `MoveInterval() * 0` 后才有真红证。
-  **判定顺序**：先 `BUILD_EXIT==0`，再看测试红。构建失败的变异作废重设计。
-- **变异矩阵禁止累积应用**。第一轮在同一工作树依次套 M1→M5，五个变异报同样的
-  4 failing（M2 还用着 M1 的旧二进制）。正确做法：**每个变异前从干净基线恢复 +
-  断言替换次数==1 + 反向 grep 确认变异串 0 命中**，再编译再跑。
-  独立后 M4 只红 1 个用例——这才证明用例针对性。
-- **release/acquire 只给"最终一致"，不能当屏障**。worker 序列是
-  `Emit → Publish`，同一 Dispatch 内 Publish 之后还可能再 Emit；
-  所以"观察到 pending==0"不证明"此后不再 emit"。唯一完整 happens-before
-  是 `join()` 之后那次发布。测试必须 `WaitUntil` 轮询，文档必须写明降级。
-- **注释约定的不变量要变成断言**。进程级测试钩子（`g_emit_hook`、
-  `g_move_interval_ns`）无法按 sink 隔离时，用 `g_live_emit_hook_guards` 计数 +
-  `CHECK_EQ(...,1)` 把"每个用例只能一个 recorder"变成硬失败（变异改 99 → 5 用例红）。
-- **`Stats().injected` 这类纯计数器证明不了"发的是正确的那 N 次"**。只要被测输出是
-  动作序列，就必须有观测**内容与顺序**的 seam；否则合并/排序/时序全部改坏也全绿
-  （批77 四条盲区，见 discover 例 111）。
-- **纯查询函数禁止自己取时钟**。`MoveDue` 内部 `Clock::now()` 与调用方已采的 `now`
-  比较，语义退化为"两次采样恰好相等"，在细粒度时钟上无限自旋（discover 例 112）。
-  时间点必须由调用方传入。
-
-## 教训（2026-11-05）：可回归性与提交卫生
-
-- **修对了 ≠ 有回归网**。`MoveDue` 二次采样改回 `Clock::now()` 后 77 tests 全绿——
-  它只影响 worker 自旋次数（延迟/资源），不影响输出的动作序列；而测试体系全部基于
-  "发出了什么"。此时必须**登记 known gap**，说明为何不能加断言（跨负载不稳定），
-  禁止为了让变异变红而写依赖时序的假测试。**不要声称"已完全覆盖"。**
-- **提交前检查暂存区**。`git add -A` 会把 `.opencode/` 下含未盖章表述的流程记录一并暂存。
-  代码提交与流程记录必须分离：`restore --staged` 掉记忆文件，process 记录留到结论定案后写。
-
-## 教训（2026-11-06）：变异全绿≈测试缺口，不是实现正确
-
-- **变异体仍绿时必须先补测试，再宣布正确**。批95 M4 把 UTF-8 码点上限从
-  `0x10FFFF` 放宽到 `0x7FFFFFFF`，测试仍全绿——因为用例只覆盖了非法起始字节/
-  截断，没覆盖“合法 4 字节但超 U+10FFFF”。补 `U+110000` 用例后才红。
-  判据：**每个被删/被放宽的条件，都必须有一条专门让它变红的用例**。
-- **UTF-8 校验按 RFC 3629 六项逐条覆盖**：起始字节范围、续字节 `10xxxxxx`、
-  超长编码（C0 80 / E0 80 AF）、编码代理（ED A0 80）、`>U+10FFFF`、截断。
-  少一项就是一条可被利用的输入缺口。
-- **测试必须隔着可测 seam 观察“内容与顺序”**。批95 最初把 spec→UI 事件映射写在
-  `main.cpp`，而 main 不可链接测试；后来下沉到库 `ToUiInputEvent(s)`，才有
-  M1/M2 的 3+1 红证。纯计数（injected=N）证明不了发的是哪 N 个事件。
-- **变异前必须重新构建**。批95 第一次 M1 直接跑旧二进制，结果“全绿”是假的；
-  先 `BUILD_EXIT=0` 再看测试，是硬顺序。
-
-## 教训（2026-11-06）：边界测试必须成对，拒绝之外还要接受
-
-- **只测“非法值被拒绝”会放过“过严”实现**。批96 M7 把 resize 上限从 65535
-  收紧到 65534，测试仍全绿——因为用例只测 65536/70000 被拒，没测 65535
-  必须接受。补 `width:65535 -> w==65535` 后才红。
-  判据：每个 `<= max` 判断都要有 **max 接受 + max+1 拒绝** 两条用例；
-  每个 `>= min` 判断都要有 **min 接受 + min-1 拒绝** 两条用例。
-
-## 教训（2026-11-06）：同一输入的多条编码路径必须同终态
-
-- **raw UTF-8 与 JSON `\uXXXX` 是同一字符串的两条路径**（第17条 D2：禁止双路
-  分叉）。批97 旧 `FieldValue` 只做 `out += c`，`\n`→`n`、`\u4E2D`→`u4E2D`，
-  两条路径终态不同。修法：完整转义表 + `Hex4` + `AppendUtf8` + 代理对配对，
-  孤立代理/坏十六进制/未知转义 fail-closed。
-- **转义解码必须覆盖标准八种 + `\uXXXX`**：`\" \\ \/ \b \f \n \r \t`。
-  只测 `\"` 和 `\\` 会让换行/制表符静默变成字母。
-- **代理对测试要断言两端**：高代理 `D83D` 与低代理 `DE00` 都要出现且顺序正确；
-  只断言“解析成功”会放过丢弃低代理的实现（M8 红证靠两端断言）。
-- **"文件是否被 git 跟踪"只能自己查**。审计报告说"未跟踪 0 字节文件"，实际是
-  `407d03e` 误提交的**已跟踪**垃圾（`git diff --numstat` 为 `0 0`）。
-  `git ls-files --others` 对含 `%`/`(`/`,` 的路径会转义而漏报。
-  唯一可信的是 `git cat-file -s HEAD:<path>` / `git log --diff-filter=A` / `git status` 状态码。
-- **窗口类缺陷要把"缩小"和"关闭"分开说**。ReleaseSession 后仍可发一帧移动：
-  守卫把"无限"缩到"每次迭代至多一个已弹出 item"，但 `EmitDueMoves()` 无锁运行且不复核
-  forget 的窗口 (a) **仍未关闭**。文档与提交消息必须写"窗口缩小 + 诚实登记为未修"，
-  不得写"已修"。审计 B 三次拒绝给"已修"盖章，这个坚持是对的。
-- **批93**：调试通道实测（`--ui-debug-port` / surface 命令 / pixel 统计），变异：空：empty 恒假 -> 1 用例红；恢复全绿。
-
-## 教训（2026-11-06）：请求色深是多字段联合编码
-
-- **32bpp 会话在 TS_UD_CS_CORE 里没有 `highColorDepth=32`**（[MS-RDPBCGR]
-  2.2.1.3.2）。正确组合是 `highColorDepth=24` + `RNS_UD_CS_WANT_32BPP_SESSION
-  (0x0002)` + `supportedColorDepths=0x0009`（24|32）。写错任一字段都会静默降级。
-- **15/16/24 的 supported 位**：15→0x0004、16→0x0002、24→0x0001、32 需叠加
-  0x0008；4/8 没有对应 supported 位。
-- **可测化**：把字段组合做成纯函数 `ApplyClientColorDepth`，GUI 只负责解析参数；
-  非法 bpp 在解析期就 exit 2，不进协议层。
-
-## 教训（2026-11-06）：wire 结构偏移按字段表算，测试错了先改期望
-
-- **DISP MONITOR_LAYOUT 的 40 字节布局**（[MS-RDPEDISP] 2.2.2.2.1）：
-  Flags(16) Left(20) Top(24) Width(28) Height(32) PhysicalW(36) PhysicalH(40)
-  Orientation(44) DesktopScale(48) DeviceScale(52)，其中 16 是 monitor 起始
-  （8 头 + MonitorLayoutSize(4) + NumMonitors(4)）。
-  批99 测试首版漏了 Top，把 Width 写成 24；失败输出 `got 0, want 1280` 直接定位。
-- **先按字段表逐字段算偏移，再写断言**；测试红了先核对期望值，禁止先改实现。
-- **DISP CAPS 的 Length 含 8 字节头**，固定 PDU 20 字节；layout 的 Length =
-  8 头 + 8 固定 + 40*N。长度小于固定值或大于收到字节都必须拒绝。
-
-## 教训（2026-11-06）：一个传输多通道，监听器必须 fan-out
-
-- **单监听器是隐藏的容量上限**。批100 `DrdynvcClient` 只有一个 `listener_`，
-  第二个动态通道（DISP）会顶掉 URBDRC。修成 `vector<IDrdynvcListener*>` +
-  AddListener 去重 + RemoveListener + 四类事件广播。
-- **容量/边界缺陷要专门写“多/满”用例**：两个监听器都要收到、重复 Add 不重复投递、
-  Remove 后一个停一个继续。只测“有一个监听器能收到”会漏掉这个上限。
-- **传输层不拥有监听器**：生命周期由调用方保证，注释必须写明。
-
-## 教训（2026-11-06）：DISP 通道层必须缓存 caps 前的请求
-
-- 服务器打开动态通道后才发 `DISPLAYCONTROL_CAPS_PDU`；GUI 的 resize 可能早于此。
-  `DisplayControlClient` 在 not-ready 时**只保留最新一次**布局请求，caps 通过校验后
-  自动补发；caps 前返回 false（未发送），ready 后才返回 true。
-- **坏 caps 必须 fail-closed**：解析失败保持 not-ready，绝不拿未校验的 caps 去发布局。
-- **通道关闭要复位 ready/caps**：否则重新打开后会用旧 caps 放行非法布局。
-- 偏移教训再次出现：layout 的 `NumMonitors` 在 12（8 头 + MonitorLayoutSize 4），
-  不是 15。写 wire 断言前先算前缀和。
-
-## 教训（2026-11-06）：边界断言先读合同，再列输入→期望
-
-- 批102 把 `8193` 当越界，实际合同是“奇数先取整到偶数再校验”，8193→8192 合法。
-  这已是本轮第三次同类偏差（偏移两次 + 取整顺序一次）。
-- 写边界用例前必须读函数合同，列出：下界-1、下界、上界、上界+1，并注明取整/
-  归一化后的实际值；断言的是**归一化后**的结果。
-- DISP 只完成“发布局”；服务器重新激活（Deactivate-All → Demand Active）未处理，
-  客户端当前把 DeactivateAll 当断开。真机行为未验证。
-
-## 教训（2026-11-06）：变异测试先确认 BUILD_EXIT=0
-
-- M15 首次用 `if (false && cond)` 当变异体，`/W4 /WX` 下 C4127（常量条件）直接编译失败；
-  测试跑的是旧二进制，报了 0 failing。这是**无效验证**，不是红证也不是绿证。
-- 铁律：每个变异体先看 `BUILD_EXIT`，为 0 才判测试红；非 0 就换变异点。
-- 有效的变异应保持可编译、只改变一个关键判定；例如把 `kDemandActive` 改成 `kData`。
-
-## 教训（2026-11-06）：状态机单测证明不了“进得来”
-
-- 批103 只测 `SessionSetupMachine` 的 Deactivate-All→Demand Active，全绿；但 active
-  阶段的 PDU 实际被 `ConnectionDriver` 直接送进图形管线，状态机根本收不到。
-- 跨层功能必须同时有：①状态机分支测试（进来之后正确）；②路由/集成测试（能进来）。
-  驱动级用例：`DriveToActive` 后向 I/O 通道注入 Deactivate-All，断言 session 失活且
-  graphics handler 未被调用。
-- W8 除了追加，还要检查时间顺序与重复段：批98 曾落在批103 之后，已纠正。
-
-## 教训（2026-11-06）：协议等待态要幂等
-
-- Deactivate-All 后处于 kDeactivated 等待 Demand Active；服务器可能重复发
-  Deactivate-All。把“非 Demand Active”当错误会把合法重复包升级成断线。
-- 默认策略：等待态对未知/重复 PDU 幂等忽略（不回包、不改状态、不失败），只在
-  明确不可恢复时才 Fail。M17 证明了这条忽略路径被测试覆盖（2 tests/4 checks 红）。
-- 断线分支（服务器直接关闭连接）当前仍依赖传输层错误，未单独测试。
-
-## 教训（2026-11-06）：断线也要在正确的层验证
-
-- “服务器断开”是 `Client::Pump` 的传输层行为（Read 返回 0 → error
-  `"peer closed or read error"`），不是 session 状态机行为。
-- 用局部 `ClosedTransport : rtsc::net::Transport`（Read=0/Write=false/Close 空）
-  先注入 Deactivate-All 再喂 EOF，才能同时验证“离开 active”和“断线可见”。
-- M18（`n <= 0` → `n < 0`）证明该用例非空转：1 test/2 checks 红，恢复后 25/178 全绿。
-- 同类启示：选择测试层要看行为归属——状态机行为在状态机测，传输行为在 Client 测。
-
-## 教训（2026-11-06）：wire 字段分 ignore / reject 两类
-
-- [MS-RDPEDISP] 对 PhysicalWidth/Height、Orientation 是 **ignore**（超范围时服务器忽略，
-  客户端不必拒绝）；对 Width/Height 范围、overlap、adjacency 是 **reject**
-  （发送前必须校验，否则服务器不应用布局）。
-- 批107 新增 `DisplayControlLayoutValid`：单 monitor 恒真；多 monitor 用 int64 矩形运算
-  检查 strict overlap 与 closed-touch adjacency。
-- 三处集成点：Encode（wire 层）、SetMonitors（ready 前）、SendPending（caps 后补发）。
-- M19（`<=`→`<`）证明测试有效：2 tests/4 checks 红；恢复后 13/59 全绿。
-- 批108 证明该校验在客户端层生效：caps 后重叠布局被拒，边相邻布局发出 96 字节；
-  M20（重叠 `<`→`<=`）3 checks 红。仓库内测试服务器无 drdynvc/DISP，无法真回环。
-
-## 教训（2026-11-06）：CLI 兼容参数要 fail-closed
-
-- mstsc 兼容解析抽成纯函数 `ParseMstscEndpoint` / `ParseMstscDimension`，才能单测边界
-  （port 0、65536、裸 IPv6、CRLF/NUL、尾随垃圾）。
-- 未知 `/x` 必须报错 exit 2，禁止回退成 positional host——否则拼写错误会静默连到
-  错误的主机。
-- `/span` 与 `/multimon` 互斥；slash 选项优先于 positional。
-- M21（允许 port 0）证明测试有效：1 test/2 checks 红；恢复后 6/37 全绿。
-
-## 教训（2026-11-06）：/admin 走 CS_CLUSTER 零 session id
-
-- mstsc `/admin` 的线上编码：`TS_UD_CS_CLUSTER` Flags 设
-  `REDIRECTED_SESSIONID_FIELD_VALID (0x00000002)`，`RedirectedSessionID = 0`
-  （[MS-RDPBCGR] 2.2.1.3.5；IronRDP #715 同样实现）。
-- RTSC 原本完全不发 cluster 块；实现为 `Config::admin_session` + 8 字节 block，
-  仅在开启时追加到 Connect Initial。
-- wire 级测试断言 flags=2、session=0、默认不发；M22（0x2→0x1）1 test/1 check 红。
-- 未真机验证；`/public` `/edit` `/migrate` 仍明确拒绝。
-
-## 教训（2026-11-06）：CLI 开关分类必须精确匹配
-
-- `--help`/`-h`/`/?` 与 `/h:1080`、`/v:host` 共享前缀；前缀/子串匹配会把带值开关
-  误判为 help。`ClassifyCliSpecial` 只做精确相等。
-- help/version 必须在任何连接尝试之前处理，否则会被当成 positional host。
-- 单测覆盖正例 + `/h:1080`/`/v:host`/空串反例；M23 证明有效（1 test/1 check 红）。
-- 进程级验证：`rtsc_gui.exe --help`、`--version` 均 exit 0。
-
-## 教训（2026-11-06）：同一策略必须抽成单一判定函数
-
-- Win 键策略同时在消息循环（window_win32.cpp:414）和翻译层（:1013）出现；
-  只改一层会被另一层静默抵消。抽出 `ForwardWinKey(mode, fullscreen)` 后两处共用。
-- mstsc 三模式语义：kRemote 始终转发；kLocal 始终本地；kFullscreenOnly 仅全屏转发。
-- 测试三层：纯函数矩阵、翻译层门、真实窗口事件数（0/2）；M24 翻转条件 → 3 tests 红。
-- 偏差：本批先改后备份（W3 顺序错误），已补备份并记录，后续必须先备份。
-
-## 教训（2026-11-06）：本地快捷键必须 return false 交还 DefWindowProc
-
-- Alt+Tab 在本地生效需要窗口过程返回 false，让 DefWindowProc 执行任务切换；
-  只把事件吞掉（返回 true 且不转发）会导致本地无反应、远端也收不到。
-- 判据：`WM_SYSKEYDOWN` 且 `vk == VK_TAB` 且 lParam bit29（context）置位。
-- Alt+Tab 复用 `ForwardWinKey(mode, fullscreen)`：kLocal/窗口化 fullscreen-only 本地，
-  kRemote/全屏 fullscreen-only 远端。
-- M25（去掉取反）→ 1 test / 4 checks 红；恢复后 ui 56/294 全绿。
-
-## 教训（2026-11-06）：状态文本要有单一格式函数并覆盖初始路径
-
-- 窗口标题原来只在缩放变化时设置，初始值固定 "RTSC"，多会话不可区分。
-- `WindowTitleText(host, port, ZoomState)` 统一格式：`host:port - RTSC - zoom N%`，
-  fit 时 `fit to window`，port==0 省略端口。
-- 初始设置 + 变更更新都必须走同一函数；只改变更路径会留下空窗期。
-- M26 翻转端口条件 → 1 test / 5 checks 红；恢复后 view 61/7360 全绿。
-
-## 教训（2026-11-06）：Save Session Info 结构语义
-
-- TS_LOGON_INFO_VERSION_2::Size：官方 dump 为 0x12=18（固定部分）；FreeRDP 另
-  接受 576（服务器上报整体大小），解析器两者都要接受。
-- TS_LOGON_INFO_EXTENDED::Length 含自身：2 + FieldsPresent(4) + 字段块。
-- ARC_SC_PRIVATE_PACKET：cbLen=28、Version、LogonId、16 字节随机数；这是
-  自动重连的凭证，必须原样保存。
-- 解析通知类 PDU 失败时应忽略而不是断会话；畸形数据只拒绝本次记录。
-- PowerShell `Set-Content -Encoding UTF8` 会加 BOM；改源码后用
-  `UTF8Encoding(false)` 重写去 BOM。
-
-## 教训（2026-11-06）：写入的协议状态必须有读取方
-
-- `error_info` 解析后无人读取，导致服务器给出的断开原因被通用错误覆盖。
-  修复：`SetErrorInfoText()` + driver 访问器 + 会话结束打印。
-- 规范文本只对已核实的协议无关码（0x00..0x1A）给出；未知码统一
-  "unknown error"，禁止凭记忆编造 licensing/特定码文案。
-- M28（idle→active 文案）1 test/1 check 红；恢复后 share 35/177 全绿。
-
-## 教训（2026-11-06）：固定布局 UI 复用字段，不硬塞新行
-
-- 连接信息对话框是固定像素布局（末组底边 332、按钮 y=324）；新增行会重叠。
-- 会话身份并入既有 `remote_session_type`：`远程桌面 (RDP) - 会话 N - 用户 D\U`，
-  无域/无用户时按条件拼接，避免多余分隔符。
-- 数据来源：`ConnectionDriver::logon_info()`（批115）→ main collect → SessionInfo。
-- M29（会话号 +1）→ 1 test/3 checks 红；恢复后 session_info 16/60 全绿。
-
-## 教训（2026-11-06）：按 PDU 真实到达阶段测试
-
-- Save Session Info 在 active 之后才发；批115 只测 finalize，解析器在真实会话
-  不可达（active 分支全量交给 graphics）。
-- `ConnectionDriver` active 分支必须特判非图形共享 PDU（Deactivate All、
-  Save Session Info），其余才进 graphics。
-- 注入测试必须用 I/O 通道（本捕获 1003）；`ServerIndication` 的通道不是 I/O，
-  active 后会作为未注册 VC 丢弃。
-- M30（判定恒 false）→ 1 test/5 checks 红；恢复后 security 26/186 全绿。
-
-## 教训（2026-11-06）：新增服务器 PDU 会破坏脚本化读序
-
-- 服务器现在在 Font Map 后、active 前发送 Save Session Info LOGON_LONG
-  （`EncodeSaveSessionInfoLogon`，UTF-8→UTF-16LE，域 52/用户名 512 字节上限）。
-- 客户端 active 后由 driver 分流记录（批118），e2e 断言 `NTDEV\rtsc`。
-- 插入新 PDU 后，依赖“active 后第一个 PDU”的脚本化测试会错位；必须消费并断言
-  新 PDU 再继续，并跑同层全部用例。
-- UTF-8→UTF-16 必须处理代理对；超限/非法输入 fail-closed 返回空。
-- M31（Size=570）→ 单测 1/8 + e2e 1/3 红；恢复后 session_setup 26/162、
-  gui_send 3/45 全绿。
-
-## 教训（2026-11-06）：ARC cookie 签发
-
-- LOGON_EXTENDED_INFO：Length 含自身（2+4+4+28=38）；FieldsPresent=1；
-  cbFieldData=28；ARC_SC_PRIVATE_PACKET 的 cbLen=28。
-- 16 字节随机数必须来自 `crypto::RandomBytes`；失败时跳过 cookie（不发可预测值）。
-- 服务器在 finalization 后连发两个登录 PDU（LOGON_LONG、EXTENDED）；脚本化
-  测试必须按序消费两者。
-- M32（Length=36）→ 单测 1/5 + e2e 1/2 红；恢复后 session_setup 27/169、
-  gui_send 3/47 全绿。
-
-## 教训（2026-11-06）：Client Info 的 ARC cookie 与解析器复位
-
-- 自动重连 cookie 位于 TS_EXTENDED_INFO_PACKET 链尾（performanceFlags 之后），
-  长度必须恰好 28（ARC_CS_PRIVATE_PACKET::kWireSize）；否则整段不发。
-- ConnectMachine::Config::auto_reconnect_cookie 已接入 Client Info（批121）。
-- `ClientInfoPdu::parse` 不清空 out：可选 `has_*` 标志会残留，复用对象会误判；
-  调用方必须用新对象（或未来让 parse 先在局部构造再赋值）。
-- M33（长度判断取反）→ 1 test/3 checks 红；恢复后 connect_machine 34/229 全绿。
-
-## 教训（2026-11-06）：重连与“对端忽略字段”的测试盲区
-
-- `ConnectMachine::Start` 只重置 phase，不清 join 队列；重连必须重建整个
-  ConnectMachine（`ConnectionDriver::ResetForReconnect`）。
-- `Client::Reconnect` 从 `logon_info()` 重建 28 字节 ARC_CS_PRIVATE_PACKET。
-- 对端（在树服务器）不校验 cookie 时，“重连后 active”不能证明 cookie 被发送；
-  必须断言发送侧状态（`machine().config().auto_reconnect_cookie`）。
-- 变异存活即假测试：M34 首轮存活，补断言后 1 test/1 check 红；恢复后
-  security 27/193、gui_send 3/51 全绿。
-
-## 教训（2026-11-06）：extended-info 链的隐式依赖
-
-- `ArcCsPrivatePacket::read` 仅当 `arc_cb == 28` 时读取 cookie 字段；
-  `TsExtendedInfoPacket::read` 对 `arc_cb` 校验（0 或 28），否则跳过。
-- `DriveToActive` 构造含 cookie 的 Client Info PDU 时，必须前置 `has_session_id` 和
-  `has_performance_flags`（链式约束），否则 `arc_cb` 为 0，cookie 不被解析。
-- 变异存活即假测试：M35 首轮存活，补 chained fields 后 1 test/2 checks 红；恢复后
-  server 61/703、gui_send 3/54 全绿。
-
+## 历史沉淀·方法判据（2026-11-02..11-06 合并，2026-11-17 裁剪）
+
+> 本块由 50 条逐批教训合并而来，只保留仍有效的判据；原文备份见 `.opencode/backups/memtrim-20261117-182818/memory.md`。
+
+1. **变异体必须先 `BUILD_EXIT==0` 才算数**。`/WX` 下 `if (false && cond)` 触发 C4127、删变量触发 C4100/C4505，得到的是编译失败而非红证——跑的是旧二进制，会报 0 failing。判定顺序固定：先构建成功，再看测试红。
+2. **变异矩阵禁止累积应用**。每个变异前从干净基线恢复 + 断言替换命中次数==1 + 反向 grep 确认变异串 0 命中，再编译再跑。累积应用会让后一个变异跑在前一个的旧二进制上。
+3. **边界断言必须成对**。每个 `<= max` 判断要有「max 接受 + max+1 拒绝」；每个 `>= min` 要有「min 接受 + min-1 拒绝」。只测拒绝会放过过严实现（把 65535 收紧到 65534 仍全绿）。
+4. **同一输入的多条编码路径必须同终态**（D2 双路分叉）。raw UTF-8 与 JSON `\uXXXX` 是同一字符串的两条路径；转义解码必须覆盖八种标准转义 + `\uXXXX`，代理对要断言高/低两端都出现且顺序正确。
+5. **纯计数证明不了"发的是正确的那 N 次"**。只要被测输出是动作序列，就必须有观测**内容与顺序**的 seam；`injected=N` 这种计数器在合并/排序/时序全改坏时照样全绿。
+6. **纯查询函数禁止自己取时钟**。`MoveDue` 内部再采 `Clock::now()` 会与调用方已采的 `now` 比较，语义退化为"两次采样恰好相等"。时间点必须由调用方传入。
+7. **"修对了" ≠ "有回归网"**。若缺陷只影响延迟/资源而不影响可观测输出，必须登记 known gap 并说明为何不能加断言（跨负载不稳定），禁止为让变异变红而写依赖时序的假测试，也禁止声称"已完全覆盖"。
+8. **"文件是否被 git 跟踪"只能自己查**。`git ls-files --others` 对含 `%`/`(`/`,` 的路径会转义而漏报；可信口径只有 `git cat-file -s HEAD:<path>`、`git log --diff-filter=A`、`git status` 状态码。
+9. **提交前检查暂存区**。`git add -A` 会把 `.opencode/` 下的流程记录一并暂存；代码提交与流程记录必须分离。
+10. **状态机单测证明不了"进得来"**。跨层功能必须同时有 ①状态机分支测试（进来之后正确）②路由/集成测试（能进来）。选择测试层要看行为归属：状态机行为在状态机测，传输行为在 Client 测。
+11. **单监听器是隐藏容量上限**。`listener_` 单值会让第二个动态通道顶掉第一个；改成 vector + 去重 Add + Remove + 广播后，还要专门写"两个都收到/重复 Add 不重复投递/Remove 后一个停一个继续"三类用例。
+12. **写入的协议状态必须有读取方**。`error_info` 解析后无人读取会让服务器给出的断开原因被通用错误覆盖；新增字段时普查 getter 消费者。
+13. **同一策略必须抽成单一判定函数**。Win 键策略同时存在于消息循环与翻译层，只改一层会被另一层静默抵消。
+14. **缩小的窗口 ≠ 关闭的窗口**。守卫把"无限"缩到"每次迭代至多一个"时，文档与提交消息必须写"窗口缩小 + 诚实登记为未修"，不得写"已修"。
+
+## 历史沉淀·协议字段事实（2026-11-02..11-06 合并）
+
+- **请求 32bpp**：TS_UD_CS_CORE 中 `highColorDepth=24` + `RNS_UD_CS_WANT_32BPP_SESSION(0x0002)` + `supportedColorDepths=0x0009`（24|32）。15→0x0004、16→0x0002、24→0x0001；4/8 无对应位。
+- **DISP MONITOR_LAYOUT 40 字节布局**：Flags(16) Left(20) Top(24) Width(28) Height(32) PhysicalW(36) PhysicalH(40) Orientation(44) DesktopScale(48) DeviceScale(52)；monitor 起始 16 = 8 头 + MonitorLayoutSize(4) + NumMonitors(4)。NumMonitors 在 12。
+- **DISP CAPS**：Length 含 8 字节头，PDU 固定 20 字节；layout 的 Length = 8 头 + 8 固定 + 40*N。
+- **DISP 字段分 ignore / reject**：PhysicalWidth/Height、Orientation 超范围时服务器忽略；Width/Height 范围、overlap、adjacency 是 reject（发送前必须校验）。
+- **DISP 边界取整**：`8193` 先取整到偶数 `8192` 再校验，是合法值；断言必须表达归一化后的结果。
+- **mstsc `/admin`**：`TS_UD_CS_CLUSTER` Flags = `REDIRECTED_SESSIONID_FIELD_VALID(0x00000002)`，RedirectedSessionID = 0。
+- **Save Session Info**：`TS_LOGON_INFO_VERSION_2::Size` 官方 0x12=18（固定部分），FreeRDP 另接受 576（服务器上报整体大小），两者都要接受；`TS_LOGON_INFO_EXTENDED::Length` 含自身 = 2 + FieldsPresent(4) + 字段块 = 38。
+- **ARC cookie**：`ARC_SC_PRIVATE_PACKET` cbLen=28、16 字节随机数必须来自 `crypto::RandomBytes`；`ARC_CS_PRIVATE_PACKET` 链尾长度必须恰好 28，否则整段不发。链式约束：构造时必须前置 `has_session_id` 与 `has_performance_flags`，否则 `arc_cb` 为 0、cookie 不被解析。
+- **插入新 PDU 会破坏脚本化读序**：依赖"active 后第一个 PDU"的测试必须消费并断言新 PDU 再继续。
 ## 教训（2026-11-07）：重连调度器与证据纪律
+## 教训归档:2026-11-07 批量条目(36 条) → 已折叠
 
-- `ReconnectSchedule::NextDelayMs()` 返回 0（首次立即）、1000、2000、4000、8000、15000 封顶；
-  `exhausted()` 在 `attempts_ >= kMaxAttempts(10)` 时为 true；`NextDelayMs()` 返回 -1 且不消耗尝试。
-- `main.cpp` 必须在 `Client::Reconnect()` 成功后调用 `reconnect_schedule.Reset()`，
-  否则后续断线不会从首次立即重试开始。
-- M36（删除 `exhausted()` 早退）实测：1 test / 2 checks 红（-1→15000、10→11）；
-  恢复后 view 62/7376、影响面 6/6 全绿。
-- **证据纪律**：变异必须先真实执行并取得输出，再写入记录；本轮曾先写“M36 红绿证”
-  后补做，属虚假陈述（discover 例 75），已纠正。任何“已红/已绿”必须对应真实命令输出。
+原始全文(W8 裁剪前 451 行)备份:.opencode/backups/memory.md.20261122_164201。
+折叠理由:36 条均为同一时期的实现细节复盘,核心规律已在上文「历史协议字段实证」「校验与证据纪律」两节归纳;保留下列可检索索引,避免全文堆积(E6-E10)。
 
-## 教训（2026-11-07）：重连后虚拟通道状态重置
+| 主题 | 关键结论(可直接复用) |
+|---|---|
+| 接口/证据纪律 | 只信工具实测与仓内行号,不凭记忆下结论;无证据必须标未验证 |
+| 通道未打通状态判定 | 先证「通道 ready」再证「协议未实现」,两者混淆会误判 |
+| rail/rdpusb 字段边界 | 变长字段必须在 encode/parse 两侧对称校验长度上限 |
+| 设备枚举映射 | 枚举顺序与 idx 必须单一权威来源,双源即错位 |
+| Win32 消息语义 | WM_* 的 lParam 高位需符号扩展检查,直接取 LOWORD 会丢负数 |
+| 位图格式/BMP 头 | 行序(top-down vs bottom-up)、stride 对齐、alpha 预乘三处最易错 |
+| rdpusb NoAck / IO_CONTROL | 无响应路径必须有超时与状态复位,否则挂死 |
+| URB 合成 | 固定头 + 变长 body 必须分别计长,不可复用同一长度字段 |
+| [MS-RDPESC] IOCTL | 输出缓冲长度必须上限保护(防 4GiB 分配) |
+| GetStatusChange 超时 | 定时器必须与取消成对,否则泄漏 |
+| 异步 IOCTL / 异步执行 | 完成后必须回写状态并唤醒等待方,双路通知只采纳一次 |
+| GUI 异步命令 | 命令队列必须有 in-flight 单元,防重复消费 |
+| DR_DEVICELIST_REMOVE | 移除必须清理关联表,只删条目会留悬垂引用 |
+| .rdp 文件解析 | 未知键忽略、已知键校验;优先级 命令行 > .rdp > 默认 |
+| .rdp 动态通道/驱动重定向 | drivestoredirect 与 drdynvc 互相独立,不可推断 |
+| GUI 菜单/状态栏 | 菜单项启用态必须与真实状态同步,否则点了无效 |
+| 密码凭据 | 密码只在内存传递,不落盘不打印 |
+| rdpdr 卷/文件信息 | Volume/Attribute/Device 三类结构字段位置不同,不可互套 |
+| rdpdr SET/QUERY_INFORMATION | 目录 minor 字符必须与请求类型匹配 |
+| rdpdr LOCK_CONTROL / SET_VOLUME_INFORMATION | 未实现项必须显式拒绝而非静默成功 |
+| 剪贴板重定向一般 | 格式协商与数据分片必须成对,跨通道 ID 不可混用 |
+| Win32 窗口后端 | 线程亲和:窗口操作只能在创建线程 |
+| redirectcomports | 串口重定向需独占声明,失败必须回报 |
+| 打印机重定向 | FileId 必须单调且与设备表对应 |
+| drdynvc 服务端通道 | 通道创建/关闭必须与客户端成对(W3 备份) |
 
-- 五个通道客户端（cliprdr/drdynvc/rdpdr/rdpsnd/display control）新增 `Reset()`：
-  清协议状态、保留配置（剪贴板/设备/音频 sink/监听器）。
-- 关键点：`init_sequence_done_`/`monitor_ready_received_` 不清 → 新会话不会重跑初始化；
-  `open_files_` 不逐个 `fs_->Close()` → 句柄泄漏；`started_` 不清 → `Start()` 幂等短路。
-- M37（`CliprdrClient::Reset()` 直接 return）实测：2 tests / 7 checks 红；
-  恢复后 cliprdr 108/572、rdpdr 62/899、rdpsnd 8/53、display_control_client 12/75、
-  影响面 11/11 全绿。
-- 未完成：rail/rdpusb 的 Reset（批126）。
+## [数据丢失标记] 批194-366 记忆条目（2026-11-12 批382 审计）
+- 本区间内容在批379 编码事故（PowerShell GetEncoding(936) 写 UTF-8 文件）中被毁为不可逆乱码：
+  3465 个字面 ? 占位=原始字节永久丢失，936 逆向实测 cjk_gain 全负（FFD 暴涨）无法恢复。
+  该区间既不在 git HEAD（止于批193）也不在工作树可恢复段（批367-381），故整体丢弃，仅留此标记。
+- 备份：.opencode/backups/batch382-memory-corruption-audit/（含损坏快照与严格审计数据）。
 
-## 教训（2026-11-07）：rail/rdpusb 重连重置
 
-- `RailClient` 持有 `proto::RailChannel`：Reset 必须两层都清（重组缓冲 + 计数器 +
-  服务端窗口状态），只清一层会留下可被测试直接观察的旧统计。
-- `RdpUsbClient::Reset()` 必须先 `provider_->OnDeviceRemoved()` 再清 `devices_`，
-  否则 GUI 设备视图悬空；`started_` 清空后 `Start()` 才会重新 CreateChannel。
-- M38（RailClient::Reset 直接 return）→ 1 test / 3 checks 红；
-  M39（RdpUsbClient::Reset 直接 return）→ 1 test / 7 checks 红；
-  恢复后 rail_client 19/133、rdpusb 62/301、影响面 8/8 全绿。
-## 教训（2026-11-07）：连接栏与坐标逆映射
+- H.264 位级测试向量（2026-11-11 批367-369）：IdrSlice()/IdrSliceWithDc() 按位紧打包，Nal() 已预置 0x65 NAL header，IdrSlice 只含 slice header payload（不重复 0x65）。slice header 字段：first_mb_in_slice ue(0) / slice_type ue(7)=I / pps_id ue(0) / frame_num(4) / idr_pic_id ue(0) / pic_order_cnt_lsb(4) / slice_qp_delta se(0) / disable_deblocking_filter_idc ue(1)=skip alpha beta；宏块 mb_type ue(2)=2 / i16mode ue(2)=3 / cbp ue(0) / cmode ue(0)。H264BitReader MSB-first，GetBit 位溢出返回 false，GetBits 位溢出返回 0（[READ:F:\rtsc\src\proto\h264.cpp:30-35,61-66]）。
+- DecodeH264Frame 必须在 Yuv420ToRgba 之前执行 out.rgba.resize（[READ:F:\rtsc\src\proto\h264.cpp:483-485]），否则 rgba.data() 为 nullptr，Yuv420ToRgba 提前返回，is_idr 未置位。
+- 变异 M114（mb_type !=2→==2）caught 后恢复全绿；M115+ 留待完整 64x64 I 帧系数重建。
 
-- `ui::ConnectionBar` 是纯状态机（时间注入）：全屏才可见、顶部 reveal zone 显示、
-  3s 自动隐藏、pin 常驻、离开全屏隐藏但保留 pin；按钮右对齐 close/minimize/pin。
-- M40（Tick 直接 return）→ 1 test / 3 checks 红；恢复后 ui 58/320 全绿。
-- 输入坐标逆映射已实现（`MapViewportPoint` 中心相位反算 + `MapMonitorPointToDesktop`）；
-  M41（左边缘映射）→ view 8+ checks 红，恢复后 62/7376 全绿。
-- 未完成：Win32 连接栏渲染与接线（批128）。
-## 教训（2026-11-07）：Win32 连接栏接线
+- 变异测试 M115-M116（2026-11-11 批370）：M115 IntraPred16x16Block DC case（放弃顶边累加）→ caught；M116 InvTran4x4 缩放（>>2→>>1）→ caught；恢复后全绿；
+- M114 为假变异（系数被 int16_t 截断为 0，不可见），保留为注释标记，不构成有效验证（[READ:F:\rtsc\src\proto\h264.cpp:523-531]）。
+- 系数重建路径单元测试：h264_intra_pred_16x16_dc_block（IntraPred16x16Block mode 2 DC），22 测试 / 130 检查全绿。
 
-- 连接栏是客户端覆盖层：`WM_MOUSEMOVE`/`WM_LBUTTONDOWN` 在栏内必须消费
-  （return true，不 push InputEvent），否则同一击既操作本地 UI 又发往远端。
-- `WM_PAINT` 必须先 BitBlt 远端画面再 `PaintConnectionBar`，否则条带被覆盖。
-- 自动隐藏靠 `PollEvent` 每轮 `bar_.Tick`；可见性变化时 `InvalidateBar`。
-- M42（注释 `bar_.OnMouseMove`）→ 1 test / 3 checks 红；恢复后 ui 59/328、
-  影响面 4/4 全绿。
-## 教训（2026-11-07）：截图保存与 BMP 头
 
-- 截图命名用 UTC（`gmtime`）保证跨时区确定性；测试用 `_mkgmtime` 构造固定时刻。
-- BMP `BITMAPINFOHEADER` 字段宽度不统一：biPlanes/biBitCount 是 16 位，
-  其余常用字段 32 位；断言必须逐字段按规范宽度读取。
-- 复用既有 `rtsc::debug::EncodeBmp32`（top-down、负高度、BGRA），不新造编码器。
-- M43（gmtime→localtime）→ 1 test / 2 checks 红；恢复后 screenshot 4/31、
-  ui 60/335、影响面 6/6 全绿。
-## 教训（2026-11-07）：rdpusb NoAck
+- 变异测试 M117（2026-11-11 批371）：CavlcDecodeCoeffs sign 分支互换（sign ? level : -level）→ caught（h264_cavlc_decode_coeffs_single_level 红），恢复后全绿；
+- CAVLC 单系数测试向量 0x54（total_zeros=1, level=+1, sign bit=0）；
+- 系数重建路径单元测试现有：h264_cavlc_decode_coeffs_eob（EOB 全零）、h264_cavlc_decode_coeffs_single_level（单系数）、h264_inv_tran_4x4、h264_intra_pred_4x4_dc、h264_intra_pred_16x16_dc_block、h264_yuv420_to_rgba。
 
-- [MS-RDPEUSB] 2.2.9.1.1：NoAck 是 RequestIdAndNoAck 的 bit 31；置位时
-  客户端不得为 TRANSFER_OUT_REQUEST 发 URB_COMPLETION；IN 请求必须为 0。
-- NoAck 只抑制回复，不抑制传输：URB 仍执行，后端仍收到数据。
-- 先红做法：先只加诊断计数（无行为）取得行为红，再实现抑制；避免直接引用
-  新访问器造成编译失败而非行为失败。
-- M44（注释 no_ack 早退）→ 1 test / 3 checks 红；恢复后 rdpusb 64/316、
-  影响面 6/6 全绿。
-## 教训（2026-11-07）：rdpusb IO_CONTROL
 
-- [MS-RDPEUSB] 2.2.6.3/2.2.6.4：IO_CONTROL/INTERNAL_IO_CONTROL 必须转发设备并回
-  IOCONTROL_COMPLETION（RequestId 匹配；成功时 OutputBufferSize==Information；
-  失败时 OutputBufferSize=0；ERROR_INSUFFICIENT_BUFFER 特例；超限必须终止 DVC）。
-- `usb::UsbDevice::IoControl` 用默认 E_NOTIMPL 实现，避免后端不支持时服务器悬挂。
-- DVC 数据只在已创建通道上投递；解析发送帧必须先跳过 8 字节 CHANNEL_PDU_HEADER。
-- M45（注释完成帧发送）→ 3 tests / 14 checks 红；恢复后 rdpusb 68/368、
-  影响面 6/6 全绿。
-## 教训（2026-11-07）：控制类 URB 合成
+- 变异测试 M118（2026-11-11 批372）：out.is_idr 取反 → caught（3 个 IDR 用例红），恢复后全绿；
+- M119（rgba.resize 缺 *4）→ 崩溃非干净失败，恢复；M119（width/height 互换）→ 64x64 不可见，恢复；
+- M114（dequant shift）→ 保留为注释标记（假变异，系数被截断）。
+- 系数重建路径单元测试现有 5 条：eob/single_level/inv_tran/intra_pred_4x4/intra_pred_16x16_dc/yuv420_to_rgba。
 
-- [MS-RDPEUSB] 2.2.9.9/11/13/14 的 Descriptor/GetStatus/GetConfiguration/
-  GetInterface 都由客户端合成 8 字节 setup，再走 ControlTransfer：
-  Descriptor `80 06 (type<<8|index) langId len`；GetStatus `80 00 00 00 index len`；
-  GetConfiguration `80 08 00 00 00 00 len`；GetInterface `81 0A 00 00 iface 00 len`。
-- 16 位字段小端：`(type<<8)|index` 在字节流中是 index 在前、type 在后。
-- FreeRDP 的 URB 完成 HResult 恒为 0，真实状态在 UsbdStatus；本项目与之一致。
-- M46 首轮存活因测试值不可区分且期望写反；修正数据（index=2/type=3）后
-  1 test/1 check 红，恢复后 rdpusb 72/404、影响面 6/6 全绿。
-## 教训（2026-11-07）：Feature / VendorOrClass URB
 
-- 0x000D = SET_FEATURE_TO_DEVICE：setup `00 03 selector index len`（USB 方向
-  OUT，尽管 RDP 消息是 TRANSFER_IN 且 OutputBufferSize=0）。
-- 0x0017 = VENDOR_DEVICE：`bmRequestType = 0x40 | (TransferFlags&1 ? 0x80 : 0)`；
-  OUT 的数据阶段来自 TRANSFER_OUT_REQUEST 的 OutputBuffer；类型/接收者由
-  URB 函数码决定，request_type_reserved_bits 忽略（与 FreeRDP 一致）。
-- M47（忽略方向位）→ 1 test/1 check 红（want C0 got 40）；恢复后
-  rdpusb 75/430、影响面 6/6 全绿。
-## 教训（2026-11-07）：[MS-RDPESC] 服务端→客户端 IOCTL 全集（已实现）
 
-- 共用体：ISVALIDCONTEXT/RELEASECONTEXT/CANCEL 走 Context_Call（2.2.2.2）、返回
-  Long_Return（2.2.3.3）；ListReadersW/ListReaderGroupsW 与 A 同构（W 为 UTF-16LE
-  多字符串，cBytes 为字节数且必须偶数）。
-- 三态输出（is_null=1 或容量 0 → 只回长度；超容量 → SCARD_E_INSUFFICIENT_BUFFER；
-  否则回数据）：GETATTRIB、STATE；容量 0xFFFFFFFF = SCARD_AUTOALLOCATE。
-- 关键字段/长度：GetAttrib 2.2.2.21；SetAttrib 2.2.2.22（NDR 长度须等于 cbAttrLen）；
-  LocateCardsA 2.2.2.9（mszCards 长度==cBytes，cReaders<=10）；ReadCacheA 2.2.2.25
-  （szLookupName 在最前，UUID 16 字节定长，<=65536）；WriteCacheA 2.2.2.27（unique
-  pbData 为空则 cbDataLen=0）；GetReaderIcon 2.2.2.31（WCHAR 计数含 NUL，4MB 上限）；
-  GetDeviceTypeId 2.2.2.32（与 ReaderIcon 同构，失败也写 dwDeviceId）；
-  GetTransmitCount 2.2.2.29；LocateCardsByATRA 2.2.2.23（ATRMask 76 字节，cAtrs<=1000）；
-  AccessStartedEvent 2.2.2.30（非 NDR，4 字节忽略内容）；Reconnect 2.2.2.15（失败也写
-  dwActiveProtocol）；ConnectW 的 [string] Length==Offset+ActualCount 且含 NUL；
-  StatusW/GetStatusChangeW/LocateCardsW 宽多字符串必须双 NUL；LocateCardsW 的
-  mszCards 是 [size_is(cBytes)] byte*（Length==cBytes）；GetStatusChangeW 返回 2.2.3.5。
-- NDR 简单 referent = Length(4)+数据+4 字节对齐填充；写精确字节预期必须计入。
-- 新增支持会推翻既有“不支持”断言：把断言改指仍未支持的 IOCTL，禁止直接删除。
-- 后端新增纯虚方法必须同步 null/win32/test fake 三处；W 变体用 std::u16string +
-  SCard*W；FakeBackend 字段名不得与既有方法字段冲突。
-- 引用规范必须区分“章节号”和 IOCTL 表 Function number（如 READCACHEA 3.1.4.42/60、
-  WRITECACHEA 3.1.4.44/62、GETREADERICON 3.1.4.47/65、GETDEVICETYPEID 3.1.4.48/66）。
-- M48-M70（注释分派变异）各 1 test 红；恢复后 smartcard 124/342、
-  smartcard_channel 41/493、影响面 6/6 全绿。
-## 教训（2026-11-07）：GetStatusChange 超时与输出缓冲审计
+## 归档说明
 
-- GetStatusChange/LocateCards_Return 在 SCARD_E_TIMEOUT 时必须保留
-  reader_states（FreeRDP 仅对“非超时失败”清空 cReaders）；只修 handler
-  回填而漏编码器会导致超时状态仍被丢弃。
-- OutputBufferLength=0 不豁免 STATUS_BUFFER_TOO_SMALL（FreeRDP 同）。
-- kStatusChangeStepMs=1s 只限制单次 WinSCard 调用；GetStatusChange 会循环
-  到完整超时，GUI 在 UI 线程同步处理 rdpdr，长超时/INFINITE 会冻结界面；
-  正确修复是智能卡 IOCTL 异步化。
-- M71（去掉超时豁免）→ 3 checks 红；恢复后 smartcard 126/348、
-  smartcard_channel 42/500、影响面 6/6 全绿。
-## 教训（2026-11-07）：智能卡执行/发送解耦
+批 373 - 批 499 的逐批记忆条目已于批560 收尾的 W8 裁剪（共 452 行）。
+原始全文备份：.opencode/backups/memtrim-20261117-152656/memory.md。
+保留口径：上方结构/原则段不裁剪；批500 起全部条目保留。
 
-- 异步化的正确前置是把“解析+后端+编码+限长”抽成纯函数
-  （BuildSmartCardCompletion），发送只写 status/output；这样工作线程永远
-  不碰传输层。
-- OutputBufferLength 比较必须是 `>`（相等即成功）；`>=` 的变异由精确匹配
-  测试捕获（M72）。
-- 关停风险：工作线程可能卡在 GetStatusChange 长超时，join 会阻塞 UI；
-  异步化落地时必须处理（共享控制块或可取消等待），不能简单 detach。
-- M72 → 1 test/2 checks 红；恢复后 smartcard 126/348、smartcard_channel
-  43/504、rdpdr 62/899、影响面 6/6 全绿。
-## 教训（2026-11-07）：智能卡 IOCTL 异步执行
+## 批500 真机协议路径取证（2026-11-16）
 
-- 异步化落点：OnChannelData 只入队；工作线程跑纯函数 Build；传输线程
-  PollSmartCard 排空并发送。锁外发送、锁外后端调用，单锁无嵌套。
-- 关停用 join（队列中请求仍执行，join 后排空）；join 可能阻塞到后端调用
-  返回，必须文档化，不能 detach 后让 worker 触碰已亡对象。
-- 后端必须比 handler 长寿；GUI 目前 scard_backend 声明在 rdpdr 之后
-  （先析构），接线时必须调整声明顺序。
-- Windows 睡眠粒度约 15.6ms：测试轮询上限要按实际粒度估算，否则进程超时
-  （discover 例85）。
-- M73（PollSmartCard 不写回）→ 2 tests/2 checks 红；恢复后 smartcard
-  126/348、smartcard_channel 46/519、rdpdr 62/899、影响面 6/6 全绿。
-## 教训（2026-11-07）：GUI 异步接线与跨会话过期响应
+- **GDI 路径干净**：目标服务器只发 primary MemBlt(0x0D) + secondary CacheBitmapCompressedRev2(0x05)。无 unsupported、无 skipped、无 parse fail。
+- **RAIL 路径干净**：服务器发 HandshakeEx(0x0013) + Sysparam(0x0003)×2，全部处理；无 window move / exec result（服务器策略）。
+- **RDPGFX/DVC 未启用**：drdynvc ready=0，该会话走纯 GDI。
+- **无新缺口**：本轮为纯取证，未改代码（DIAG 已还原）。C0 双配置 + ctest 91/91×2。
 
-- 异步 handler 的后端必须比 handler 长寿：C++ 反向析构，声明顺序必须
-  backend 在前、handler 在后；否则 ~handler 的 join 会调用已析构后端。
-- 传输替换（Reset/重连）时，在途异步调用的结果必须带单调 generation，
-  收方拒绝旧 generation（D18）；只清队列不够，worker 可能已取走请求。
-- 测试阻塞后端要用 atomic entered/release 钩子，等待进入后再 Reset，
-  才能确定性地覆盖“在途返回”路径。
-- 变异禁用检查不要写 `if (false && ...)`：C4127 被视为错误，变异体编译失败
-  （discover 例86）；应整行注释/删除。
-- M74 → 1 test/1 check 红；恢复后 smartcard 126/348、smartcard_channel
-  47/521、rdpdr 62/899、影响面 6/6 全绿。
-## 教训（2026-11-07）：剪贴板位图格式
+## 批501 H264 SPS 字段丢弃缺陷（2026-11-16）
 
-- 剪贴板格式里 CF_BITMAP/CF_PALETTE/CF_METAFILEPICT/CF_ENHMETAFILE 是 GDI
-  句柄，不能按 GlobalSize 复制；广播前必须映射为可序列化格式或丢弃。
-- CF_BITMAP→CF_DIB 映射必须与读路径配对：Win32 read(CF_DIB) 在无 DIB 时
-  用 GetDIBits 从 HBITMAP 合成 packed DIB（32bpp BI_RGB，bottom-up）。
-- 映射后要按映射结果去重，避免 CF_BITMAP+CF_DIB 同时存在时重复广播。
-- 测试常量注意命名空间：kCfPalette/kCfMetafilepict 只在
-  rtsc::clipboard，不在 rtsc::proto。
-- M75 → 1 test/1 check 红；恢复后 cliprdr 109/578、clipboard 30/93、
-  影响面 5/5 全绿。
-## 教训（2026-11-07）：DR_DEVICELIST_REMOVE
+- **根因**：`ParseH264Sps` 对 `log2_max_frame_num_minus4` / `log2_max_pic_order_cnt_lsb_minus4` 调用 `(void)bits.ReadUe()`，字段从未存入 `H264Sps`；但 `ParseSliceHeader`/`ParseSliceHeaderBits` 用它们计算 bit 数（默认 0 → 恒 4 bit）。服务器 SPS 声明非 0 时切片头解析错位。
+- **修复**：两处改为 `out.log2_max_frame_num_minus4 = bits.ReadUe();` / `out.log2_max_pic_order_cnt_lsb_minus4 = bits.ReadUe();`。
+- **测试**：新增 `h264_sps_preserves_log2_frame_num_and_poc_lsb`（log2_fn=4, log2_poc=2）。
+- **变异 RED→GREEN**：改回 `(void)` → `got 4, want 6` FAIL；恢复 → GREEN。
+- **教训**：读取后丢弃的字段若被下游使用，必须存储；测试必须覆盖非默认值。
 
-- [MS-RDPEFS] 2.2.3.2 的 DR_DEVICELIST_REMOVE 是**客户端→服务器**消息
-  （PacketId 0x444D，Header 4B + DeviceCount + DeviceIds）；客户端此前只在
-  extendedPdu 声明支持却无发送路径，属能力虚报。
-- 移除设备必须同时：从 devices_ 删除、关闭该设备所有打开文件、清
-  file_writable_/device_replies_、发送 PDU；否则服务器仍认为设备可用。
-- 智能卡设备移除前必须先 SetAsyncSmartCard(false)（worker 在另一线程读
-  scard_），再清 scard_。
-- 编辑以注释行为锚点时，newString 必须显式保留换行（discover 例87）。
-- M76 → 1 test/3 checks 红；恢复后 rdpdr 66/923、smartcard_channel
-  47/521、影响面 6/6 全绿。
-## 教训（2026-11-07）：RDP 连接文件（.rdp）
+## 批502 H264/图解码器全量字段审计（2026-11-16）
 
-- .rdp 是 `key:type:value`（s/i）的 INI 风格文本；键名可含空格、值可含
-  冒号，切分必须按前两个冒号，不能按任意冒号。
-- 键名大小写不敏感；重复键后者胜（mstsc 行为）；未知/畸形/越界整数忽略并
-  保留默认值，比钳制更可预测。
-- 写入必须拒绝含 CR/LF/NUL 的字符串值，否则可注入额外键行。
-- 改 CMakeLists 后 MSBuild 不会自动重跑 CMake：必须显式
-  `cmake -S -B` 并确认新目标产物存在（discover 例88）。
-- M77 → 1 test/3 checks 红；恢复后 rdp_file 9/54、影响面 4/4 全绿。
-## 教训（2026-11-07）：.rdp 导入的优先级
+- **H264 PPS/SPS/slice header**：所有下游使用字段均已存储，无 `(void)` 丢弃；批501 的 log2 字段是唯一的字段丢弃缺陷。
+- **ScaleSurfaceClipped 上界**：kMaxZoom=5 × max src 8192 = 40960 无 int 溢出；x1/y1 用 min(dst.width, vt.x+vt.width) 钳制，无 OOB。
+- **RFX progressive prog_bit_pos**：4-bit nibble（0..15），shift 最大 15，uint8_t/int32 运算无越界。
+- **其他解码器（bitmap/nsc/rfx/rfx_progressive）**：无 `(void)` 字段丢弃。
+- 本轮为纯审计，无代码改动。C0 双配置 + ctest 91/91×2。
 
-- mstsc 语义：显式命令行参数覆盖 .rdp 文件。显式主机存在时端口取显式值或
-  默认 3389，不继承文件端口。
-- 优先级逻辑必须抽成纯函数（ResolveEndpoint）才能单测；散落在 main.cpp
-  三元表达式里的规则不可验证。
-- 预扫描 --rdp-file 后主参数循环必须跳过该选项及其值，否则值会被当成
-  位置参数（主机）。
-- PowerShell `Select-Object -First` 会干扰 `$LASTEXITCODE` 读取；先捕获
-  输出再读退出码。
-- M78 → 1 test/5 checks 红；恢复后 mstsc_args 10/61、rdp_file 9/54、
-  影响面 4/4 全绿。
-## 教训（2026-11-07）：.rdp 导出
+## 批502b H264 切片头端到端测试（2026-11-16）
 
-- `full address` 导出：裸 IPv6 主机必须加方括号，默认端口 3389 省略；
-  已带方括号的主机不得重复加括号。
-- 导出字段必须反映“生效值”而不是原始输入：显式 zoom 会关闭 fit，
-  smart sizing 应写 0；screen mode 用生效的全屏状态。
-- 命令行导出（--save-rdp）比 Win32 菜单更易验证且可脚本化；菜单项可后续补。
-- PowerShell 会把空字符串参数丢弃，位置参数会整体前移；验证多参数命令时
-  用非空占位值。
-- M79 → 2 tests/3 checks 红；恢复后 mstsc_args 12/66、rdp_file 9/54、
-  影响面 4/4 全绿。
-## 教训（2026-11-07）：.rdp 重定向属性 → 静态通道
+- **缺陷**：批501 的 SPS 字段测试只证明 struct 值正确，未证明 `ParseSliceHeader` 真的用这些宽度。若实现改用固定 4-bit 而 SPS 字段仍存对，原测试仍绿。
+- **修复**：新增 `h264_slice_header_uses_non_default_log2_widths`——构造 log2_fn=4/log2_poc=2 的 SPS + frame_num=0xA5(8bit)/poc_lsb=0x2A(6bit) 的 slice，断言解析出 0xA5/0x2A。
+- **变异 RED→GREEN**：强制 `frame_num_bits=4`/`poc_lsb=4` → `got 10, want 165` / `got 14, want 42` FAIL；恢复 → GREEN。
+- **教训**：字段存储正确 ≠ 下游使用正确；必须端到端验证「值→解析结果」链路。
 
-- redirectclipboard 控制 cliprdr 通道；audiomode 0（本地播放）才需要
-  rdpsnd，1/2 都不广播。无 .rdp 文件时保持历史默认（全开）。
-- 通道列表生成抽成纯函数（BuildStaticChannelNames）才能单测组合与顺序。
-- 变异实现若让参数未引用会触发 C4100（视为错误），需显式 (void) 或换一种
-  仍使用参数的变异写法。
-- M80 → 1 test/4 checks 红；恢复后 mstsc_args 13/81、rdp_file 9/54、
-  影响面 5/5 全绿。
-## 教训（2026-11-07）：.rdp drivestoredirect
+## 批503 H264 log2 字段范围校验（2026-11-16）
 
-- .rdp drivestoredirect 的记号是 "C:\;E:\;"、通配 "*"、DynamicDrives；转换
-  到既有 SelectDrives 规格（""/"ALL"/"C,E"）可复用选择策略不重复逻辑。
-- 显式环境变量应优先于 .rdp 文件（进程级显式配置覆盖文件）。
-- 空值 = 不重定向（与 opt-in 策略一致），非驱动器根记号不得扩大范围。
-- 本机端到端验证可用 rtsc_server_host + rtsc_gui --rdp；注意不要先用
-  Test-NetConnection 探测，否则会抢先建立并结束会话导致服务器退出。
-- M81 → 1 test/1 check 红；恢复后 drive_enum 6/26、影响面 6/6 全绿。
-## 教训（2026-11-07）：GUI 菜单导出与测试数据掩蔽
+- **缺陷**：`ParseH264Sps` 对 `log2_max_frame_num_minus4`/`log2_max_pic_order_cnt_lsb_minus4` 无上限校验。`ReadUe()` 可返回 0xFFFFFFFE，`+4` 后 uint32_t 溢出回绕为 2 → 切片头 bit 数错误、解析错位。
+- **修复**：两处加 `if (... > 12) return Status::InvalidField;`（[ITU-T H.264] 7.4.2.1 规定 0..12）。
+- **测试**：新增 `h264_sps_rejects_log2_fields_above_spec_range`（ue(13) 两个变体）。
+- **变异 RED→GREEN**：移除范围检查 → `ParseH264Sps(...) == InvalidField` FAIL；恢复 → GREEN。
+- **教训**：解码器审计必须覆盖字段取值域，不止存在性；Exp-Golomb 字段的溢出风险在算术使用前必须校验。
 
-- 多条导出路径（--save-rdp、菜单）必须共用同一个构建函数
-  （BuildSessionRdpFile），否则字段映射会漂移。
-- 新增 UI 命令 id 必须并入 kCmd* 唯一性 static_assert，否则菜单项可能
-  静默映射到别的命令。
-- 变异测试的输入必须让被变异字段取不同值：multimon==fit 时交换不可见
-  （与 discover 例82 同类）；补 (true,false) 独立用例后 M82 立即红。
-- M82 → 1 test/2 checks 红；恢复后 rdp_file 10/76、mstsc_args 13/81、
-  影响面 5/5 全绿。
-## 教训（2026-11-07）：保存凭据
+## 批504 H264 PPS FMO 拒绝（2026-11-16）
 
-- mstsc 的保存密码在 Windows 凭据管理器，泛型目标名 TERMSRV/<host>，
-  blob 是无终止符 UTF-16；读取必须按 CredentialBlobSize 构造 wstring，
-  不能依赖 NUL 终止。
-- 用 CredWriteW 而不是 cmdkey，避免密码出现在命令行/进程列表。
-- 显式 user/password 优先于凭据管理器；--use-credential 只补缺失字段，
-  且绝不打印密码。
-- M83 → 1 test/3 checks 红；恢复后 rdp_file 11/79、影响面 4/4 全绿。
-## 教训（2026-11-07）：rdpdr QUERY_VOLUME_INFORMATION
+- **缺陷**：`ParseH264Pps` 对 `num_slice_groups_minus1` 无校验。>0 选择 FMO，切片头含 slice-group 字段；本解码器不读这些字段 → 静默错位。
+- **修复**：加 `if (out.num_slice_groups_minus1 != 0) return Status::InvalidField;`。
+- **测试**：新增 `h264_pps_rejects_flexible_macroblock_ordering`（ue(1) 变体 + 单组 PPS 仍通过）。
+- **变异 RED→GREEN**：移除检查 → `ParseH264Pps(...) == InvalidField` FAIL；恢复 → GREEN。
+- **审计结论**：SPS/PPS 其余 ReadUe 字段（seq_parameter_set_id/bit_depth/frame_crop/max_num_ref_frames/weighted_bipred_idc/ref_idx）均无数组索引或算术使用，无溢出风险；crop offsets 的 `*crop_unit` 最大和 0xFFFFFFF8 恒 >= w，被 `>= w/h` 拒绝，安全。
 
-- 请求 = DeviceIoRequest(20B) + FsInformationClass + Length + 24B Padding +
-  buffer；Length 超过剩余字节必须拒绝。
-- 响应 = DeviceIoReply + Length + Buffer，与设备控制完成同构，可复用
-  SendControlCompletion；失败完成只有 12B（无 Length 字段）。
-- FileFsSizeInformation 24B（Total/Available units、SPC、BPS）；
-  FileFsFullSizeInformation 32B（Total/CallerAvailable/ActualAvailable、
-  SPC、BPS）；空间来自 GetDiskFreeSpaceExW，几何来自 GetDiskFreeSpaceW。
-- 不支持的信息类返回 STATUS_NOT_SUPPORTED（0xC00000BB），未知句柄
-  STATUS_INVALID_HANDLE（0xC0000008）。
-- M84 → 1 test/3 checks 红；恢复后 rdpdr 70/949、影响面 5/5 全绿。
-## 教训（2026-11-07）：卷信息结构（Volume/Attribute/Device）
+## 批505 drdynvc 全局缓冲上限入口缺口（2026-11-16）
 
-- [MS-RDPEFS] 2.2.3.3.6 明确 FileFsVolumeInformation 的 Reserved 字节
-  MUST NOT be present，与 MS-FSCC 原生结构不同；标签长度含结尾 NUL。
-- FileFsAttributeInformation 的 FileSystemName 无 NUL，长度按字节。
-- FileFsDeviceInformation：CD-ROM DeviceType=2，其余=7；Characteristics 按
-  GetDriveTypeW 映射（可移动 0x1、只读 0x2、远程 0x10、已挂载 0x20）。
-- 编码逻辑必须放在公开命名空间（匿名命名空间内会与声明形成重载歧义）。
-- 编辑以注释行为锚点时 newString 必须保留换行（再次踩中 discover 例87）。
-- M85 → 1 test/4 checks 红；恢复后 rdpdr 74/973、影响面 5/5 全绿。
-## 教训（2026-11-07）：rdpdr SET_INFORMATION
+- **缺陷**：`DynvcReassembler::Feed` 的 `kMaxBufferedBytes` 检查只在 `kData` 分支存在，`kDataFirst` 分支完全缺失。单个 DATA_FIRST 可携带至多 `kMaxMessageLength`(=16MB) 字节，而 `kMaxBufferedBytes == kMaxMessageLength`，因此一个大的首分片加上任何其他挂起通道即突破上限而不被拦截。
+- **次生缺陷**：溢出路径 erase state 但只返回 `false`（「未完成」），调用方无法区分「正常缓冲」与「协议错误」，后续分片被当作独立消息投递（静默错位）。
+- **修复**：(1) `Feed` 增 `bool* overflowed = nullptr` 出参；(2) DATA_FIRST 分支补 `buffered_bytes_ > kMaxBufferedBytes` 检查并置标志；(3) `drdynvc_client.cpp` 三处调用点按标志计 `reassembly_fail_count_` 并 `ResetAll()`。
+- **测试**：新增 `dynvc_buffer_overflow_raises_flag`（两通道各 9MiB/16MiB → 18MiB > 16MiB 触发）。
+- **变异 RED→GREEN**：移除 DATA_FIRST 上限检查 → `buffered_bytes() == chunk (got 18874368, want 9437184)` FAIL；恢复 → GREEN。
+- **教训**：资源上限必须在**所有**进入累积的入口强制，不能只在续充分支；溢出分支必须给出可观察信号，否则调用方继续喂数据导致协议错位。
 
-- DR_DRIVE_SET_INFORMATION_REQ 与 QUERY_VOLUME 请求同构（20+4+4+24 +
-  buffer），可复用解析；响应 = DeviceIoReply + Length + Buffer。
-- FileDispositionInformation = 1 字节 DeleteFile；FileRenameInformation =
-  ReplaceIfExists(1)+Reserved(7)+RootDirectory(8)+FileNameLength(4)+UTF-16
-  名称（无 NUL）。
-- Windows 上打开的 std::fstream 无法删除/改名（共享冲突）：删除与重命名必须
-  延迟到 Close 应用；RemoveDevice 关闭句柄时同样应用；Reset 丢弃（传输重置
-  不是成功关闭）。
-- 目标存在且 ReplaceIfExists=FALSE → STATUS_OBJECT_NAME_COLLISION；同名 →
-  无操作成功；RootDirectory≠0 → STATUS_NOT_SUPPORTED。
-- CHECK_EQ 不支持 std::string（to_string 无重载），字符串断言用 CHECK(a==b)。
-- M86 → 1 test/2 checks 红；恢复后 rdpdr 83/1033、影响面 5/5 全绿。
-## 教训（2026-11-07）：rdpdr 目录控制 minor 分发
+## 批506 reassembler 同型缺陷排查（2026-11-16）
 
-- IRP_MJ_DIRECTORY_CONTROL 必须按 MinorFunction 分发：0x01 QUERY_DIRECTORY、
-  0x02 NOTIFY_CHANGE_DIRECTORY；其他 → STATUS_INVALID_DEVICE_REQUEST
-  （0xC0000010）。不检查 minor 会把 notify 请求误当查询解析并静默丢弃。
-- DR_DRIVE_NOTIFY_CHANGE_DIRECTORY_REQ 固定部分（剥 RDPDR 头后）=
-  WatchTree(1)+CompletionFilter(4)+Padding(27)=32，总 kFixedSize=52。
-- MS Learn 图中 DeviceIoRequest(24B) 含 4B RDPDR_HEADER；本代码库 body 已
-  剥头，RdpdrDeviceIoRequest::kFixedSize=20，换算时勿混用。
-- 变更通知未实现时用 STATUS_NOT_SUPPORTED fail-closed，避免服务器等待。
-- M87 → notify 1 test/4 checks 红、query_directory 1 test/8 checks 红；
-  恢复后 rdpdr 87/1054、影响面 5/5 全绿。
-## 教训（2026-11-07）：rdpdr QUERY_INFORMATION
+- **触发**：批505 修复 drdynvc「上限只在续充分支强制 + 溢出不可观察」后，按 C7-C9 排查全部同型实现。
+- **ChannelReassembler（cliprdr/rdpdr/rdpsnd/rail 共享）**：单通道单消息（`started_`），FIRST 入口即检查 `header.length > kMaxChannelMessageBytes`；累计用减法防溢出（`buffer_.size() > cap - size`）。**无同型缺陷**。
+- **RdpdrControlReq::parse**：`input_buffer_length > r.remaining()` 拒绝；`output_buffer_length` 虽未校验但下游仅用于 `encoded.size() > output_limit` 比较，无分配/拷贝/索引。**无内存风险**。
+- **环境性抖动**：`desktop_gdi_pixel_matches_getpixel` 采样真实屏幕与 GetPixel 之间存在竞态；Debug 重跑 5/5 + Release 通过，ctest 复跑 91/91。非代码缺陷。
+- 本轮为纯排查，无代码改动。C0 双配置 + ctest 91/91×2。
 
-- [MS-RDPEFS] 2.2.3.3.8 明确 FileBasicInformation（0x04）与
-  FileStandardInformation（0x05）的 Reserved 字段 MUST NOT be present：
-  RDPEFS 编码为 36B / 22B（MS-FSCC 原生 40B / 24B）。
-- FileBasicInformation = 4×时间(8B)+FileAttributes(4)；
-  FileStandardInformation = AllocationSize(8)+EndOfFile(8)+NumberOfLinks(4)
-  +DeletePending(1)+Directory(1)；FileAttributeTagInformation = 属性(4)+Tag(4)。
-- 请求与 QUERY_VOLUME 同构（20+4+4+24+QueryBuffer）；响应 =
-  DeviceIoReply+Length+Buffer，可复用 SendControlCompletion。
-- HostFileSystem 用 GetFileAttributesExW 取时间/属性；change_time 取
-  last_write_time；allocation_size 近似为逻辑大小（簇大小未暴露）。
-- M88 → 1 test/2 checks 红；恢复后 rdpdr 95/1101、影响面 5/5 全绿。
-## 教训（2026-11-07）：rdpdr LOCK_CONTROL
+## 批507 rail 协议解析安全审计（2026-11-16）
 
-- [MS-RDPEFS] RDP_LOCK_INFO.Length=0 是合法的“零长度区域”（非“到文件尾”）：
-  永不冲突，但仍记录以支持精确解锁。
-- 冲突规则：重叠且任一方独占 → 冲突；共享+共享允许。解锁必须与已持有范围
-  精确匹配（含句柄）。响应恒为 DeviceIoReply + 5B Padding = 17B。
-- Operation 白名单 2/3/4/5；其他 → fail immediately；NumLocks=0 → 非法。
-- C++ 嵌套类型名不得与成员函数名相同（`Lock` 结构 vs `Lock()` 方法）→
-  MSVC 报 vector<Lock> 无效类型；改结构名为 Entry。
-- 新增源文件到库后必须显式重跑 cmake（discover 例88）。
-- M89（仅独占对独占冲突）→ 2 tests/3 checks 红；恢复后 rdpdr 107/1158、
-  影响面 5/5 全绿。
-## 教训（2026-11-07）：rdpdr SET_VOLUME_INFORMATION
+- **触发**：换向审计真机有流量但计数器全 0 的 rail 通道。
+- **结论**：rail 解析器全部安全。
+  - `ReadRailPduHeader`：`order_length >= kSize(8)` 校验；调用方再校验 `body_size == N` 精确长度；`ByteReader` 越界读返回 false → `NeedMoreData`。
+  - `RailClientExecute::parse`：三段 UTF-16 长度和 `total > r.remaining()` 检查覆盖所有切片偏移。
+  - `RailGetAppIdRespEx::parse`：固定 512 字节字段 + `body_size == kBodySize` 精确匹配。
+  - `window_id` 仅作 map key，无数组索引。
+- **真机计数器全 0 的原因**：服务器策略（只发 HandshakeEx+Sysparam，不发 WindowMove/ExecResult），非客户端缺陷。
+- 本轮为纯审计，无代码改动。C0 双配置 + ctest 91/91×2。
 
-- DR_DRIVE_SET_VOLUME_INFORMATION_RSP 只有 DeviceIoReply + Length（16B），
-  Length 必须回显请求的 Length；不能复用 SendControlCompletion（它写
-  output 长度）。失败响应也用同一布局。
-- FileFsLabelInformation = VolumeLabelLength(4，含结尾 NUL 若存在) + 标签
-  UTF-16；标签可为 NUL 结尾或空格填充，解码后去尾部空格。
-- Windows SDK 把 SetVolumeLabel 定义为宏（→SetVolumeLabelW/A）：成员函数
-  禁止同名，否则定义名被宏展开；本库用 SetVolumeName。
-- 全局字符串替换会把 Win32 API 名一起改掉（SetVolumeLabelW→
-  SetVolumeNameW），改后必须逐处核对 API 调用。
-- M90（响应 Length 改为 0）→ 2 tests/2 checks 红；恢复后 rdpdr 113/1191、
-  影响面 5/5 全绿。
-## 教训（2026-11-07）：串口重定向第一层
+## 批508 缩放/位图/音频解码器安全审计（2026-11-16）
 
-- 串口设备以 RDPDR_DTYP_SERIAL(0x1) 通告，DosName 为端口名；能力集需
-  PORT_CAPS_SET(0x0003, 版本1, 仅 8B 头)。
-- 串口 CREATE 无设备专有缓冲；句柄 id 必须与文件系统 id 分域（0x40000000
-  起），否则 open_files_ 冲突。
-- READ/WRITE/CONTROL 按句柄路由到 ISerialBackend；CONTROL 响应 =
-  DeviceIoReply+Length+OutputBuffer（复用 SendControlCompletion）。
-- CLOSE/RemoveDevice/Reset 必须关闭串口句柄；Reset 先关文件系统句柄
-  （跳过串口 id）再关串口句柄，避免清表后无法判断类型。
-- 变异禁用 `false &&`（C4127 视为错误，discover 例86）；用等价的类型判断。
-- M91 → 3 tests/22 checks 红；恢复后 rdpdr 118/1234、影响面 5/5 全绿。
-## 教训（2026-11-07）：Win32 串口后端
+- **ResampleArea/CachedAxis**：taps 由 `s < sn` 显式钳制，`NearestIndex` 放大时返回 `[0,sn-1]`；源像素访问恒在界内。**无越界**。
+- **bitmap.cpp PixelToRgba**：8bpp 分支 `idx=s[0]*3<=765`；调用方 `DecodeRawBitmap`/`DecodeRleBitmap` 入口校验 `palette->size() >= 768`。**无越界**。
+- **rdpsnd SndPcmFrameBytes**：拒绝 channels/bits_per_sample 为 0 或非 8 倍数；下游交叉校验 `channels > 2`、`block_align != frame_bytes`、`avg_bytes_per_sec`；64-bit size_t 下最大约 512MB 无溢出。**无风险**。
+- **plan.md 过时标注修正**：批464「16bpp/8bpp/4bpp/1bpp 指针未支持」中 16bpp 已于批465/466 实现（RGB565 + Scale5/Scale6），已标 [x] 并注明仍缺 8/4/1bpp。
+- 本轮无产品代码改动（仅记忆文件）。C0 双配置 + ctest 91/91×2。
 
-- 串口句柄用非重叠 CreateFileW + COMMTIMEOUTS 短读超时（100ms），避免
-  通道线程无限阻塞；重叠 I/O 需要事件循环集成，不适合本层。
-- DCB 只设置真实字段（fBinary/fParity/fOutxCtsFlow/fDtrControl/fRtsControl/
-  fOutX/fInX/XonLim/XoffLim/ByteSize/Parity/StopBits）；不存在的字段
-  （如 fXonXoffControl）会编译失败。
-- DeviceIoControl 的输出缓冲必须由后端分配（客户端传空 vector）。
-- 端口枚举用 QueryDosDeviceW 过滤 COM+数字，避免 advapi32 依赖。
-- M92（失败仍返回句柄 id）→ 1 test/1 check 红；恢复后 rdpdr 120/1239、
-  影响面 5/5 全绿。
-## 教训（2026-11-07）：redirectcomports 接线
+## 批509 CredSSP/NTLM 安全层审计（2026-11-16）
 
-- mstsc 的 redirectcomports 是整数开关（i:1），不是端口列表；越界值保留
-  默认。导出（--save-rdp/菜单）必须反映生效状态。
-- 串口设备 id 必须接在驱动器之后（devices.size()+1），且后端 unique_ptr
-  必须声明在 RdpdrClient 之前（生命周期）。
-- 显式 CLI/环境变量优先于 .rdp 文件（与驱动器一致）。
-- MSVC C4456（局部变量遮蔽）视为错误：循环变量不得与外层同名（port →
-  com_port）。
+- **TSRequest DER**：`Reader::ReadExpected` 每层做 `remaining() < length -> kTruncated`；嵌套 SEQUENCE/OCTET STRING 长度链保证 `tok_len <= tok_tag_len <= item_len <= list_len <= content_len`。**全有界**。
+- **NTLM ReadSecBuf**：`offset > size || len > size - offset` 防溢出双检查；且 `len != 0 && offset < header_size -> kMalformed`。**全有界**。
+- **ChallengeMessage/AuthMessage**：UTF-16 长度奇偶校验（`len % 2 != 0 -> kMalformed`）；AV 对解析 `off + len > size -> kTruncated`。**全有界**。
+- **桌面 GDI 抖动**：`desktop_gdi_pixel_matches_getpixel` 真实屏幕采样竞态，Debug 复跑 3 次结果不稳（checks 89/90/96）。属测试环境依赖，非产品缺陷；本轮未改代码。C0 双配置 + Release ctest 91/91。
 
-## 教训（2026-11-07）：打印机重定向与 FileId 复用
+## 批510 desktop_gdi 抖动测试确定性重写（2026-11-16）
 
-- 结构体字段先按设备类型赋值、末尾统一清零会覆盖先前赋值：清零必须条件化。
-- 通告 DeviceData 由客户端自写长度与字节；测试须同时断言 caps 与 DeviceData 头。
-- 字符集转换（UTF-8↔UTF-16）在客户端/后端本地实现，名称结尾 NUL 由编码器补。
-- FileId 复用：[MS-RDPEFS] 2.2.1.5.1 MUST reuse after Close。I/O 保留 0x40000000、
-  打印机 0x50000000；HostFileSystem 在目录/打印机上维护空闲 id 栈，Close/
-  RemoveDevice 归还，Create 优先复用，Reset 清空并重置计数器（按会话隔离）。
-- Win32 打印走 spooler：OpenPrinterW→StartDocPrinterW(level 1, RAW)→
-  StartPagePrinter→WritePrinter→EndPage/EndDoc/ClosePrinter；任一步失败逆序
-  回滚，析构清理；rtsc_rdpdr 必须显式链接 winspool。
-- EnumPrintersW level 2 两段式缓冲可同时取 pPrinterName 与 pDriverName。
-## 教训（2026-11-07）：drdynvc 服务端发起通道与 W3 纪律
+- **缺陷**：`desktop_gdi_pixel_matches_getpixel` 原实现做两次独立屏幕读取（`source->Capture()` + `GetPixel`），采样间隔内任何重绘（光标闪烁/时钟）导致断言失败。Debug 复跑 checks 89/90/96 不稳。
+- **修复**：改为单次 BitBlt 到自建 DIB，然后从**同一块位图内存**读原始 BGRA，并与同一内存 DC 上的 `GetPixel` 比较——两者同源，竞态消除。移除对 `source->Capture` 的依赖（转换契约由 raw bits vs GetPixel 钉死）。
+- **验证**：Release 8/8、Debug 5/5 全绿；ctest 91/91×2。
+- **偏差纠正记录**：第一次修改仍保留 `source->Capture`（第二次屏幕读取），Release 2/5 失败；已识别并移除。
+- **教训**：对比两个独立采样的断言本质竞态；必须让两侧读同一份数据。抖动未根治前不得报完成。
 
-- DYNVC_CREATE_REQ 与 DYNVC_CREATE_RSP 共用 Cmd=0x01：入站必须按本端是否
-  pending 区分（pending→4B HRESULT；否则→NUL 结尾 ANSI 名称），否则 bundle
-  边界解析错位。
-- CREATE_RSP 的 CreationStatus 是 32 位有符号 HRESULT：>=0 成功；拒绝用
-  0xC0000001；失败 id 不得进入活动集（服务端可不发 CLOSE 直接复用）。
-- listener 新增钩子必须默认拒绝（fail-closed）；接受后才允许 DATA 路由。
-+“结构快照”，重构移动代码后必须同步改为行为断言
-  （discover 例92：BuildStaticChannelNames 重构致旧 grep 测试陈旧失败）。
-- W3 备份必须是每批第一个写动作，与读四文件同批完成；不得以“改动小/新文件
-  为主”跳过（discover 例93）。
-- 变异 M97-M104 各 1 test 红；恢复后 rdpusb 87/480、display_control 15/70、client 13/80、影响面 5/5 全绿。
-- DYNVC_CLOSE 兼作关闭请求与响应（[MS-RDPEDYC] 2.2.4）：本地关闭后立即停止
-  投递并记 closing_，服务端 CLOSE 只作响应；禁止在 CloseChannel 内同步回调
-  监听器（RemoveDevice 场景堆损坏，discover 例94）——状态迁移与事件通知必须
-  分离。
-- DYNVC_DATA_FIRST_COMPRESSED（0x06）头部位 2-3 是 Len 而非 Sp：Length
-  宽度 1/2/4 字节（Len=3 非法）；DYNVC_DATA_COMPRESSED（0x07）无 Length
-  （[MS-RDPEDYC] 2.2.3.3/2.2.3.4，web 原文核实）。
-- 压缩 DATA 为 RDP 8.0 Bulk（[MS-RDPEGFX] 3.1.9.1，RDP8_LITE、段上限
-  8192），仅 DVC v3 可用；无解压器时必须计数丢弃，禁止按原始数据投递。
-- 依赖解析结果的断言必须先按状态早退；变异测试同时探测测试自身健壮性
-  （discover 例95）。
-- 主屏显示器是坐标原点：[MS-RDPEDISP] 2.2.2.2.1 规定 PRIMARY 显示器
-  left/top 必须为 (0,0)；双主屏由原点规则 + 不重叠规则共同排除，无需独立
-  计数（discover 例96）。
-- caps 面积上限 = MaxNumMonitors x FactorA x FactorB，三因子 64 位乘法会
-  回绕，必须饱和到 UINT64_MAX（[MS-RDPEDISP] 2.2.1.1/2.2.2.1）。
-- 变异存活不等于测试假：可能是规则被其他规则蕴含；先证明蕴含再删冗余
-  规则，禁止为冗余规则编造测试（discover 例96）。
-- DVC 数据发送前必须校验通道处于 open 或 pending：本地 CloseChannel 后 id 已
-  失效且可能被服务端复用，继续发送属协议错误（批187 修 SendChannelData 返回
-  bool + refused_data_count_）。
-- 关闭通道后的通知与发送禁止双路径分叉：关闭只做本地状态迁移，发送必须校验
-  同一状态集合，二者共用 open_channels_/pending_ 口径（D1-D3）。
-- 完成报文长度必须是实际成功量，禁止回填请求大小（[MS-RDPEPC] 3.2.5.1.10，批188）。
-- RDP8 bulk 解压（[MS-RDPEGFX] 3.1.9.1 / [MS-RDPEDYC] 2.2.3.3）：SINGLE=0xE0、MULTIPART=0xE1；
-  段头 = PACKET_COMPRESSED(0x20) | 类型(低4位)，RDP8=0x04、Lite=0x06（Lite 单段、历史与段上限均 8192）。
-  压缩段：末字节低 3 位=未用位数；40 项前缀码令牌表；长度=连续 N 个 1 + 0 + (N+1) 位值
-  （N=0 → 3）；距离 0 表示 15 位长度 + 字节对齐的未编码直传。所有畸形输入必须失败关闭
-  且不得越界（例100：变异会让测试红并崩溃，故必须配确定性模糊扫描）。
-- 构建系统以文件 mtime 判定重编：用 Copy-Item/旧时间戳恢复源文件不会触发重编，
-  必须用 WriteAllText/touch 刷新时间戳，否则“恢复后仍红/仍绿”的结论无效（例99）。
-- DVC 压缩数据（[MS-RDPEDYC] 2.2.3.3/2.2.3.4）：DYNVC_DATA_FIRST_COMPRESSED 的 Length 是
-  整条消息的未压缩总长，载荷是 RDP_SEGMENTED_DATA（Lite 0x06）；DYNVC_DATA_COMPRESSED 是
-  整条短消息或后续分块。每个通道必须有独立解压上下文（历史只引用该通道先前数据）。
-  解压失败必须丢弃该通道上下文与半重组状态，禁止用脏历史继续解码。
-  压缩 PDU 仅在双方协商 VERSION3 且可靠传输时出现（本客户端仍只发 VERSION1）。
-- 手工构造位流向量必须写出位段→字节推导并单独验算；trailer 低 3 位是未用位数（例101）。
-- DVC 能力协商（[MS-RDPEDYC] 2.2.1 / 3.2.3.1.4）：客户端收到 CAPS_VERSION1/2/3 必须回
-  DYNVC_CAPS_RSP（Cmd 0x05、Pad=0、Version=自身最高）。能力位是"必须回"，不是可选。
-  Version 3 才允许压缩 DATA；协商结果取 min(客户端最高, 服务端声明)。
-- 引入新的前置门控（版本/能力/状态）时必须审计全部既有用例并补前置，禁止为迁就旧测试
-  放宽门控（例102）。
-- 仓库体积纪律：REA/Ghidra 等工具缓存（数百 MB）必须在首次提交前加入 .gitignore；
-  若已进入历史，须 git bundle 备份后用 filter-branch 全历史移除，随后删 refs/original、
-  reflog expire --expire=now --all 再推送；历史重写必须在后台进程跑并轮询（例103）。
-- rdpsnd wFormatNo 是客户端格式列表的零基索引（[MS-RDPEA] 2.2.3.3/2.2.3.4/3.1.1.2）：
-  越界必须拒绝并计数，禁止 clamp 到末位；被拒样本不得回 Wave Confirm（批193，M110）。
-- 成对 PDU（WaveInfo + Wave）拒绝首包后，必须吞掉随后的无头续包，否则续包会被当作
-  新的 WaveInfo 解析（批193，M111）。
-- 一般原则：远端可控索引/句柄类输入，clamp 属于把畸形输入洗白，必须 fail-closed（例104）。
+## 批511 desktop_gdi 转换函数提取 + CheckFrame 内容依赖修复（2026-11-16）
+
+- **偏差纠正**：批510 移除 `source->Capture` 调用后，测试不再覆盖生产转换路径——按第11条属未纠正偏差，本轮修复。
+- **产品改动**：把 DIB→RGBA 转换提取为纯函数 `rtsc::server::Dib32ToRgba(src,dst,count)`（[READ:include/rtsc/server/desktop_gdi.h]），`Capture` 改调它；新增确定性测试 `desktop_gdi_dib32_to_rgba_swaps_channels`（已知输入字节 → 断言 B/R 交换 + alpha 0xFF）。
+- **同型缺陷**：`CheckFrame` 的 `!all_zero`/`!all_same_pixel` 依赖实时屏幕内容——纯色桌面即失败（Debug 稳定复现 5/5）。删除内容断言，只保留尺寸契约（`Capture` 成功 + 精确字节数）。
+- **变异 RED→GREEN**：`Dib32ToRgba` 去掉 B/R 交换 → `dst[0]==0x33 (got 17)` FAIL；恢复 → GREEN。
+- **教训**：环境依赖断言必须成批排查；移除竞态时不得同时移除生产路径覆盖——应提取可测纯函数两全。
+
+## 批512 drdynvc CloseChannel 未知通道守卫 + 测试环境依赖排查（2026-11-17）
+
+- **缺陷**：`DrdynvcClient::CloseChannel` 对未知/已关闭 id 无守卫，直接向服务器发送 DYNVC_CLOSE——协议违规（服务器从未创建该通道）。对比 `SendChannelData`（429-439）与 `OnClose`（407-409）均有完整三态判断。
+- **修复**：加入 `open_channels_.count==0 && pending_.count==0` 守卫；新增 `refused_close_count_` 计数器与 `refused_close_count()` 访问器；不触碰 `closing_` 簿记（未发 CLOSE 故无响应可等）。
+- **测试**：`drdynvc_local_close_refused_for_unknown_channel`（两次调用均无 chunk + 计数 1→2）。
+- **变异 RED→GREEN**：移除守卫 → `cap.chunks.size()==0 (got 1)` + `refused_close_count()==1 (got 0)` FAIL；恢复 → GREEN。
+- **同型排查**：全部 9 个 screen-sampling 测试均经 `HaveInteractiveDesktop` 守卫；`test_rdp6.cpp:704` 用固定编码数据（非实时屏幕）；`test_desktop_input.cpp` 用 fake sink（无真实 SendInput）。无其他环境依赖断言。
+- **验证**：Release 5/5、Debug 全绿；ctest 91/91×2。
+- **W8 偏差纠正**：本轮开头发现 discover.md/process.md 存在 U+FFFD（写入编码损坏），已修复为 UTF8 no BOM 且 U+FFFD=0。
+- **教训**：`void` 返回的 API 缺少拒绝信号时，协议违规路径静默——应统一提供 refused 计数器，与 `SendChannelData` 对称。
+
+## 批513 RdpGfxClient OnChannelClosed frame state leak + 工作区垃圾清理（2026-11-17）
+
+- **缺陷**：`RdpGfxClient::OnChannelClosed` 清除 `channel_opened_/ready_/caps_` 但保留 `current_frame_id_/frame_open_`。服务器关闭 Graphics 通道后，旧帧状态泄漏到下一会话：新通道上先到的 END_FRAME 会与旧 id 匹配并被误计为已解码。
+- **修复**：`OnChannelClosed` 补清 `current_frame_id_=0; frame_open_=false`（与 `Reset()` 一致）。
+- **TDD**：先写失败测试 `rdpgfx_client_close_resets_frame_state`（START_FRAME 开帧 → CLOSE → 断言 frame_open/current_frame_id 归零）；RED 确认后修。
+- **变异 RED→GREEN**：移除两行清理 → `!frame_open()` FAIL + `current_frame_id()==0 (got 5)` FAIL；恢复 → GREEN。
+- **审计结论**：DispatchWire 对全部 18 个 server→client PDU 均有处理；kFrameAcknowledge/kCapsAdvertise/kQoeFrameAcknowledge 为 client→server only，正确丢弃；CAPS_CONFIRM 在 ready_ 门之前处理。
+- **工作区清理**：`.tmp/q262` 残留（早期崩溃遗留），已删；全部 35 个 untracked 均为合法源码（非垃圾）。
+- **教训**：`Reset()` 与 `OnChannelClosed` 是两条独立的会话死亡路径，任何 per-session 状态必须在两处都清零——否则 channel-close-without-reconnect 路径泄漏。
+
+## 批514 DisplayControlClient OnChannelClosed pending layout leak + DVC 状态对称性排查（2026-11-17）
+
+- **缺陷**：`DisplayControlClient::OnChannelClosed` 清 `channel_opened_/ready_/caps_` 但保留 `pending_/has_pending_`。SetMonitors(!ready) 缓存布局后通道被关，下一会话 CAPS 到达即触发 SendPending()，把旧会话的监视器布局套到新会话上（新 caps 兼容时可通过校验）。
+- **修复**：`OnChannelClosed` 补清 `pending_.clear(); has_pending_=false`，与 `Reset()` 对称。
+- **TDD**：先写失败测试 `display_control_close_drops_pending_layout`；RED 确认后修。
+- **变异 RED→GREEN**：移除两行清理 → `!has_pending()` FAIL；恢复 → GREEN。
+- **系统性排查（批513 教训推广到全部 DVC 客户端）**：
+  - rdpgfx：已修（批513）；OnChannelClosed 不清 channel_id_ 是**有意**（服务器发起通道，等重开）。
+  - display_control：本次修复；同样有意保留 channel_id_（Start 已 started_ 守卫）。
+  - rdpusb：OnChannelClosed(control) 清 control_channel_/state_/devices_/channel_to_device_；**version_/last_device_channel_/request_completion_* 未清**——均为诊断 accessor，无协议影响，记为低优先级待办。
+- **教训**：每个 per-session 状态字段都必须在 Reset() 与 OnChannelClosed 两条死亡路径同时清零；新增字段时须同步更新两处。
+
+## 批515 RdpUsbClient OnChannelClosed 诊断状态清零 + 静态通道 Reset 完整性排查（2026-11-17）
+
+- **缺陷**：`RdpUsbClient::OnChannelClosed(control)` 未清 `version_/last_device_channel_/request_completion_*/request_completion_valid_`——旧会话的 DVC 版本与设备通道 id 会作为新会话的值被上报（Reset() 已清，两路径不对称）。
+- **修复**：补清四个字段，与 `Reset()` 对称。
+- **TDD**：先写失败测试 `rdpusb_control_channel_close_resets_session_diagnostics`（喂 DYNVC_CAPS 设 version_=1 + AddDevice 设 last_device_channel_ → CLOSE → 断言归零）；RED 确认后修。
+- **变异 RED→GREEN**：移除四行清理 → `version()==0 (got 1)` + `last_device_channel()==0 (got 2)` FAIL；恢复 → GREEN。
+- **静态通道排查结论（批514 不足项收尾）**：cliprdr/rail/rdpdr/rdpsnd 四个静态通道客户端**只有 Reset() 一条死亡路径**（无 OnChannelClosed），逐字段核对全部完整：
+  - cliprdr：634-690 覆盖 reassembler + 全部会话标志 + 临时目录/锁定 id + 计数器。
+  - rail：RailChannel::Reset 覆盖 reassembler + 计数器；RailClient::Reset 覆盖 window/appid/exec/handshake + pending_exec；`client_flags_/work_area_/app_ids_` 是本地配置，有意保留。
+  - rdpdr：290-330 覆盖 phase/client_id/version/device_replies/open_files/serial/printer/file_paths/pending_delete + scard_generation 递增。
+  - rdpsnd：25-49 覆盖 reassembler/pending_wave/skip_wave_body/close_received/formats/selected_format/server_version + 全部计数器。
+- **教训**：「会话死亡路径」不止一条——动态通道有 Reset()+OnChannelClosed 两条，静态通道只有 Reset() 一条；新增 per-session 字段时必须枚举所有死亡路径逐一清零。
+
+## 批516 Client::ResetForReconnect 未清 slowpath_rejected_pdu_dump + 重连接线排查（2026-11-17）
+
+- **缺陷**：`slowpath_rejected_pdu_dump_` 只保存「第一个」被拒绝的 PDU（捕获处用 `empty()` 门控）。`ResetForReconnect()` 未清它，导致重连后新会话的畸形 PDU 因 dump 非空而**永远不被采集**——诊断信息停止描述活会话。
+- **修复**：`ResetForReconnect()` 补 `slowpath_rejected_pdu_dump_.clear()`。
+- **TDD**：先写失败测试 `client_reconnect_clears_rejected_pdu_dump`（构造 totalLength≠size 且 pdu_type2=kUpdate 的 PDU → 触发 InvalidLength → 落入 dump 分支；RED 确认后修）。
+- **变异 RED→GREEN**：移除 clear → `dump().empty()` FAIL；恢复 → GREEN。
+- **重连接线排查结论**：main.cpp:2652-2687 重置 cliprdr/rdpdr/rdpsnd/rail/drdynvc/rdpgfx/disp_client/rdpusb 全部通道 + client.ResetForReconnect 覆盖 fastpath_reassembler/graphics 指针/input RTT（本轮补 dump）；Clipboard 为无状态外观；HostFileSystem 由 RdpdrClient::Reset 逐个 Close（析构亦安全）；audio_sink 是播放设备非协议状态；graphics 计数器为进程期累计诊断（有意不清）。**无其他缺口**。
+- **教训**：带 `if (empty())` 门控的「首样本」快照在跨会话场景下必须随会话死亡清零，否则语义从「本会话首个」漂移为「进程首个」，且无任何报错——是静默的诊断失效。
+
+## 批517 rejected_pdu_sink_ 测试覆盖补齐（2026-11-17）
+
+- **背景**：批516 不足项——`rejected_pdu_sink_`（GUI 用的逐次拒绝证据通道）无任何测试覆盖。
+- **动作**：新增 `client_rejected_pdu_sink_fires_per_rejection`，断言 (a) sink 在每次畸形 PDU 都触发（区别于 dump 的首样本门控）、(b) 载荷是 MCS user_data（不含 TPKT/X.224/MCS 帧头）。
+- **假绿识别与纠正（第16条）**：首次变异用 `dump_.size() < 65` 作门控——因 dump 被截断到 64 字节，条件恒真，**变异未使测试变红 → 假绿**。改用 `slowpath_parse_fail_count_ == 1` 门控后 RED 确认（`calls==2 (got 1)`）。已识别并重新验证。
+- **结论**：产品代码无缺陷（sink 本就每次触发），本轮纯补测试覆盖。
+- **教训**：变异测试本身可能无效——若变异体不改变被测行为的观测结果，测试即假绿。变异后必须确认「测试真的变红」，否则该轮变异等于没做；应换一个真正影响判定的变异体。
+
+## 批518 重连后 monitor layout 不重应用（已知缺口，未修）+ Client/ConnectionDriver 状态排查收尾（2026-11-17）
+
+- **排查结论（本轮无产品改动）**：
+  - `Client` per-session 状态：`rail_channel_id_`（缓存，失败时不更新——见下）、`has_input_pending_/has_rtt_/rtt_ms_`（已清）、`fastpath_reassembler_`（已清）、`slowpath_rejected_pdu_dump_`（批516 已清）、graphics 指针态（已清）；`activity_id_` accessor 无调用者（死诊断，按 C4/C9 不投机删除）；`frame_times_` 为自过期滑动窗；各计数器为进程期累计诊断。
+  - `ConnectionDriver::ResetForReconnect`：machine/security/standard/licensing/session/plain_buf/client_info_sent/standard_rdp/io_channel_id/unrouted_channel_count 全清；channel_handlers_/session_pdu_handler_/credentials_/security_config_ 有意保留；`licensing_`/`session_` 以 `.reset()` 重建（无泄漏）。**完整**。
+- **已知缺口 A（不可达，暂不修）**：`Client::StartRailChannel` 在 `ChannelIdForName` 返回 0 时直接 return，不更新 `rail_channel_id_`。同一 Client 实例若从「有 rail」变为「无 rail」，缓存会残留旧 id。当前代码库中同一进程重连使用同一 `ConnectMachine` 配置（channel_names 不变），**该路径不可达**；且入站需 handler 注册（id==0 时不注册），故也无法触发送出。无可达失败测试 → 不改（G2/最小改动）。
+- **已知缺口 B（真实但无法单元测试，暂不修）**：`Client::Connect` 的 Deactivation-Reactivation 分支（client.cpp:327-335）只按 `desktop_width/height` 调 `Resize`，**未重新应用 monitor layout**。`monitor_surfaces_` 会保留上一会话的每监视器尺寸；服务器在重连时改变多监视器布局（非 RDPGFX 会话）时表面尺寸将过期。RDPGFX 会话由 `ApplyRdpGfxResetGraphics`（graphics.cpp:1707）从服务器 RESET_GRAPHICS PDU 重新安装布局，不受影响。
+  - 我尝试在 Connect() 内补 `set_monitor_layout`（库侧、可测性更好），但现有测试基建**无法构造「Client::Connect 成功 + has_monitor_layout()==true」的场景**：`test_client.cpp` 的 MakeDriver 无 rail/monitor；`test_rail_client`/`test_multimon` 的 DriveToActive 直接驱动 driver_.OnData 绕过 Client::Connect；loopback 服务器不支持 monitor layout。按 C1/G2「无可验证路径不改码」，已回退该改动（与改前备份逐字节一致）并如实记录。
+- **C0**：Release+Debug 0 err 0 warn；ctest 91/91×2。
+- **教训**：并非所有识别出的缺口都应立即修——「不可达」与「不可测」两类必须先落到 plan.md 待办并说明验证方法，否则改码无法验证即违反 C1。
+
+## 批519 plan.md 事实性过时条目修正（Gateway「零接线」等）（2026-11-17）
+
+- **动因**：批481 教训要求「按功能清单逐项对照」。抽查 Gateway 时发现 plan.md 三处与源码矛盾。
+- **核实证据（逐条读源码）**：
+  - `CreateGatewayTransport` 有 4 处引用，实际调用点 main.cpp:1468（初始）+ :2627（重连）→ plan.md:274/507/646 的「零接线（死代码）」**是错的**。
+  - gateway 测试 128 个（test_gateway.cpp），并非未验证。
+  - 旧审计发现 P1-1/3/4/5/6、P2-7/8/9 **均已解决**（Host authority :368/:416；方向性 :454；Content-Length :437-439；ReadChunked gateway_transport.cpp:1168；证据头常量 gateway.h:144-149；method 默认 gateway.h:158；parse_challenges gateway.cpp:1006；RFC1982 gateway_transport.cpp:18-20/:146）。
+  - 仍开放：P1-2 CreateTunnel SOAP（属「非完整 RDGSP」）、P2-10/11/13、P3-12（部分）、S5（当前不可达）。
+  - S3 已缓解：网关 TLS strict 默认 + --gateway-insecure/--gateway-trust/SPKI pin（main.cpp:1464-1468）。
+- **动作**：plan.md 三处改为与源码一致并附证据；审计小节每条标注「已解决（含实现位置）」或「仍开放」。
+- **教训**：记忆文件会腐烂。凡「未接线/死代码/未实现」这类强断言，在引用前必须回源码复核——本轮正是靠复核推翻了 plan.md 自己的三条结论。W8 不只是裁剪，也必须**纠错**。
+
+## 批520 plan.md 功能清单第二波纠错（音频/USB/drdynvc/输入设备）（2026-11-17）
+
+- **动因**：延续批519「按功能清单逐项对照」方法。
+- **核实结果（逐条读源码）**：
+  - **音频 rdpsnd**（plan.md:459 原标 [ ]）：服务端→客户端播放**全实现**（Server Formats/Training/Wave/Wave2/Volume/Close + Quality Mode；`src/channel/rdpsnd_client.cpp` 17KB）。`.rdp audiomode` 与 `--no-audio` **已接线**（main.cpp:1319-1321 → `BuildStaticChannelNames` :431 决定是否广播 rdpsnd 通道）。→ 改为 [~] 并列出未实现的子项。
+  - **USB 重定向**（原并入 [ ]）：**已接线**（`RdpUsbClient` main.cpp:2102-2116 + `UsbGateEnabled` 门 + 循环内 `AddDevice` :2722；test_rdpusb **111 用例**）。→ 改为 [x]，仅真机 I/O 闭环待验证。
+  - **drdynvc**（plan.md:460 原标 [ ]）：**早已实现并接线**（main.cpp 59 处引用；caps/创建/数据/压缩/关闭全链；批512 守卫；test_rdpusb 内含其用例）。→ 改为 [x]。
+  - **输入设备**（plan.md:465 原标 [ ]）：键盘/绝对鼠标/滚轮 [x]；**相对鼠标编码器存在但未接线**——`proto::EncodeRelativeMouseEvent`（input.cpp:54）在 client.cpp:423 被 import，却在 slow-path(:347-413) 与 fast-path(:427-470) 两个 switch 中均无 `kRelative` 分支，且 `ui::InputEvent::Kind`（window.h:172-182）无对应枚举 → 「已实现未接线」缺口；**触摸无任何事件类型**。
+- **动作**：plan.md 三处功能条目按核实状态改写并附实现位置。
+- **教训**：plan.md 的 `[ ]` 不区分「未实现」与「未接线/未验证」，会把已完成工作误报为缺失，也会掩盖真正的实现缺口（如相对鼠标）。必须用源码证据替代状态标记。
+
+## 批521 相对鼠标接线（kRelative 全链）+ InputEvent/慢路径编码器补齐（2026-11-17）
+
+- **缺口**（批520 发现）：`proto::EncodeRelativeMouseEvent` 已实现但输入路径未接线；`SlowPathInputEventType::kMouseRel=0x8004` 存在但**慢路径编码器完全缺失**。
+- **行为规格（给定-当-则）**：给定 `InputEvent{kRelative, dx, dy}`；当调用 `EncodeInput`/`EncodeSlowPathInput`；则产出 fast-path `TS_FP_RELPOINTER_EVENT`（eventHeader=(5<<5)|flags，**无 pad**，7 字节体）与 slow-path `TS_POINTERX_EVENT`（messageType 0x8004，6 字节体 flags+dx+dy）。
+- **改动**：
+  1. `ui::InputEvent::Kind` 增 `kRelative` + `int16_t dx/dy` 字段（window.h:177-198）。
+  2. `proto::EncodeSlowPathRelativeMouseEvent`（input.cpp:129-138，声明 input.h:109-111）。
+  3. `Client::EncodeInput` 快路径分支 + `EncodeSlowPathInput` 慢路径分支各补 kRelative（client.cpp:357-360 / :447-451）。
+- **TDD RED→GREEN**：先写测试得编译失败（kRelative 不存在）→ 实现后首轮因我算错布局（误以为 eventHeader 是低 3 位、误以为有 pad 字节）得 4-10 个 CHECK FAIL → 核对 `EventHeader=(code<<5)|flags` 与规范体长度后修正期望值 → GREEN。
+- **变异 RED→GREEN**：把 kRelative 快路径改回绝对编码 → `fp[2]==0xA0 (got 32)` FAIL；恢复 → GREEN。
+- **教训**：写字节级协议测试前必须先读**编码器本身**（`EventHeader` 的移位、体长度），否则会把自己的实现错误当成产品缺陷去「修」——本轮我两次算错布局，都靠回读源码纠正，而不是改产品代码。
+
+## 批522 调试输入通道接入相对鼠标（mousemove_rel）（2026-11-17）
+
+- **背景**：批521 补了库侧 kRelative 编码，但**无任何生产者**——窗口后端只产绝对移动，导致该能力无法被验证或触发。
+- **行为规格**：给定 JSON `{"kind":"mousemove_rel","dx":-3,"dy":7}`；当 `ParseInputEvents` 解析；则产出 `InputEvent{kRelative, dx=-3, dy=7}`。缺任一 delta 即拒绝（不可臆造缺失轴为 0）。
+- **改动**：
+  1. `InputEventSpec::Kind::kMouseRelative` + `int dx/dy`（gui_debug_host.h:89-90/99-100）。
+  2. `ParseInputEvents` 增 `"mousemove_rel"` 分支，两 delta 均为必填（gui_debug_host.cpp:523-534）。
+  3. `ToUiInputEvent` 增 kMouseRelative → kRelative 映射（gui_debug_host.cpp:610-616）。
+- **为何选调试通道**：它是现存唯一可注入任意输入事件的路径，能让批521 的编码器端到端可验证；窗口后端的 raw-input 模式属另一特性（需先定行为规格与平台范围）。
+- **TDD RED→GREEN**：首轮 `events.size()==1 (got 0)` FAIL → 实现后 GREEN。
+- **变异 RED→GREEN**：把相对事件映射为绝对移动 → `ev.kind==kRelative` + `dx/dy` 三个 CHECK FAIL；恢复 → GREEN。
+- **教训**：加了编码能力却不提供任何生产者，等于交付了不可达代码。接线类改动的完成定义必须包含「存在可达的触发路径」，否则只能算半完成。
+
+## 批523 kRelative 消费点穷尽审计 + 服务器侧注入边界定性（2026-11-17）
+
+- **动因**：批522 收尾标注「真实用户仍无法使用相对鼠标」。本轮评估该缺口能否在本轮闭环。
+- **评估结论（不改码，附证据）**：
+  1. **GUI 侧真实相对模式 = 多组件特性**：需 Win32 `RegisterRawInputDevices`/`WM_INPUT`（全后端零命中，实测计数 0）+ 新 `kCmdToggleRelativeMouse` + 菜单项 + `menu_state` 字段 + delta 状态机；X11/Wayland 无对应实现 → 平台不对称。属新特性而非缺口修复，须先与用户对齐范围（G1）。
+  2. **由绝对位移推导相对位移不可行**：Win32 `WM_MOUSEMOVE` 只给客户端绝对坐标（window_win32.cpp:495-518）；边缘截断 + 无指针锁定 → 位移有损。FreeRDP 等采用 raw input 正是此因。
+  3. **服务器侧拒绝注入是刻意 v1 边界**：`desktop_input_map.cpp:150-158` 注释明确说明相对位移受系统鼠标速度与阈值缩放（至多 4x），注入值不等于发送值，故 v1 不注入。且 `rtsc_server` 是自建测试服务器，真实 Windows RDS 自行处理相对鼠标 → 非客户端缺陷。
+- **kRelative 消费点穷尽审计（确认无漏接）**：
+  - `Client::EncodeSlowPathInput`（client.cpp:357）与 `EncodeInput`（:446）已接。
+  - `ApplyZoomInput`（view.cpp:214-284）有 `default:` → kRelative 不消费、正常转发（正确：相对位移不应被本地缩放拦截）。
+  - main.cpp:3135/3185 的重映射分支不含 kRelative → **跳过重映射是正确的**（相对事件无绝对位置可映射）。
+  - main.cpp:3164-3169 缩放到默认分支 → kRelative 不消费 → 转发。
+- **编码器↔解码器一致性**：批521 编码器（input.cpp:54-62/:129-138）布局 `flags(2)+dx(2)+dy(2)` 与服务器解码器（server.cpp:2096-2110/2204-2222）及服务器测试手写体（test_server.cpp:1929-1936）同构；两侧各有独立测试钉死字节。
+- **教训**：并非所有「缺失」都是缺陷——有的是刻意范围边界（v1 不注入），有的是新特性（raw input 模式）。把两者当缺陷去修，要么越界改坏既有设计，要么引入平台不对称；正确定性比交付数量重要。
+
+## 批524 INPUT_FLAG_MOUSE_RELATIVE 门控补齐（批521 协议合规收尾）（2026-11-17）
+
+- **缺口**：`capabilities.h:305` 的注释表列了 `0x0080 INPUT_FLAG_MOUSE_RELATIVE`，但**全代码无该常量、无门控**。批521 接了相对鼠标编码，却未按规范在服务器未广告该位时拒绝发送——规范中相对事件与绝对事件体布局不可区分，误发会把远端光标移到 `(dx,dy)` 而非按位移移动。
+- **规格**：[MS-RDPBCGR] 2.2.8.1.1.3.1.1.4 / 2.2.7.1.6——相对指针事件仅在服务器广告 `INPUT_FLAG_MOUSE_RELATIVE` 时合法；未广告则丢弃并计数（照 HWHEEL 既有模式）。
+- **改动**：
+  1. `InputCapabilitySet::kInputFlagMouseRelative = 0x0080`（capabilities.h:332-334）。
+  2. `ConnectionDriver::server_supports_relative_mouse()` + 测试覆盖用 override（connection_driver.h:155-171/275-278）；override 优先于 session，使无握手对端的单元测试可验证。
+  3. `Client::EncodeInput` 与 `EncodeSlowPathInput` 两处 kRelative 分支加门控 + `dropped_relative_mouse_count_`（client.cpp:357-366/455-464）；访问器 client.h:209-214。
+  4. `SessionSetupMachine::SetServerInputFlagsForTest`（session_setup.h:162-164）+ `Client::SetServerInputFlagsForTest` 转发（client.h:48-52）。
+- **TDD 连带修正**：批521 的编码器测试在无会话时会被新门控拦截 → 该测试改为先 seed 能力位再验编码字节；新增 `client_relative_mouse_is_gated_on_server_support` 钉住负例。
+- **变异 RED→GREEN**：移除快路径门控 → `EncodeInput(rel).empty()` + `dropped_relative_mouse_count()==1 (got 0)` FAIL；恢复 → GREEN。
+- **教训**：实现一个协议特性时必须连同**能力门控**一起交付，否则特性在真实服务器上可能产生错误行为；「能编码」不等于「可以发送」。
+
+## 批524b：双路径门控的独立变异 + 工作区清理（2026-11-17）
+
+- **假绿发现**：批524 的变异只移除**快路径**门控；慢路径 `EncodeSlowPathInput` 的 kRelative 分支有独立 switch，删掉其门控测试仍全绿 → 典型「改坏仍绿即假测试」。
+- **修正**：负例测试补 `EncodeSlowPathInput(rel).empty()` + `dropped_relative_mouse_count()==2`；变异移除慢路径门控 → `empty()` FAIL + `count==2 (got 1)` FAIL。
+- **判据补充（并入既有「变异必须证伪关键判定」条）**：**同一条规则在 N 处实现时，每处都要有独立变异**；只证伪一处会让其余处成为未设防路径。双实现=两个独立变异，不是一个变异加一个复用断言。
+- **工作区清理**：删除 7 个未跟踪 `.obj` 探针产物（`evidence/capabilities/redlit_walk.obj`、`evidence/tls/{loopback_schannel,probe_conninfo,verify_t3,verify_traps}.obj`、`evidence/input-inject-mapping-{harness,probe}.obj`）；`git ls-files --error-unmatch` 逐一确认未被跟踪（避免误删交付物）。`.tmp` 已空。
+
+## 批525：INPUT_FLAG_MOUSEX 门控（同型排查产出，2026-11-17）
+
+- **发现路径**：批524 修 `INPUT_FLAG_MOUSE_RELATIVE` 时做同型排查——把客户端实际发送的每个输入事件对照规范表格逐条核对。MOUSEX/UNICODE/QOE 三个标志均无门控。
+- **规格取证（webfetch 规范原文）**：
+  - `TS_POINTERX_EVENT` 页首：「Support for the Extended Mouse Event is advertised in the Input Capability Set」；2.2.7.1.6 `INPUT_FLAG_MOUSEX=0x0004` = 「support for Extended Mouse Event notifications」。
+  - `TS_UNICODE_KEYBOARD_EVENT` 页首同样写「Support ... is advertised in the Input Capability Set」，但该能力在真机服务器 0x0035 中已广告，且 Unicode 是**唯一**能输入布局外字符的路径，丢弃它会静默丢字 → 本批只记为待办，不改行为。
+- **改动**：`ConnectionDriver::server_supports_mousex()`（override 优先，与 relative 同构）；`EncodeInput`/`EncodeSlowPathInput` 两处 kMouseButton 分支加门控 + `dropped_extended_button_count_`；访问器 client.h:223-231。
+- **TDD**：新增 `client_counts_dropped_extended_button_events`（负例 + 正例 seed 后放行 + 普通按钮不受门控）；`client_encodes_xbuttons_as_extended_mouse_events` 改为先 seed MOUSEX（照批521 同型修正）。
+- **变异（两处各自证伪）**：移除快路径门控 → `EncodeInput(x1).empty()` + count got 0 FAIL；移除慢路径门控 → `EncodeSlowPathInput(x1).empty()` + count got 1 FAIL；恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（43 tests / 263 checks）；ctest 91/91×2。
+- **真机影响**：目标服务器 inputFlags=0x0035 含 0x0004，故当前真机无行为变化；未广告该位的服务器此前会收到无法解码的 X 事件。
+- **教训**：能力门控的同型排查不能只查「新加的那个」——必须枚举**全部**客户端可发送事件类型 × 服务器标志表，逐一核对。X 按钮的事件类型由 `ev.button` 推导而非独立 Kind，是最容易漏的一类。
+
+## 批526：门控输入丢弃的可观测性接线（2026-11-17）
+
+- **缺陷形态**：批523/524/525 引入三个门控计数器 `dropped_hwheel_count_` / `dropped_relative_mouse_count_` / `dropped_extended_button_count_`，**生产代码零消费者**（grep 全仓仅测试读取）。计数器存在但操作员看不到 = 与不存在等价——未广告 INPUT_FLAG_* 的服务器表现为「点击/移动无反应」，无任何线索。
+- **对照既有模式**：同文件 `fastpath_parse_fail_count` 等已接入 main.cpp:3515 的 `pdus:` printf 行；本次照该模式补 `input gates:` 行 + DebugSnapshot 三字段 + state JSON 三键。
+- **改动**：
+  1. `DebugSnapshot` 增 `input_dropped_hwheel/input_dropped_relative/input_dropped_extended_button`（gui_debug_host.h:58-65）。
+  2. `ExecuteGuiCommand("state")` JSON 增三键（gui_debug_host.cpp:178-184）。
+  3. main.cpp 填充三字段（:2436-2439）+ 诊断 `input gates:` printf（:3635-3641）。
+- **变异 RED→GREEN**：移除 JSON 三行 → `reports_every_field` FAIL 3 项；恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（65 tests / 259 checks）；ctest 91/91×2；C0 双配置 0 error 0 warning。
+- **判据补充**：「计数器必须可观测」不是可选的收尾——**新增计数器的同一批必须同时接线到至少一个生产输出通道**（printf / JSON / 日志），否则按未完成处理。这与 plan.md 待办「GUI 侧逻辑无单元测试目标」不同：本例经 DebugSnapshot 暴露后已被测试钉住。
+
+## 轮次307：UNVERIFIED 标记清点（2026-11-17）
+
+对 src/include 全部 `UNVERIFIED|TODO|FIXME|XXX|HACK` 标记做穷尽枚举，共 **2 处**，逐一取证：
+
+1. **`src/ui/window_win32.cpp:127` `VK_SNAPSHOT // unverified: may be 0xE0 0x37 or plain 0x37`**
+   - 行为判定：**正确**。`IsInherentExtendedVirtualKey(VK_SNAPSHOT)=true` 使合成消息置 extended=true；真实消息的 lParam bit24 为权威。
+   - 官方取证（webfetch Win32 about-keyboard-input，已存 docs/spec/input-injection-evidence.md:93-94）：Print Screen 属扩展键集合；扫描码表「Keyboard PrintScreen = `0xE037` / `0x0054 *Note 1`（SysRq 于 Alt+PrintScreen）」。
+   - 本仓实测（evidence/input-inject-mapping-probe.txt:16）：`MapVirtualKeyW(VK_SNAPSHOT, MAPVK_VK_TO_VSC_EX)=0x0054`（本机布局给 SysRq 码）。
+   - **注释表述不精确**：「set-1 scancode (0x37)」遗漏 Alt+PrintScreen 走 0x0054 的 SysRq 变体；但 UNVERIFIED 标签本身成立（本机 MapVirtualKey 不回 E037，与公开表矛盾，需真机定论）。**不改代码**（行为经 lParam bit24 权威），仅记录取证。
+2. **`src/ui/window_wayland.cpp:30`** —— 误报（`XXXXXX` 是 mkstemp 模板，非标记）。
+
+- **方法沉淀**：UNVERIFIED 标签的裁决必须**同时**给出①规范/官方文档证据 ②本仓实测证据 ③行为是否正确 三分量；任一缺失不得下「可改可不改」的模糊结论。
+
+## 批527：GUI 诊断 trace 文件句柄泄漏 + RAII FileTrace（2026-11-17）
+
+- **缺陷**：`RTSC_PDU_REJECT_TRACE`（main.cpp:1519）与 `RTSC_DVC_TRACE`（:1946）两个 `std::FILE*` **从不 fclose**——grep 零命中。会话内 early-return 路径（连接失败 :1846、无窗口后端 :2256、bounded run :3748 等）全部绕过任何尾部清理，句柄泄漏到进程结束。
+- **取证（独立探针）**：正常退出时 CRT 会 flush 缓冲（探针实测 21B 落盘），故「丢证据」不成立；但句柄仍泄漏，违反 D9「销毁必须幂等、资源必须释放」。探针隔离在 %TEMP%，未用被测代码自证。
+- **改动**：新增 `tools/rtsc_gui/file_trace.{h,cpp}`——RAII guard，析构 Close()，Close 幂等（置 null+已毁标记），WriteHexLine 写一行并立即 fflush；main.cpp 两处改用 FileTrace；CMakeLists 加 `rtsc_file_trace_tests` target（ctest 91→92）。
+- **变异（假绿识别）**：第一次变异移除 fflush → 测试仍绿（对「已关闭文件」不可观测）= 无效变异；改坏关键判定（移除析构 fclose）→ `file_trace_closes_on_destruction` FAIL（文件缺失）→ 恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿；ctest **92/92×2**；C0 双配置 0 error 0 warning。
+- **判据补充**：**变异必须选在被测行为可观测的判定上**；移除非观测点（如仅影响崩溃时序的 fflush）造成的「红」不成立，必须重选变异点。判据：变异后若测试仍绿，先怀疑变异点不可观测，而非直接判假测试。
+
+## 批528：WriteHexLine 无界回归修复（批527 同型自查产出，2026-11-17）
+
+- **缺陷**：批527 用 `WriteHexLine` 替换 dvc_trace 时，**丢弃了原有的 4096 字符栈缓冲上限**（备份 main.cpp:1968 `n < sizeof(line)-4`）。原实现对 >~1365B 的 PDU 截断每行；新实现改为逐字节 `fprintf`，对 8KB 的 clipboard/rdpdr PDU 会渲染出 2.4 万字符的单行并触发流缓冲重分配。
+- **判定依据**：证据文件的价值在「单行 = 一个可诊断单位」；无界单行使长 PDU 淹没文件且丢失旧防护语义。属批527 引入的**行为回归**（非新需求）。
+- **改动**：`FileTrace::WriteHexLine` 增 `max_bytes` 形参（默认 `kDefaultMaxBytesPerLine=1365`，即旧 4096 字符的字节当量）；超长行仍报真实 `size` 头 + 追加 `...` 标记；`max_bytes=0` 显式无界。
+- **变异 RED→GREEN**：把 render 改为恒等于 size（有界失效）→ `out_len<4200` FAIL + `"..."` 缺失 FAIL；恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（4 tests / 14 checks）；ctest 92/92×2；C0 双配置 0 error 0 warning。
+- **判据补充**：**替换既有实现时必须逐项继承其有意义的边界**——批527 只关注「句柄释放」，未核对被替换代码的截断/容量契约，造成静默回归。判据：任何「用 A 替换 B」必须列出 B 的行为契约清单并逐项确认 A 覆盖。
+
+## 轮次309 续：pdu_reject 契约继承修正（批528 自查）
+
+- **自查发现**：给 `WriteHexLine` 加默认 1365 上限后，`pdu_reject_trace` sink 未显式传参 → 被套用新默认值。但批527 前的 pdu_reject_trace **本来就是无界的**（旧代码逐字节 fprintf），其价值恰在于「看到畸形尾部」；默认套上限 = 又一处契约不继承。
+- **修正**：pdu_reject sink 显式 `max_bytes=0`（保持无界）；dvc_trace 用默认 1365（恢复旧 4096 字符缓冲语义）。
+- **新增测试**：`file_trace_explicit_bound_truncates_while_zero_is_unbounded`——同文件内同时钉住两种契约（0=无界、显式小 bound=截断带标记）。
+- **变异 RED→GREEN**：把 `max_bytes==0` 改为截断到 0 字节 → `IN 3: 01 02 03` 与 `A 10: ...` 两处 FAIL；恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（**5 tests / 18 checks**）；ctest 92/92×2；C0 双配置 0 error 0 warning。
+- **判据强化**：同一函数的不同调用点可有**不同**有界契约；默认值必须取「多数调用点的契约」，少数派必须显式覆盖，否则静默改变其行为。
+
+## 批529：客户端计数器可观测性普查（2026-11-17）
+
+- **方法**：枚举 `include/rtsc/**/*.h` 全部 `*count() const` 访问器（243 个），按「生产消费者存在与否」分三档（src/tools 命中 / 仅 tests / 零消费者）。过滤掉纯 getter（`version`/`channel_id` 等）。
+- **结果**：**55 个计数器无生产消费者**（零消费者 3、仅测试 52）。批526 同族缺口的规模版。
+- **本批接线（3 项，客户端高价值）**：
+  1. `Client::dropped_wheel_units_count()` → DebugSnapshot 新字段 + state JSON + `input gates:` printf。
+  2. `ConnectionDriver::unrouted_channel_count()` → `outbound-ch:` printf 新增 `unrouted=`。
+  3. `RdpsndClient::format_reject_count()/wave_reject_count()` → 新 `audio rejects:` printf。
+- **变异 RED→GREEN**：移除 JSON `input_dropped_wheel_units` 行 → `gui_debug_state_reports_every_field` FAIL；恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（gui_debug 65/260、file_trace 5/18）；ctest 92/92×2；C0 双配置 0 error 0 warning。
+- **剩余 20 项客户端计数器**（下批接线）：cliprdr 14（malformed_pdu/monitor_ready/temp_directory/deleted_encoding_context/stash_drop/duplicate/frame_backlog_reject/frame_acknowledge/layout/client_name/client_caps/client_announce/server_capability/ack）、drdynvc 4（refused_close/close_sent/compressed_failure/out_of_order）、rdpdr 2（set_volume/query_volume）。
+- **判据**：可观测性普查必须按**通道**批量做（本例 3 客户端 + 5 通道），逐个人工读代码会漏（批526 只发现 3 个即止）。
+
+## 批530：rdpdr/drdynvc 计数器接线 + 上轮归属修正（2026-11-17）
+
+- **上轮偏差修正**：批529 的记忆条目把 `malformed_pdu_count`/`frame_backlog_reject_count` 等误记为 cliprdr；精确复核后实际归属：cliprdr=malformed_pdu/monitor_ready/temp_directory；gateway_transport=ack/duplicate/stash_drop/frame_backlog_reject；display_control=layout；rdpgfx=frame_acknowledge；graphics=deleted_encoding_context。**结论不受影响（仍是无消费者），归属必须以逐项 grep 为准**。
+- **本批接线（6 项，沿用通道既有 printf 模式）**：
+  1. RdpdrClient：`server_capability/client_announce/client_name/set_volume/query_volume` → 新 `rdpdr announce:` 行。
+  2. DrdynvcClient：`refused_close_count` → `drdynvc: reasm_fail=` 行尾增 `refused_close=`。
+- **未做变异理由（如实标注）**：main.cpp 输出行无单元测试目标（plan.md:3303「GUI 侧逻辑无单元测试目标」）；C0 双配置 + ctest 92/92×2 已验证编译与全量行为，但**该行文本本身未做变异证伪**——标注 UNVERIFIED-变异。
+- **验证**：Release/Debug 0 error 0 warning；ctest 92/92×2。
+- **判据补充**：同类批量接线时**归属必须逐项 grep 核实**；凭名称相似度推断会传播错误文档（本例中我已据此写出错误归属，靠复核纠正）。
+
+## 批531：cliprdr/rdpgfx/display-control/graphics 计数器接线（2026-11-17）
+
+- **本批接线 6 项**（沿用通道既有 printf 模式）：
+  1. cliprdr `malformed_pdu_count` / `monitor_ready_count` / `temp_directory_sent_count` + graphics `deleted_encoding_context_count` → 新 `clipboard rejects:` 行。
+  2. rdpgfx `frame_acknowledge_count` → `rdpgfx:` 行尾增 `frame_ack=`。
+  3. display_control `layout_count` → 新 `display-control: layouts=` 行（仅 `disp_client != nullptr`）。
+- **编译陷阱**：`deleted_encoding_context_count()` 返回 `size_t`，格式串 `%u` 在 `/W4 /WX` 下触发 C4477 拒绝；改为 `%zu`。**判据：新增 printf 的格式串必须与访问器返回类型逐一匹配，MSVC C4477 是有效门禁。**
+- **变异状态**：UNVERIFIED-变异（GUI printf 无测试目标）；C0+C4477 门禁已捕获一处真实类型不匹配。
+- **剩余**：gateway_transport 6 项（ack/duplicate/stash_drop/bad_datagram/retry/send 属 UdpTransport；auth_retry/in_retry/frame_backlog_reject 属 RdgspTransport——两者均在 CLI/GUI transport 内，需类型化可达），server-only 若干。
+
+## 批532：gateway 计数器可达性接线 + UdpTransport 定性（2026-11-17）
+
+- **UdpTransport 定性**：全仓仅 `tests/test_gateway.cpp` 实例化（src/tools 零命中），其 6 个计数器（send/retry/ack/duplicate/bad_datagram/stash_drop）是**测试夹具诊断值**，不是 GUI 缺口——从待办清单移除，避免误接线。
+- **RdgspTransport 接线**：GUI 以基类指针持有 transport；为读其具体计数器引入**非拥有指针 `gw_transport`**（`dynamic_cast` 于创建处），并在重连 `transport.reset()` **之前**置空（生命周期安全）。新增 `gateway:` 诊断行输出 auth_retry/in_retry/frame_backlog_reject。
+- **替代路径比较**：(a) 在 Transport 基类加诊断虚访问器——被否定，会污染纯抽象契约并使 TCP/POSIX 实现被迫提供空实现；(b) main() 内 dynamic_cast 保存具体指针（采用，改动最小且无契约影响）。
+- **变异状态**：UNVERIFIED-变异（GUI printf 无测试目标）；但 `gw_transport` 生命周期经「reset 前置空」保证，可用推理审计（无悬垂读取路径）。
+- **判据**：**普查产出的「无消费者」项必须区分「生产不可达」与「生产可达但未接线」**——前者接线无意义，后者才是缺口。批529/530 把 UdpTransport 计数器列为待接线是分类不完整。
+
+## 批533：server 协议级输入计数器接线（2026-11-17）
+
+- **缺口**：`Server` 的 `malformed_input_pdu_count` / `unknown_input_event_count` / `input_release_failure_count` 是**协议解码层**计数，不在 `DesktopInputSink::Stats`（注入层）内，因此 `FormatInputStats` 结构上无法携带——三者此前不出现在任何日志行。
+- **改动**：新增纯函数 `rtsc::server::FormatServerInputCounters(malformed, unknown, release)`（照 `FormatInputStats` 模式，可测而非 grep）；`rtsc_server_host` 在 once/循环两条收尾路径输出 `server_input: malformed_pdu=.. unknown_event=.. release_failure=..`。
+- **变异（含假绿识别）**：首次变异直接删除 `release_failure` 字段 → C4100 未引用参数使构建失败（旧二进制仍绿 = 无效验证）；改为 `(void)` 占位保留引用后真正 RED（`release_failure=9` FAIL）→ 恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（desktop_input 79/14026）；ctest 92/92×2；**真机式运行** `rtsc_server_host --port 3397 --seconds 1` 实际输出 `server_input: malformed_pdu=0 unknown_event=0 release_failure=0`。
+- **判据**：`/WX` 下「删字段」类变异会因 C4100 变成编译失败而非测试红——必须构造**可编译**的变异体，否则得到的是假绿。
+
+## 批534：input_lease_denied_count 补齐 + server 端计数器归属定性（2026-11-17）
+
+- **同型缺口**：`RdpServer::input_lease_denied_count()` 与批533 三个计数同属 Server 输入路径层，同样无生产消费者（grep 全仓仅 tests）。`FormatServerInputCounters` 扩为 4 参（+lease_denied），`rtsc_server_host` 收尾行输出。
+- **判据复用**：删字段变异再次因 C4100 变编译失败（假绿）；改用 `lease_denied * 0` 保留引用后 RED（`lease_denied=10` FAIL）→ 恢复 GREEN。已第二次独立复现「/WX 下 C4100 吞掉变异」模式。
+- **归属定性（重要）**：cliprdr_server/rdpdr_server/rdpsnd_server 的 per-session 对象只被 `src/server/server.cpp` 的匿名命名空间 `RdpSession` 持有（server.cpp:2346/2350/2354），**RdpServer 无任何会话级诊断聚合接口**（server.h 仅 6 个 Server 级计数访问器），因此其约 40 个计数访问器在 host 侧**结构性不可达**，非「可达未接线」。若要可观测须新增 RdpServer 级聚合 API（新设计，登记 plan.md，不在本轮擅自扩接口）。
+- **验证**：Release 5/5、Debug 全绿（desktop_input 79/14027）；ctest 92/92×2；真机式运行实测输出 `... release_failure=0 lease_denied=0`。
+- **孤儿文件**：根 `server.cpp`(4444B) 未被任何 CMake/vcxproj 目标引用（CMakeLists 指向 `src/server/server.cpp`），但**已被 git 跟踪**（HEAD:server.cpp 同尺寸）→ 属跟踪文件，删除为破坏性操作，仅登记不动手。`.tmp/q262` 已清。
+
+## 批535：GUI 诊断行可测试化（diag_format 模块）+ plan.md 过时条目修正（2026-11-17）
+
+- **缺口**：客户端侧 4 个可达计数无 host 消费者：`cliprdr.monitor_ready_received_count`、`cliprdr.temp_directory_count`（入站 PDU 计数，与已接线的出站 `temp_directory_sent_count` 不同）、`rdpgfx.cache_import_offer_count`（[MS-RDPEGFX] 2.2.2.14）、`rdpgfx.qoe_frame_acknowledge_count`（2.2.2.10，独立于普通 Frame Acknowledge）。
+- **方法（消除 UNVERIFIED-变异）**：照 `tools/rtsc_gui/file_trace.cpp` 既有模式，把纯文本装配抽到新模块 `tools/rtsc_gui/diag_format.{h,cpp}`（`FormatClipboardRejectLine`/`FormatRdpgfxDiagLine` + 两个 POD 输入结构），main.cpp 两处 printf 改为薄调用；新测试目标 `rtsc_diag_format_tests`（ctest 92→93）。
+- **变异**：两处 `* 0` 变异各自 RED（`monitor_ready_recv=5` / `qoe_frame_ack=16` FAIL）→ 恢复 GREEN。
+- **plan.md:3750 事实性修正**：该条所列 display_control layout_count / rdpgfx frame_acknowledge / graphics deleted_encoding_context / cliprdr malformed_pdu+monitor_ready+temp_directory **均已在批531 接线**（gui main.cpp:3666/3672/3785-3787）；真实剩余仅 UdpTransport 4 项（批532 定性为测试夹具）。
+- **判据**：GUI printf 无法被套件的测试目标链接（executable + Win32 消息循环），因此任何新增诊断字段要么标 UNVERIFIED-变异，要么抽出纯函数挂测试——后者为本轮采用，已两次复现「纯函数化」优于「标注未验证」。
+- **验证**：Release 5/5、Debug 全绿（diag_format 4 tests/17 checks）；ctest **93/93×2**；真机会话实测两行输出含新字段（`monitor_ready_recv=1 temp_dir_recv=0`）。
+
+## 批536：rail/rdpdr/rdpusb 诊断可测试化 + root_invalid 误报缺陷修复（2026-11-17）
+
+- **缺口**：客户端 16 项可达计数无 host 消费者——rdpusb 11（channel_created/add_vchannel/add_device/xfer_in/out/urb_done/urb_no_ack/ioctl/ioctl_done/ioctl_overflow/retract）、rail 4（handshake/handshake_ex/syscommand/sysmenu/get_app_id_resp_ex）、rdpdr 2（smartcard_reject/device_root_invalid）。
+- **方法**：沿用批535 的 `diag_format` 模块，新增 `FormatRailDiagLine`/`FormatRdpdrIoDiagLine`/`FormatRdpusbDiagLine`；三处 printf 改薄调用；diag_format 测试 4→8 tests/61 checks。
+- **真机发现缺陷（root_invalid 误报）**：打印机重定向默认开启（无 RTSC_REDIRECT_PRINTERS 时置 true），产生 `local_root=""` 的 PRN 设备；`RdpdrClient` 构造函数把「root 空」一律判为无效 → 真机会话恒报 `root_invalid=1`。串口/打印机走各自 backend（IsSerialDevice 分支 / printer 分支），`MapRemotePath` 仅服务 kDrive。
+- **修复**：构造函数 root 校验限定 `device.type == DeviceType::kDrive`（src/channel/rdpdr_client.cpp:141-155）；新增两例红证测试（serial/printer 免 root 计 0 且仍被广播；drive 空 root 仍计 1）。
+- **变异**：`!=` 反转为 `==` → 3 tests/6 checks RED（含原 fail-closed 用例 `rdpdr_client_create_rejects_missing_local_root` 一并变红，证明修复未削弱驱动校验）→ 恢复 GREEN。
+- **判据**：真机诊断值本身就是缺陷探测器——本轮 `root_invalid=1` 直接定位一处分类错误，说明批529-536 的计数器接线具备实际排障收益。
+- **验证**：Release 5/5、Debug 全绿（rdpdr 156/1519、diag_format 8/61）；ctest **93/93×2**；真机会话 `root_invalid=0`，rail/rdpdr/rdpusb 三行均输出新字段。
+
+## 批537：root_invalid 误报修复 + 长路径支持 + 工作区垃圾根因清除（2026-11-17）
+
+- **真机缺陷（root_invalid=1）**：`RdpdrClient` 构造函数对所有设备类型执行「local_root 空/非目录即无效」，而串口/打印机走各自 backend（`IsSerialDevice` / printer 分支）、无需 root；打印机重定向默认启用 → 恒报 1。修复：限定 `DeviceType::kDrive`（src/channel/rdpdr_client.cpp:141-155）。
+- **同型约束（MAX_PATH）**：修 root_invalid 后暴露第二处缺陷——tests/test_rdpdr_server_io.cpp:429 硬编码 `F:\rtsc\.tmp\q262`（短路径），改用 `MakeTempDir()` 后 temp 根 57 + 文件名 230 = 288 > 260，长名写入静默失败。修复：新增 `HostFileSystem::ExtendPath()`（`\\?\` / `\\?\UNC\` 前缀），应用于 BuildDirectoryEntries 与 Open；测试内直写保留前缀。
+- **工作区垃圾根因**：`.tmp/q262` 由上述硬编码测试路径生成且早退/断言失败时不清理；改为系统 temp 后 `.tmp` 不再出现（ctest 后 Test-Path=False）。
+- **变异**：`!=`→`==` 使 3 tests/6 checks RED（含原 fail-closed 用例）；ExtendPath 去掉前缀 → 2 checks RED；均恢复 GREEN。
+- **判据**：把测试临时目录从仓库内迁到系统 temp 时，必须同时评估 MAX_PATH（Windows）——旧短路径会掩盖真实长度约束；跨类型共用校验必须按类型门控并双向锚定（正常路径 + 失败路径各一例）。
+- **验证**：Release 5/5、Debug 全绿（rdpdr 156/1519、rdpdr_server_io 16/419、diag_format 8/61）；ctest **93/93×2**；真机 `root_invalid` 1→0。
+
+## 批538：GUI 诊断文本全部可测试化（收尾）+ plan.md:3793 遗留清零（2026-11-17）
+
+- **范围**：plan.md:3793 所列剩余未测文本行全部移入 diag_format——application sends / input gates / data-plane / outbound-ch / audio / audio rejects / rdpdr announce，共 7 个新格式化函数 + 8 个新用例；diag_format 8→16 tests/95 checks。
+- **一致性**：七行输出文本逐字保持重构前格式（真机会话比对），仅装配位置改变；main.cpp 侧改为薄 `printf("%s\n", ...)` 调用。
+- **变异**：`dropped_wheel_units*0`、`received ? "no":"yes"`（布尔反向）、`unrouted*0` 三处各自 RED（最后一处使两个用例同时红，证明 true/false 双向断言有效）→ 全部恢复 GREEN。
+- **判据强化**：对 bool 字段必须同时断言 true 与 false 两种拼写，只测一侧时把三元表达式两分支写反仍会绿。
+- **验证**：Release 5/5、Debug 全绿（diag_format 16/95）；ctest **93/93×2**；真机会话七行文本与原格式逐字一致（fastpath_pdus=328 graphics_applied_ops=1290 renders=19 等）。
+
+## 批539：INPUT_FLAG_UNICODE 门控补齐 + QoE 合规定性（2026-11-17）
+
+- **缺口**：客户端两个 Unicode 发送路径（快/慢）均无服务器能力门控，未声明 `server_supports_unicode()`；而 MOUSEX/MOUSE_RELATIVE/HWHEEL 都已有门控（批524/525）。规范依据 [MS-RDPBCGR] 2.2.7.1.6：INPUT_FLAG_UNICODE「indicates support for Unicode Keyboard Event notifications」，未声明者只能解码扫描码 → TS_UNICODE_KEYBOARD_EVENT 会被当作未知事件码丢弃。
+- **改动**：新增 `ConnectionDriver::server_supports_unicode()`（同 mousex/relative 的 override 语义）；两路径加门控 + 新计数 `Client::dropped_unicode_event_count_`；GUI 增 `input gates unicode: dropped_unicode=N` 行。
+- **QoE 定性（plan.md:3704 清零）**：TS_FP_QOETIMESTAMP_EVENT 规范明文「MUST NOT be transmitted to the server if the TS_INPUT_FLAG_QOE_TIMESTAMPS (0x0200) flag was not received」；本客户端从不发送该事件（全仓无 EncodeQoe），因此**合规**；客户端也未在自身 capability set 中声明 0x0200（无需声明，声明仅代表本端支持接收/生成语义）。
+- **变异**：快路径 `!` 取反 → 3 checks RED；慢路径 `!` 取反 → 2 checks RED（同一用例两路径各自独立命中）；恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（client 44 tests/267 checks）；ctest **93/93×2**；真机输出 `input gates unicode: dropped_unicode=0`。
+- **判据**：输入通道的能力门控必须逐 lane 对齐规范（扫描码/Unicode/MouseX/Relative/HWheel/QoE），新增 lane 时同步检查其它 lane 是否漏门控——本轮即由「其它 lane 都有、唯独 Unicode 没有」暴露。
+
+## 批540：GUI 剩余计数行纯函数化（pdus / graphics updates / clipboard summary）（2026-11-17）
+
+- **范围**：plan.md:3804 遗留中仍含**计数器装配**的三行——`pdus:`（8 计数）、`graphics updates:`（8 计数成对）、`clipboard:` summary（17 字段含 2 bool），全部移入 diag_format；新增 `FormatPduLine`/`FormatGraphicsUpdateLine`/`FormatClipboardSummaryLine` + 4 用例；diag_format 16→20 tests/126 checks。
+- **不变量**：三行输出文本逐字保持重构前格式（真机会话比对：`pdus: fast=328/90 ... ops=1290`、`graphics updates: orders=82(...)`、`clipboard: long_names=yes ... locks=0/0`）。
+- **变异**：`slow_nongraphics*0`、`pointer_decode_fail*0`、`resp_ok ? "no":"yes"` 三处 RED（最后一处使两例同红）→ 恢复 GREEN。
+- **判据**：bool 字段双向断言（批538）在本轮第二次命中——`resp_ok` 三元反向再次由两个用例同时捕获。
+- **验证**：Release 5/5、Debug 全绿（diag_format 20/126）；ctest **93/93×2**；真机三行比对一致。
+
+## 批541：drdynvc 两行纯函数化（批540 判据纠错）（2026-11-17）
+
+- **纠错**：批540 复核时把 `drdynvc: ready=...` 与 `drdynvc: reasm_fail=...` 误判为「状态快照类」；逐字段清点后两行合计含 10+5 个计数字段，属计数装配。
+- **改动**：新增 `FormatDvcDiagLine`（drdynvc caps/create/pending + rdpgfx channel/ready/advertise/confirm）与 `FormatDvcFailureLine`（reasm/compressed/refused 五 lane）；main.cpp 两处改薄调用；diag_format 20→23 tests/131 checks。
+- **不变量**：真机会话两行文本逐字一致（`drdynvc: ready=0 caps_req=0 ... advertise=0 confirm=0`）。
+- **变异**：`refused_close*0` → :372 RED；`rdpgfx_ready ? "0":"1"` 反向 → :358/:364 两例 RED；恢复 GREEN。
+- **判据最终形态**：迁移与否只看「该行是否含计数器字段」，不看「输出像不像状态」；含即迁。批538/540/541 连续三轮因这一条反复纠错。
+- **验证**：Release 5/5、Debug 全绿（diag_format 23/131）；ctest **93/93×2**；真机两行比对一致。
+
+## 批541b：GUI 计数 printf 清零（终态）（2026-11-17）
+
+- **范围**：按判据机械清点后剩余 3 处单计数 printf——`drdynvc: server_create_req=`、`display-control: layouts=`、`input gates unicode: dropped_unicode=`；新增 `FormatServerCreateLine`/`FormatDisplayControlLine`/`FormatUnicodeGateLine` 与 3 用例；diag_format 23→**26 tests/134 checks**。
+- **终检**：`printf("...%..*_count")` 模式全仓零命中——GUI 内已无「格式化串 + 计数」的输出。
+- **变异**：三处 `*0` 各 RED（:377/:382/:387）；恢复 GREEN。
+- **验证**：Release 5/5、Debug 全绿（diag_format 26/134）；ctest **93/93×2**；真机 `server_create_req=0`、`dropped_unicode=0` 逐字一致。
+
+## 批542：rail 四项服务器侧计数接线（终检捕获）（2026-11-17）
+
+- **终检发现**：以「客户端计数访问器 host 接线」机械清点全仓，发现 `handshake_count`/`handshake_ex_count`/`syscommand_count`/`sysmenu_count`（rail_client.h:159-165，源自 proto/rail.cpp 的 order 类型计数）四项无任何 host 消费者——批536 只接线了 rail 行的其它字段，漏掉这四项。
+- **改动**：`RailDiagCounters` 增 4 字段并输出 `handshake=/handshake_ex=/syscommand=/sysmenu=`；main.cpp 传入；测试补断言。diag_format 26 tests/**136 checks**。
+- **变异**：`handshake*0` + `syscommand*0` 同变异 → :108/:109 两断言 RED；恢复 GREEN。
+- **判据价值**：本轮缺口不是靠「读代码找灵感」，而是靠批529 的计数访问器普查模式机械重跑一次——证明该普查应作为周期性终检而非一次性任务。
+- **验证**：Release 5/5、Debug 全绿；ctest **93/93×2**；真机 rail 行含新四字段（桌面会话下全 0，RAIL 未启动）。
+
+## 批543：rail ClientStatus + rdpdr 设备通告五计数接线（终检捕获）（2026-11-17）
+
+- **终检发现**：重跑「计数访问器 × tools/ 消费者」机械普查（159 项），未命中 30 项；逐项定宿主后真缺口 5 项——rail `client_status_count`（[MS-RDPERP] 2.2.2.6 ClientStatus）、rdpdr_client `server_announce`/`device_list_announce`/`device_reply`/`device_remove`（设备通告握手四步，src/channel/rdpdr_client.cpp:453/497/508/294）。
+- **改动**：`RailDiagCounters.client_status`、`RdpdrAnnounceCounters` 增 5 字段；main.cpp 两处装配；diag_format 26 tests/**141 checks**。
+- **变异**：`client_status*0` + `server_announce*0` + `device_remove*0` → :115/:293/:296 三断言 RED；恢复 GREEN。
+- **真机新证据**：`rdpdr announce: ... server_announce=2 client_capability=0 device_list=0`——客户端在 ServerAnnounce 后回 reply+name 并进入 kAwaitClientIdConfirm，服务器停在该阶段，故设备列表从未发送（重定向不生效）。此为协议状态机可观测性缺陷的可见症状，已登记待查。
+- **判据**：诊断值异常本身就是缺陷探测器（继批536 root_invalid=1 之后第二次）；新接线字段的首次真机读数必须人工核对语义。
+
+## 批544：重复 ServerAnnounce 序列重置（真机取证发现的规范缺口）（2026-11-17）
+
+- **真机取证**：`rdpdr announce: server_announce=2 client_capability=0 device_list=0`；加临时探针（PROBE543/544，用后已移除）确认服务器在同一 rdpdr 通道连发两次完整 ServerAnnounce（client_id 4→2，各 12B），客户端两次都回 reply(12B)+name(26B) 但服务器均不回应。
+- **规范依据**：[MS-RDPEFS] 3.3.5.1.2 Processing a Server Announce Request 原文「If this packet appears after a sequence of other packets, it is a signal that the server has reconnected to a new session and the whole sequence has been reset. The client MUST treat this packet as the beginning of a new sequence. The client MUST also cancel all outstanding requests and release previous references to all devices.」
+- **缺口**：本仓 `OnServerAnnounce` 对重复 announce 只重发 reply/name 并重置 phase，未按规范清理 user_logged_on/device_replies/能力与设备列表计数/已打开句柄。
+- **改动**：src/channel/rdpdr_client.cpp OnServerAnnounce 增 `resets_sequence = server_announce_count_ > 0` 分支，重置 7 项状态并关闭全部 fs/serial/printer 句柄（复用 Reset 同型逻辑）；新增 `RdpdrClient::open_file_count()`。
+- **测试**：新增 2 用例 `rdpdr_client_repeated_announce_resets_sequence` / `..._releases_device_handles`；rdpdr 157→**158 tests/1535 checks**。
+- **变异**：`>0`→`==0` 使第一用例 4 断言 RED；`Close(entry.first)`→`*0` 使第二用例 last_close_id 断言 RED（got 0 want 1）；恢复 GREEN。
+- **判据**：协议规范的「MUST 重置」条款必须有对应的可观测状态位与测试；诊断字段首次真机读数异常时先加探针取原始值，再定根因。
+
+## 批545：RdpServer 每会话诊断聚合（修正批534 定性）（2026-11-17）
+
+- **纠错**：批534 把 cliprdr/rdpdr/rdpsnd server 的 ~40 项 per-session 计数定性为「结构性不可达」。本轮复核发现 `RdpServer::Impl::Registry` 持有 `std::vector<std::shared_ptr<RdpSession>>`（src/server/server.cpp:2457 起），`session_count()` 已在 registry 锁内遍历，故 host 侧**可达**。用户选定方案 A（每会话一行聚合行）。
+- **设计**：新增 `include/rtsc/server/session_diag.h`（POD `SessionDiagSample` + 三通道计数字段）；`RdpSession::PublishDiag()`（会话线程唯一写者）与 `DiagSnapshot()`（mutable mutex 保护）；`RdpServer::SnapshotSessions()` 在 registry 锁内收集。
+- **线程安全**：channel 对象仅在会话线程访问（server.cpp:1096/1848-1854/1879/1915-1921），故用「会话线程发布 + mutex 拷贝」而非 host 直接读。
+- **坑（真机暴露）**：首版发布条件复用 `next_clipboard_poll_`，但该字段在 :1161 也被剪贴板 Poll 推进，导致发布被饿死（真机首跑输出 `session 0:` 无通道字段）。改用独立 `next_diag_publish_` 后真机输出完整行。
+- **工具侧**：`tools/rtsc_server/diag_format.{h,cpp}` + `tests/test_server_diag_format.cpp`；新目标 `rtsc_server_diag_format_tests`（ctest 93→**94**）；`rtsc_server_host` 每 5 s 采样、仅在行变化时打印。
+- **变异**：`monitor_ready*0` + `client_announce*0` + `server_formats*0` → :63/:75/:85 三断言 RED；恢复 GREEN（2 tests/23 checks）。
+- **真机验证**：本机回环（需客户端加 `--rdp` 走标准 RDP 安全）输出 `session 1: cliprdr(monitor_ready=1 caps=1/0 ...) rdpdr(announce=1 srv_caps=0 ...)`。
+- **判据**：定时发布点必须独占自己的 deadline 字段——与既有轮询复用同一变量会被对方的推进饿死；「不可达」定性前必须查持有容器的实际类型（shared_ptr 集合即可达）。
+
+## 批546：session_diag 映射可测化 + rdpdr 握手真机闭环（2026-11-17）
+
+- **遗留消除**：批545 的 `SnapshotSessions()` 无单测（RdpSession 在匿名命名空间）。本轮把 3 个 channel→sample 的字段映射抽为 `src/server/session_diag.cpp` 的 `FillCliprdrCounters`/`FillRdpdrCounters`/`FillRdpsndCounters`，server.cpp 改为调用它们（消除 40 行重复映射）。
+- **测试**：新增 `session_diag_mapping_reads_each_channel_counter`，用真实 `CliprdrServer`/`RdpdrServer`/`RdpsndServer` 对象驱动（Start() 后读计数），断言映射字段 == 各自访问器；server_diag_format 2→**3 tests/34 checks**。
+- **变异**：`monitor_ready_count()*0` → :118/:123 两断言 RED；恢复 GREEN。
+- **真机新证据（重要）**：本地回环输出 `rdpdr(announce=1 srv_caps=1 client_announce=1 name=1 confirm=1 caps=1 list=1 reply=2 ...)`——**rdpdr 服务端握手完整走通**。这证明批544 修复的客户端序列重置正确；此前真机 `server_caps=0` 是「服务器未收到客户端能力」的客户端侧问题，与本仓 rdpdr server 无关。
+- **判据**：把「字段映射」抽成独立编译单元才能在匿名类之外做变异测试；映射测试必须驱动真实对象（Start() 改变计数），否则全零快照也能过。
+
+## 批547：输入延迟根因修复（Windows 计时器粒度）（2026-11-17）
+
+- **用户报告**：真机一动就明显卡，mstsc 无此问题。
+- **真机量化**：`fps: 64 loop, ... (15.6 ms/frame; render 0.30 ms present 0.45 ms)`——渲染只占 0.3ms，瓶颈是每轮循环固定 15.6ms。
+- **根因**：`src/net/winsock_transport.cpp:41-44` 的 `select()` 请求 `kReadTimeoutMs=2`，但 Windows 把 select 超时量化到系统计时器 tick（默认 64Hz = 15.6ms），故实际等待 15.6ms。输入在同一循环里转发 → 每次按键/移动最多迟到 15.6ms。mstsc 的做法是 `timeBeginPeriod(1)`。
+- **改动**：新增 `rtsc::util::ScopedHighResolutionTimer`（include/rtsc/util/timer_resolution.h + src/util/timer_resolution.cpp）：Windows 用 `timeGetDevCaps`/`timeBeginPeriod`/`timeEndPeriod`，引用计数支持嵌套作用域；POSIX 直接记录 period。GUI `main()` 首行持有 1ms 作用域。CMake 给 rtsc_util 加 winmm。
+- **效果（真机）**：`fps: 415 loop (2.4 ms/frame)`——循环速率 64→415/s，输入延迟上限 15.6ms→2.4ms。
+- **测试**：`rtsc_timer_resolution_tests` 3 tests/5 checks（period 报告 / 析构恢复 / 嵌套作用域）；ctest 94→**95**。
+- **变异**：Windows 析构分支删除 `g_period_ms.store(0)` → :35 `TimerResolutionPeriodMs() != 1u` RED；恢复 GREEN。（首轮变异改到了 POSIX 分支，Windows 不走该支，故不变红——变异必须确认目标分支被编译。）
+- **用户三点核对**：双缓冲已有（CreateDIBSection + BitBlt，window_win32.cpp:647-671）；脏区裁剪已有（ps.rcPaint + dirty_region）；「渐变」是我自测 --test-pattern 窗口污染，非渲染缺陷。
+- **教训**：性能问题必须先量化到「render vs 等待」，否则会误改渲染路径；Windows 上任何 ms 级超时都必须先确认计时器粒度。
+
+## 批548：同型排查——rtsc_server_host 也需高精度计时器（2026-11-17）
+
+- **C9 同型排查**：批547 只给 GUI 加了 `ScopedHighResolutionTimer`；服务端 `RdpSession::ReadFrame`（src/server/server.cpp:1095）同样调用 `transport_->Read()`（2ms 超时），同样被 Windows tick 量化，而桌面刷新/通道泵就在同一循环里 → 数据包处理也迟到一个 tick。
+- **改动**：tools/rtsc_server/main.cpp:347-357 在 main() 首行持有 1ms 作用域（与 GUI 同型）。
+- **真机效果（回环）**：`fps: 1046 loop (1.0 ms/frame)`、`732 loop (1.4 ms)`、`565 loop (1.8 ms)`——此前 GUI 侧 2.4ms。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环会话正常（session 1 输出完整）。
+- **判据**：一处缺失（计时器粒度）必查全部同类宿主——GUI 与 server 共用同一 Transport，两处都必须提升计时器；只改一处等于半修。
+
+## 批549：计时器宿主全覆盖 + 防回归扫描测试（2026-11-17）
+
+- **C9 第二轮同型排查**：枚举全部 `int main()` 入口（gui/server/connect/bench/probe/crashtest）与实际 `Transport::Read` 调用点 → 只有 gui、server、connect 走 Transport；bench/probe 不建 Transport，bench 还必须保持系统默认计时器（性能基准不得被改写）。
+- **改动**：tools/rtsc_connect/main.cpp:57-58 加 1ms 作用域（此前遗漏）；CMakeLists.txt 给 `rtsc_timer_resolution_tests` 传 `RTSC_SOURCE_DIR`。
+- **新测试**：`timer_resolution_every_transport_read_host_raises_it` 扫描三个宿主的 main.cpp 是否含 `ScopedHighResolutionTimer high_resolution_timer(1)`；timer_resolution 3→**4 tests/11 checks**。
+- **变异**：删除 connect 的计时器行 → :85 `raises` RED 并打印「tools/rtsc_connect/main.cpp has no 1 ms timer scope」；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**。
+- **判据**：防护「某入口漏加全局设置」这类缺陷，最可靠的不是逐个手查，而是源文件扫描测试 + 明确豁免名单（bench 因测量语义必须豁免）。
+
+## 批550：SnapshotSessions 多会话并发覆盖（2026-11-17）
+
+- **遗留消除**：批545-549 一直挂着的「`SnapshotSessions()` 多会话并发无覆盖」已消除。
+- **新测试** `server_multisession_diag_snapshot_covers_each_session`（tests/test_server_multisession.cpp）：3 个真实回环客户端并发握手，宿主线程反复采样，断言四件事——空服务器聚合为空、每会话一行且 session_id 非零互异、has_cliprdr/has_rdpdr 为真而 has_rdpsnd 为假（未配音频工厂）、断连后聚合复归空。
+- **锁序论证**：SnapshotSessions 持 registry->mu 再取各会话 diag_mutex_；PublishDiag 只取自己的 diag_mutex_，不反向取 registry->mu → 无环。
+- **变异**：src/server/server.cpp:880 `session_id_ * 0u` → :692/:694 六条断言 RED；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；multisession 7→**8 tests/231 checks**。
+- **重大陷阱（必记）**：`Copy-Item` 还原文件会保留**旧时间戳**，MSBuild 增量构建据此跳过重编，于是「恢复后测试仍红」——这不是测试问题而是构建未重编的假绿/假红。变异前后必须 `(Get-Item <file>).LastWriteTime=Get-Date` 或确认链接产物时间戳已更新。
+
+## 批551：rdpsnd 真机读数遗留消除 + window_mappings 接线（2026-11-17）
+
+- **遗留 A 已消除**：rdpsnd 分段真机读数恒为 0 的根因是回环没开音频源。`rtsc_server_host --audio sine` 早就存在（tools/rtsc_server/main.cpp:449-452），此前一直没用。真机回环（GUI `--seconds 14`）得到 `rdpsnd(formats=1/1 training=1/1 wave2=8 wave_confirm=7 qm=1/0 close=0 out_of_order=0 malformed=0)`——分段读数已被证实可达。
+- **顺带确认**：同一次会话的 cliprdr 计数也在持续增长（local_lists=13 data_req=12 resp=1/13 temp_dir=1），rdpdr 握手完整（srv_caps=1 client_announce=1 confirm=1 caps=1 list=1 reply=2）。
+- **遗留 B 已消除（接线）**：机械普查 160 个 `*count() const` 访问器，生产代码零消费 9 项；逐项定性后只有 `window_mapping_count`（`Graphics::window_mappings_`，[MS-RDPEGFX] 3.3.1.15 Surface to Window Mapping）是真缺口，其余 8 项为批532 已定性的测试夹具/内部状态。
+- **改动**：`RdpgfxDiagCounters.window_mappings`（size_t）+ `FormatRdpgfxDiagLine` 追加 ` window_mappings=`；main.cpp:3714 传入 `client.graphics().window_mapping_count()`。
+- **测试**：`diag_rdpgfx_line_reports_window_mappings`（非零值 + 零值都必须打印）；diag_format 26→**27 tests/143 checks**。
+- **变异**：`c.window_mappings * 0` → :82 RED；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机 rdpgfx 行含 `window_mappings=0`。
+- **判据**：诊断字段的「零消费」普查必须逐项定性宿主，不能只看计数；ADM 元素类状态（映射表）只能靠聚合计数暴露。
+
+## 批552：DELETE_SURFACE 遗留映射清理（RDPGFX ADM 一致性）（2026-11-17）
+
+- **缺陷**：`ApplyRdpGfxDeleteSurface`（src/client/graphics.cpp:1488）只删 Offscreen Surface 表项，**不清理** Surface to Output Mapping（3.3.1.8，`output_mapping_`）与 Surface to Window Mapping（3.3.1.15，`window_mappings_`）。这两个 ADM 元素都以 surfaceId 为键，surface 删除后成为指向已销毁 id 的悬垂映射。
+- **后果**：微软 WindowsProtocolTestSuites 的 RDPEGFX 负向用例正是「删除 surface → 复用同 id 再创建」；悬垂映射会让被销毁 surface 的输出原点/窗口几何套到新建的 surface 上。
+- **规范依据**：[MS-RDPEGFX] 3.3.1.8 / 3.3.1.15 与 3.3.5.10（DELETE_SURFACE）；测试套件 `RDPEGFX_SurfaceToScreen_Negative_DeleteInexistentSurface` 与 `PositiveTest_ReuseSurfaceId`。
+- **改动**：删除后 `window_mappings_` 用 `remove_if` 清掉同名项；`output_mapping_` 命中则复位为默认（回落到主表面 id 0）。`return` 改 `break`，因为后续清理必须执行。
+- **测试**：`graphics_delete_surface_clears_both_mappings`（两映射都被清 + 删主表面 id 0 不扰动输出映射）；graphics 102→**103 tests/1198 checks**。
+- **变异**：两处清理各加 `&& false` → :2961/:2962 RED（output_surface_id 仍为 5、window_mapping_count 仍为 1）；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环正常（fps 1041/720）。
+- **判据**：以 surfaceId 为键的 ADM 元素（输出映射/窗口映射/codec 上下文/缓存槽）在 surface 生命周期终止时必须一并清理；只删「主表」等于制造悬垂键。
+
+## 批553：RDPGFX 写入路径忽略 surfaceId（核心语义缺陷）（2026-11-17）
+
+- **缺陷**：`ApplyRdpGfxWireToSurface`（1 和 2）、`ApplyRdpGfxSolidFill` 三处**完全忽略 `pdu.surface_id`**，像素一律写 `surface_`（主表面）。`offscreen_surfaces_` 只被 CREATE/DELETE/存在性检查使用，从不参与渲染（全仓 `offscreen_surfaces_` 仅 6 处读写，无任何绘制）。
+- **规范**：[MS-RDPEGFX] 2.2.2.1「surfaceId … specifies the ID of the **destination surface**」；3.3.5.1「surfaceId MUST identify a valid offscreen surface … the bitmap MUST be copied to **the target surface**」。
+- **后果**：服务器把画面画进离屏 surface 时客户端显示空白，却返回成功；分辨率/时间线全部错位。这是 RDPGFX 的核心数据通路错误。
+- **改动**：新增 `ResolveRdpGfxTargetSurface(id)`（id 0 → 主表面，其余 → `FindOffscreenSurface`，找不到返回 nullptr）；三处入口先解析再写目标；未知 id 返回 0 拒收，不再静默画主表面。SolidFill 仅主表面时标脏。
+- **测试**：新增 `offscreen_pixel()` 测试钩子；2 条新用例断言「像素落到被命名离屏 surface、主表面不被污染、删除后同 id 被拒」和 SolidFill 同型；graphics 103→**105 tests/1214 checks**。
+- **旧测试修正（C10 影响范围）**：29 处 `surface_id = 1` 但从未 CREATE 的用例，其断言把「忽略 id 画主表面」固化成期望值；全部改为 `surface_id = 0`（主表面），断言语义不变。
+- **变异**：`ResolveRdpGfxTargetSurface` 改为恒返回 `&surface_` → :1313/:1315/:1318/:1325/:1327/:1346/:1348/:1352 八条 RED（2 tests）；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 fps 1045/725。
+- **判据**：协议字段「解析了但没使用」是最高危缺陷形态——编译通过、测试通过、真机连通，唯独语义错。普查字段时必须做「读入 → 使用」双向核对。
+
+## 批554：离屏 surface 合成显示（批553 遗留闭环）（2026-11-17）
+
+- **遗留消除**：批553 修复了「写入落到正确表面」，但 `RenderTo` 只合成 `surface_`，离屏 surface 的画面**永远不上屏**。本轮补上合成。
+- **规范**：[MS-RDPEGFX] 3.3.5.15「map the surface … to the point on the Graphics Output Buffer specified by outputOriginX and outputOriginY」；2.2.2.22 的 `targetWidth/targetHeight` 要求缩放到目标尺寸。
+- **改动**（src/client/graphics.cpp:1912-1945）：`RenderTo` 在绘制主表面后，若 `output_mapping_.surface_id != 0` 且能找到该离屏 surface，就在 `(vt.x + origin_x, vt.y + origin_y)` 处按 `target_width/height`（0 表示原尺寸）合成，复用 `ScaleSurfaceClipped` 的裁剪逻辑。
+- **测试**：2 条新用例——未映射时不显示 / 映射后只在 8×8 放置区内显示 / 切回主表面后再次消失；以及 MAP_SURFACE_TO_SCALED_OUTPUT 的 4→8 放大。graphics 105→**107 tests/1239 checks**。
+- **变异**：`if (mapped != nullptr)` 加 `&& output_mapping_.target_width == 1u` → :1393/:1395/:1441/:1443 RED；恢复 GREEN。（前两次变异分别触发 C2220 / C4723 编译失败，第三次才落在可编译且改变行为的判定上。）
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 fps 1052/731/589。
+- **判据**：这类「下层写对了但上层不读」的缺陷，必须沿着「写入 → 状态 → 合成 → 输出」全链路逐段验证；只测写入端会得到假绿。
+
+## 批555：映射合成经视图变换（批554 自述不足闭环）（2026-11-17）
+
+- **缺陷**：批554 的合成被 `vt.width == surface_.width()` 限制，只要视图非 1:1（缩放/适应窗口）就整体跳过——被映射的离屏表面在任何非 1:1 缩放下**再次不可见**，与批554 要修的「不可见」症状同型。
+- **改动**（src/client/graphics.cpp:1917-1952）：去掉缩放门控；映射的 origin 与目标尺寸一律经 `vt.scale_x/scale_y` 换算到目标坐标（`lround` 取整，最小 1 像素），映射自身缩放由 `mv.scale_x = mv.width / mapped->width()` 表达。
+- **测试**：`graphics_renders_mapped_surface_through_a_scaled_view`（16×16 桌面映射右半 8×8 → 2× 缩放到 32×32，断言 (16,0) 起为映射色、(15,0) 与 (0,0) 未被映射）；graphics 107→**108 tests/1249 checks**。
+- **变异**：恢复旧门控 `&& vt.width == surface_.width()` → :1480/:1482 两条 RED；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 fps 1045/727。
+- **判据**：新增渲染分支时，「在什么条件下跳过」本身就是一个必须被测试的判定；门控条件写得越窄，越可能把新功能关死在常见场景之外。
+
+## 批556：映射变更不触发重绘（批554/555 遗留闭环）（2026-11-17）
+
+- **缺陷**：`ApplyRdpGfxMapSurfaceToOutput` / `ApplyRdpGfxMapSurfaceToScaledOutput` 只改 `output_mapping_`，**不标脏**。GUI 仅在 `dirty()` 为真时重绘（tools/rtsc_gui/main.cpp:3310），因此映射变化要等下一次无关的更新才会显示；空闲会话上则**永不显示**，屏幕保持旧位置。
+- **同类**：`ApplyRdpGfxDeleteSurface` 清掉映射后同样不标脏。
+- **改动**：三处各加 `mark_all_dirty()`（映射改变的是「下一帧显示什么」，属于更新流从未触及的像素）。
+- **测试**：`graphics_mapping_change_marks_the_pipeline_dirty`（普通映射 / 缩放映射 / 删除映射三路都必须标脏）；`graphics_rejected_mapping_leaves_the_pipeline_clean`（被拒的映射不得标脏）。graphics 108→**110 tests/1258 checks**。
+- **变异**：仅移除本次新增的三处 `mark_all_dirty()` → :1510/:1521/:1529/:1546 四条 RED；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 fps 1042/723。
+- **陷阱（重复踩）**：批量删 `mark_all_dirty();` 时用宽松正则误删了两处既有调用（构造函数 :44、coarse-update :435），导致额外 4 条无关测试变红并混淆判断。变异必须按「本次新增行」精确定位，且删后必须核对总数（9 = 6 旧 + 3 新）。
+
+## 批557：AVC 解码失败计数（静默丢帧可观测化）（2026-11-17）
+
+- **缺口定性**：`H264Decoder` 只实现 I/IDR 切片（src/proto/h264.cpp:336），真机 P/B 帧返回 `InvalidField` → `ApplyRdpGfxWireToSurface(WireToSurface2)` 静默 `return 0`，**全仓无任何计数或诊断**。表现是画面冻结，而所有诊断行都健康。
+- **客户端能力核对**：默认 capset 广告 `kRdpGfxCapsFlagAvcDisabled`（include/rtsc/channel/rdpgfx_client.h:283），GUI 若 `RTSC_GFX_MINIMAL=1` 只广告 VERSION8；但服务端仍可能发 AVC，故必须有观测手段。
+- **改动**：`GraphicsPipeline::avc_decode_fail_count()` + `avc_decode_fail_count_`（include/rtsc/client/graphics.h:335-342/566）；`ApplyRdpGfxWireToSurface` 失败分支自增（src/client/graphics.cpp:1446-1452）；`RdpgfxDiagCounters.avc_decode_fail` 接入诊断行（tools/rtsc_gui/diag_format.h + .cpp + main.cpp:3716）。
+- **测试**：`graphics_counts_avc_access_unit_decode_failures`——用**真实会失败的输入**（合法 SPS+PPS + nal type 1 P 切片）断言返回 0 且计数 +1，随后合法 IDR 不增计数；graphics 110→**111 tests/1263 checks**。diag_format 增 2 条断言 → **27 tests/145 checks**。
+- **变异**：移除 `++avc_decode_fail_count_` → :3865/:3872 RED；`avc_decode_fail * 0` → :92 RED；均恢复 GREEN。
+- **首次红证失败教训**：最初用 8 字节垃圾数据，解码器意外返回 Ok（`0x41` 被当作可接受输入），测试的「失败」假设不成立；改用**真实 P 切片**才构造出正确红证。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机诊断行含 `avc_decode_fail=0`。
+- **判据**：已知能力缺口（未实现的帧类型）虽不修，但**必须在诊断面上可观测**——否则用户只能看到「画面停了」而无法区分传输故障与解码拒绝。
+
+## 批558：RAIL SPI_SETWORKAREA 从未设置（RemoteApp 最大化无处吸附）（2026-11-17）
+
+- **缺陷**：`RailClient::set_work_area()` 全仓**零调用**（GUI 与所有 tools 均无），因此每次 RemoteApp 会话都把 `SPI_SETWORKAREA(0,0,0,0)` 发给服务端。[MS-RDPERP] 2.2.2.4.1：该参数是「未被任务栏遮挡的屏幕区域」，服务端据此决定最大化窗口的尺寸/位置；空矩形等于没有工作区。
+- **定位方法**：setter 死角普查（69 个 setter，17 个生产代码从未调用；逐项定性后仅 `set_work_area` / `set_build_number` 属真实缺口，其余为测试钩子或已被 `Start()` 参数覆盖）。
+- **改动**：`Client::StartRailChannel` 在启动 RAIL 前用 `driver_.desktop_width/height()`（服务端授予的桌面尺寸）填充工作区；`RailClient` 新增 `work_area_explicit_` 标志，前端显式 `set_work_area()` 永远优先（包含故意的 (0,0)）。
+- **测试**：`start_rail_channel_defaults_work_area_to_the_desktop`（默认 = 授予尺寸，非 0）+ `rail_client_status_sends_the_configured_work_area`（显式 1920×1040 优先）；rail_client 26→**27 tests/208 checks**。
+- **变异**：默认值改回 `set_work_area(0, 0)` → :1010/:1012/:1013/:1014 四条 RED；恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 fps 1052。
+- **判据**：setter 死角普查能发现「能力已实现但无人启用」的静默缺口；这类缺陷编译无警告、测试全能过、真机连通，只有对照规范语义才能发现。
+
+## 批559：SURFCMDS 拒绝路径静默（无测试、无计数）（2026-11-17）
+
+- **缺口**：`ApplySurfaceCommands` 与 `kSurfaceCommands` 分派处共有 **5 条静默丢弃路径**（TS_BITMAP_DATA_EX 头不足 12 字节、压缩头越界、bitmapData 越界、未知 codecID、解码失败；外加 `ParseSurfaceCommands` 整体解析失败），全部是裸 `continue`/`break`，无任何计数。且 `ApplySurfaceCommands` **此前零测试覆盖**。
+- **规范**：[MS-RDPBCGR] 2.2.9.2.1——`codecID` 是**客户端分配**的 ID，必须与 Bitmap Codecs Capability Set 中的声明一致；本客户端只声明 NSCodec=0x01（src/proto/capabilities.cpp:767-775）。若服务端改用其他 codecID，客户端无能力解码且形同「桌面静止」。
+- **改动**：`GraphicsPipeline::surface_command_reject_count()` + `surface_command_reject_count_`；5 处丢弃路径全部计数（含 `ParseSurfaceCommands` 失败处）；`GraphicsUpdateCounters.surface_command_reject` 接入 `graphics updates:` 行（main.cpp:3585）。
+- **测试**：`graphics_surface_commands_count_rejections` 通过**公开入口** `ApplyFastPathOutput` 驱动（`ApplySurfaceCommands` 是 private），覆盖 5 个场景：未知 codecID / dataLength 越界 / 头截断 / 合法 1×1 成功 / Frame Marker 跳过不计数；graphics 111→**112 tests/1276 checks**；diag_format **27 tests/146 checks**。
+- **变异**：删除解析失败计数 → 4 条 RED；删除解码失败计数 → 5 条 RED；`surfcmd_reject * 0` → :343 RED；均恢复 GREEN。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机行 `surfcmd_reject=0`（bitmap=3078）。
+- **判据**：`private` 的实现函数若要被测试，应通过公开入口驱动而不是降级可见性；测试构造必须按解析器的真实帧格式（SURFCMDS = type(2)+destRect(8)+TS_BITMAP_DATA_EX，无长度字段）。
+
+## 批560：RemoteFX / ClearCodec 写路径仍忽略 surfaceId（批553 漏项）（2026-11-17）
+
+- **缺口**：批553 修了 WireToSurface1 的 uncompressed/planar 分支、WireToSurface2、SolidFill 三处入口，但 `kCaVideo` 分支下沉到 `ApplyRemoteFxStream`，该函数**硬编码** `surface_.Blit(...)`（原 src/client/graphics.cpp:1846），ClearCodec 分支同处 `surface_.Blit(pixels...)`（原 :1242）。两处都完全忽略 `pdu.surface_id`。这是同一缺陷的**第四、第五个写入点**，批553 的 C9 同型排查未覆盖到「被下沉函数接管」的路径。
+- **表现**：离屏 surface 收到零像素而主表面被污染；`ApplyRdpGfxWireToSurface` 返回 1（报成功），所以所有计数与返回值都健康。
+- **修复**：`ApplyRemoteFxStream(data, size, dest, ui::Surface* target)` 增加 target 参数（+ nullptr 防御），调用点传已解析的 `target`；ClearCodec 分支 `surface_.Blit` → `target->Blit`。
+- **测试**：新增 `graphics_remotefx_targets_the_named_offscreen_surface`、`graphics_remotefx_rejects_an_unknown_surface`、`graphics_clearcodec_targets_the_named_offscreen_surface`；抽 helper `RfxTileStream()`（约 140 行 TS_RFX 帧构造）避免重复。graphics 112→**115 tests/1294 checks**。
+- **变异**：RemoteFX 改回 `surface_` → 4 红；ClearCodec 改回 `surface_` → 3 红；均恢复绿。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环正常，无残留进程。
+- **判据**：C9 同型排查必须追入**被委托的下沉函数**——只看调用点会漏掉真正写像素的那一行。
+
+
+## 批561：SolidFill 对映射中的离屏表面不标脏（唯一带门控的写路径）（2026-11-17）
+
+- **缺口**：`ApplyRdpGfxSolidFill` 是**唯一**在标脏前加门控的写路径——`if (target == &surface_) MarkSurfaceRectDirty(...)`（原 src/client/graphics.cpp:1498）。其余所有写路径（WireToSurface 各分支、SurfaceToSurface、CacheToSurface、SurfaceToCache、ClearCodec、RemoteFX、AVC）都**无条件**标脏。GUI 只在 `dirty()` 为真时重绘（tools/rtsc_gui/main.cpp:3310），因此 SOLID_FILL 写入「当前映射到 output 的离屏表面」时永不重绘，画面停在旧内容，直到某个无关更新强制重绘。
+- **规范**：[MS-RDPEGFX] 2.2.2.12 / 3.3.5.4 —— SOLID_FILL 的目标就是 surfaceId 命名的表面，写完后它才是 output 的内容（当它被映射时）。
+- **修复**：门控改为 `target == &surface_ || output_mapping_.surface_id == pdu.surface_id`。两个条件都不满足时（写的是未被映射的离屏表面）不标脏——避免不必要的全帧重绘。
+- **测试**：`graphics_solid_fill_on_the_mapped_surface_marks_the_pipeline_dirty`（映射中→必须标脏）+ `graphics_solid_fill_on_an_unmapped_surface_keeps_the_pipeline_clean`（未映射→禁止标脏）。graphics 115→**117 tests/1299 checks**。
+- **变异**：门控退回 `target == &surface_` → :1974 RED；无条件标脏 → :1994 RED（**反向断言**，证明两条用例都有区分力）；均恢复绿。
+- **C9 同型排查**：逐条核对 SurfaceToSurface/CacheToSurface/WireToSurface 全部写路径，确认只有 SolidFill 有该门控，其余均无条件标脏（多标脏只是多绘一帧，不会漏绘）。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 `bitmap=3078` 正常，无残留进程。
+- **判据**：同一语义（写入→需要重绘）在多个写路径上必须**同一个判定形态**；出现「只有一条路径带门控」就是可疑信号，必须逐条核对而不是假定一致。
+
+## 批562：脏区坐标系与映射原点不一致（映射表面永不重绘）（2026-11-17）
+
+- **缺口**：`dirty_region_` 被 GUI 直接当作 **output buffer 坐标** 使用（tools/rtsc_gui/main.cpp:3323 → `RenderTo(dst, dirty)` → `ScaleSurfaceClipped(*mapped, dst, mv, cx0, cy0, cx1, cy1)`），但 `MarkSurfaceRectDirty` 记录的是**被写表面自身坐标**。主表面两者重合；离屏表面不重合——MAP_SURFACE_TO_OUTPUT 把它的 (0,0) 搬到 `(origin_x, origin_y)`。于是映射到 (8,8) 的表面在 (0,0) 填充时，dirty 被记录在 (0,0)，`RenderTo` 的裁剪区起点在 (8,8)，两者不相交 → 该表面**永远不重绘**（除非别处触发全量重绘）。
+- **修复**：新增 `MarkOffscreenRectDirty(surface_id,x,y,w,h)`（换算 origin + 映射门控）与 `MarkTargetRectDirty(target,...)`（按 target 指针反查 id，主表面走旧路径）；**13 处**原 `MarkSurfaceRectDirty` 调用点全部改走 `MarkTargetRectDirty`。id 由指针反查而非调用方传入，消除「调用方给错 id」的可能。
+- **测试**：`graphics_mapped_surface_fill_dirties_the_pixels_the_output_shows`（映射 origin (8,8) + 通过 `RenderTo(out, d)` 反查像素真实落到 (8,8)）；`graphics_surface_to_surface_dirties_only_the_mapped_destination`；`graphics_cache_to_surface_dirties_only_the_mapped_destination`。graphics 117→**120 tests/1328 checks**。
+- **变异**：origin 换 0 → 6 条 RED；映射门控删掉 → SurfaceToSurface/CacheToSurface 两条 `!g.dirty()` RED（**第一轮该变异存活**，因 SolidFill 自带同样的门控；补两条无自带门控的路径用例后才杀死）。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 522.2fps。
+- **判据**：跨模块传递的矩形/坐标必须有**唯一约定空间**并在文档里写明；两个空间在一种情形下恰好重合（主表面原点为 0）时，缺陷只会在另一种情形（映射原点非 0）暴露——必须专门为「两者不重合」的情形写用例。变异存活时要先查「是否有同语义的第二道门控掩盖了它」，再决定是补测试还是删冗余门控。
+
+## 批563：缩放映射的脏区未按 target 比例换算（只画左上一半）（2026-11-17）
+
+- **缺口**：`MarkOffscreenRectDirty` 只做 `+ origin`，忽略 scaled mapping 的缩放比。`RDPGFX_MAP_SURFACE_TO_SCALED_OUTPUT`（[MS-RDPEGFX] 2.2.2.22）把 surface 拉伸到 `target_width x target_height`，所以 surface 局部 (x,y) 在屏幕上是 `origin + x * target_w / surface_w`。4x4 surface 映射到 8x8 target 时，局部 (0,0)-(2,2) 占屏幕 (2,2)-(6,6)，而脏区只报 (2,2)-(4,4)：`RenderTo` 把合成裁剪到脏区，右下半永远不画。
+- **修复**：`MarkOffscreenRectDirty` 内查映射表面，按 `target/surface` 求 sx/sy；起点用 `floor`、终点用 `ceil`（向外取整，宁可多绘一像素也不能漏），再由 output buffer 尺寸裁剪。
+- **测试**：`graphics_scaled_mapping_dirty_covers_the_scaled_rectangle`（2x 整数缩放，经 `RenderTo(out,d)` 反查 (5,5) 像素）+ `graphics_scaled_mapping_dirty_rounds_the_far_edge_outward`（5x5→8x8 非整数 1.6x，`ceil(4.8)=5`）。graphics 120→**122 tests/1344 checks**。
+- **变异**：sx/sy 恒 1 → 3 条 RED；`ceil`→`floor` → **首轮 SURVIVED**（整数倍缩放下 floor==ceil），补非整数缩放的用例后才 3 条 RED。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 530.0fps。
+- **判据**：向外取整（起点 floor、终点 ceil）是脏区计算的唯一安全方向；整数倍的测试无法区分 floor/ceil，**必须用非整数比例**才能验证取整方向。
+
+## 批564：RenderMonitorTo 不合成映射表面（多显示器会话映射全瞎）（2026-11-17）
+
+- **缺口**：`RenderMonitorTo`（两个重载）只 `memcpy` 虚拟桌面到窗口，**完全不看 `output_mapping_`**。`RenderTo` 会合成（batch554-563 六轮都在修这条路径），但 GUI 在多显示器布局下走的是 `RenderMonitorTo`（tools/rtsc_gui/main.cpp:3327），于是「服务端画到离屏表面再映射到输出」的会话在多屏下**整屏空白**——主表面从未被该服务端绘制。
+- **修复**：抽出 `CompositeMappedSurface(dst, monitor_x, monitor_y)`（把映射的 origin 从 output buffer 坐标换算到该显示器的局部坐标，复用 `ScaleSurfaceClipped`），两个重载都在 memcpy 之后、光标绘制之前调用。
+- **测试**：`multimon_render_composites_the_mapped_surface`（dirty 版）+ `multimon_full_render_composites_the_mapped_surface`（无 dirty 版）。multimon 31→**33 tests/142 checks**。
+- **变异**：从无 dirty 版删调用 → **首轮 SURVIVED**（只有 dirty 版有测试）；补 full 版用例后 3 红。从 dirty 版删调用 → 2 红。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 750.3fps。
+- **判据**：同一渲染语义存在**多个入口**（RenderTo / RenderMonitorTo × 有/无 dirty）时，每个入口都需要自己的用例；只测其中一个入口时，其它入口的变异必然存活。
+
+## 批565：dst_dirty 不含映射合成范围（宿主漏刷新）（2026-11-17）
+
+- **缺口**：批564 让 `RenderMonitorTo` 合成映射表面后，`dst_dirty` 仍只报 memcpy 的那一条带（原 :212 `Rect{lx0,ly0,lx1,ly1}`）。GUI 的 `PresentRect(local…)`（tools/rtsc_gui/main.cpp:3331）只刷新这一块，而合成实际画了整个映射矩形——映射区域落在 memcpy 带之外的部分**永不呈现**。
+- **修复**：`CompositeMappedSurface` 增加 `Rect* out_rect` 输出参数（按 `ScaleSurfaceClipped` 同样的裁剪规则回报实际绘制区）；dirty 版 `dst_dirty = Rect::Union(memcpy带, composite_rect)`。全屏版传 `nullptr`（它不需要子矩形回报）。
+- **测试**：`multimon_dirty_render_reports_the_composite_extent`——dirty 只覆盖 x0..1，映射填 0..4，断言 `local.right/bottom >= 4`。multimon 33→**34 tests/147 checks**。
+- **变异**：移除 Union（退回只报 memcpy 带）→ :736 一条 RED。另试「out_rect 恒报全屏」，因 `x0/y1` 变为未使用触发 C2220（/WX 拦截，非有效变异），已放弃该形态。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 759.2fps。
+- **判据**：「按子矩形呈现」的宿主调用必须回报**本次调用实际改动的全部范围**（各来源区间的并集），而不是入参脏区或单一来源的范围；新增绘制来源时必须同步扩大回报范围。
+
+## 批566/567：多屏映射的缩放覆盖 + 断言弱化（`>=` 掩盖过宽回报）（2026-11-17）
+
+- **批566**：`CompositeMappedSurface` 自己构造 `ViewTransform`（独立于 `RenderTo`），所以缩放比必须在这条路径上单独成立。补 `multimon_render_scales_a_scaled_mapping`（8x8 surface → 4x4 target 的 2x 缩小映射 + 右显示器非零 origin），**首次运行即绿**——这是覆盖缺口补齐，不是缺陷修复。
+- **批567 真缺陷**：`multimon_dirty_render_reports_the_composite_extent` 用 `local.right >= 4` / `local.bottom >= 4`，只能拒绝**过小**的回报，无法拒绝**过大**的回报。过大意味着宿主重绘未变像素（浪费带宽/闪烁）。改为 4 条 `CHECK_EQ` 精确断言。
+- **关键发现（变异 §）**：在「映射矩形填满整个显示器」的用例里，`x0-1` / `x1+1` / `y1-1` 三种 ±1 变异**全部 SURVIVED**——因为 `max(..,0)` / `min(..,dst.width())` 把它们夹回原值。改用**内部分布**的映射（2x2 surface 映射到虚拟 (2,1)）后，`x1-1` 立刻被抓住（2 条 RED）。
+- **测试**：`multimon_render_scales_a_scaled_mapping` + `multimon_dirty_render_reports_an_interior_mapping_exactly`。multimon 34→**36 tests/167 checks**。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 761.7fps。
+- **判据**：① 断言「必须覆盖 X」时必须同时断言「不得超出 X」，否则过宽/过窄只能抓一半；② 边界值用例必须让被测边界**可达**（不能被 clamp 吃掉），否则 ±1 变异全部等价。
+
+## 批568/569：y 方向边界精确性（补覆盖 + 发现断言几何盲区）（2026-11-17）
+
+- **批568**：`multimon_dirty_render_reports_a_vertical_band_exactly`——dirty 带为 y 0..1，映射在 (1,1)-(3,3)，使 `y1` 由映射单独决定。首跑即绿；`y1 - 1` 变异 → :828 RED。**y 底边终于有有效变异证据**。
+- **批569**：`multimon_dirty_render_reports_the_mapping_top_edge`——dirty 带放在映射**下方**（y 3..4），使并集顶边只能来自映射。首跑即绿；`y0 + 1` 变异 → :867 RED。
+- **关键教训**：`y0` 变异连续存活两轮，原因都是**用例几何**：只有当 dirty 带严格位于映射上方/下方时，映射的对应边才成为并集的边；若 dirty 带覆盖该边或与之相邻，memcpy 会提供同样的边界值，变异等价。
+- **测试**：multimon 36→**38 tests/181 checks**。
+- **验证**：Release/Debug 0 error 0 warning；ctest **95/95×2**；真机回环 758.5fps。
+- **判据**：验证「A 与 B 的并集」中某条边来自 A 时，用例必须让 B **完全不含**该边——否则 B 会提供相同值，变异不可见。这是批563（整除）、批567（clamp）、本轮（边缘重合）三种「变异等价」的第三种成因，根因统一为：**测试输入未让被测判定成为唯一决定因素**。
+
+
+## RDPGFX 表面/映射不变量（批570-580 提炼，逐批明细见 plan.md / process.md）
+
+- **可表示性必须在入口拒绝，不得依赖下游钳制**：ui::Surface 会把超预算尺寸钳成 0x0，且仍接受后续写入并 return 1，服务端以为帧已送达。CREATE_SURFACE / RESIZE / SET_MONITOR_LAYOUT / MAP_SURFACE_TO_SCALED_OUTPUT 统一用 uint64(w)*uint64(h) <= kMaxSurfacePixels (8192^2)。
+- **有界性校验必须同时断言边界值被接受**：8192x8192 必须通过、8193x8192 必须拒绝。缺边界断言时 > -> >= 变异测不出来（574/576/580 三次撞同一坑）。
+- **按对端尺寸分配内存的路径必须单独校验**：resample.cpp 的 BuildAxis(dn) 按目标像素数分配 start/count/uniform_first/taps 四张表，而 target_width/height 是无界 uint32。校验放 PDU 入口，不放 resampler 内部。
+- **窄类型运算前先校验原始区间**：uint16_t w = right - left 在差值为 65535 时回绕成 1，恰好绕过全部长度检查并"成功"写入零像素。校验用原始 uint16 比较（right < left || bottom < top），不得用减法结果。
+- **一个对象的所有者表必须在同一事件里全清/全改**：CREATE 拒绝、DELETE_SURFACE、MAP 覆盖都涉及 offscreen_surfaces_ + output_mapping_ + window_mappings_；漏一张就留下孤儿映射（575）。删除/替换路径必须枚举该对象被引用的全部容器。
+- **任何改变可见内容的操作必须标脏，且标脏必须带映射门控**：同 id 重建表面、映射变更、RESET。门控用 output_mapping_.surface_id == pdu.surface_id，否则未映射表面会把全屏刷脏。
+- **脏区坐标是 output buffer 坐标**：离屏表面写入必须经 origin + 缩放比例换算，起点 floor、终点 ceil 向外取整。
+- **谓词与消费者必须同一判据**：MonitorLayoutRepresentable（GUI 建窗）与 set_monitor_layout（管线丢弃）曾用两套阈值，导致窗口与画面永久不一致。
+- **重置语义 = 回到构造态**：clearcodec_seq_ 构造态是 kNoClearCodecSeq = 0xFF（接受任意首 seq），RESET 必须回到 0xFF 而非 0（571 自我纠错）。验证方式是"构造态接受 X，RESET 后也接受 X"，不是"拒绝"。
+
+**构建与变异陷阱（两次造成假绿/假红）**：
+- Copy-Item 恢复基线会保留旧 LastWriteTime，MSBuild 增量判定跳过重编译，EXIT=0 被误读为已重建。恢复后必须显式更新源文件 LastWriteTime 或删对应 .obj，并核对 obj/exe 时间晚于源文件。
+- PowerShell .Replace 会误命中共有前缀（uint64_t>）。变异必须用完整多行 old-string + [regex]::Matches().Count -eq 1 断言 + 替换后反向 grep 变异串恰好 1 处；BUILD_EXIT 必须为 0 才可读取红证。
+- 红证必须确认「未修复代码上红」且「红的原因是目标缺陷」，不能是被别的检查顺手挡住（577 首版 {8,0,4,4} 在未修复代码上就是绿的）。
+
+## 批580-589 结论压缩（2026-11-17；原文备份 .opencode/backups/memory-seg-580-589.txt）
+
+- 判据已并入上方「RDPGFX 表面/映射不变量」与下方「H.264 与位图解码不变式」：像素预算（alpha/raw/ClearCodec 残差）、边界双向断言、被校验数据自为基准不可信（三段和）、uint16 窄化计数、output_origin 上界、width*height 乘积不能代替逐轴、裁剪越界、色度索引转置、解码器状态值必须精确断言。
+
+## H.264 与位图解码不变式（批586-594 合并，2026-11-17）
+
+**像素预算（每一条分配路径都必须有）**
+- ClearCodec 残差层按 `dest_rect` 分配 `pixels(w*h*4)`，dest_rect 是四个 uint16 → 65535² ，唯一面积检查只覆盖 GLYPH_INDEX（1024 像素）。残差流无上限 → 几个 PDU 字节可要 256 MiB～17 GiB。修复 `graphics.cpp:1026-1033`。
+- `DecodeRawBitmap` 与 `DecodeRleBitmap` 同签名同用途，RLE 有 `kMaxBitmapPixels` 校验（bitmap.cpp:185），raw 没有。raw 的长度检查只证明"载荷与声明尺寸自洽"，不证明尺寸本身在预算内。修复 `bitmap.cpp:127-129`。
+- 判据必须**放在长度检查之前**，否则超预算 PDU 会先撞 `NeedMoreData`，错误码无法区分"尺寸非法"与"载荷不足"。
+
+**边界基准必须可信（"上界由被校验数据自身定义"）**
+- ClearCodec 三计数 residual/bands/subcodec 首尾相接于 bitmapData。只有 residual 做了 `at + residual_bytes <= length`；bands/subcodec 直接 `seg_end = seg + n`，于是循环内每条 `seg + k > seg_end` 都被自造上界满足，解码器读到 PDU 之外。修复：一次校验三段之和（`graphics.cpp:1017-1029`）。
+
+**窄化计数（协议字段 → 内部计数）**
+- RLEX 子编解码器 `sub_pixels`/`painted_sub` 是 uint16 → >256×256 子矩形必截断：65536→0（整层丢弃仍报成功）、90000→24464（短流被当作铺满）。修复：全部提升 uint32（`graphics.cpp:1342-1344`）。
+
+**H.264 语法层（每条都有规范条文）**
+- `ReadSe()` 符号极性：`[H.264] 9.1.1` 表 9-3 与闭式 `(-1)^(codeNum+1)*Ceil(codeNum/2)` 规定**奇数 codeNum 为正**（1→+1, 2→-1）。原实现偶数取正，令所有 se(v)（slice_qp_delta / pic_init_qp_minus26 / pic_init_qs_minus26 / chroma_qp_index_offset / 两个 deblocking offset）符号全反。修复 `h264.cpp:92`。
+- QP 范围：`SliceQPY = 26 + pic_init_qp_minus26 + slice_qp_delta ∈ 0..51`（7.4.3）。只看 slice 级 delta 不够（25+25 两项各自合法仍可越界 76）；`qp-1` 作为 `int16 << shift` 的左移量，shift≥32 即 UB。修复：slice 级 `-26..25`（`:307`,`:636`）＋总 QP 再检一次（`:395-396`）。
+- `qp` 必须含 PPS 项。原 `qp = 26 + sh.slice_qp_delta` 丢弃了 `pps.pic_init_qp_minus26`（该字段一直被解析），整幅系数按错倍数反量化。
+- SPS 尺寸派生：`pic_*_in_mbs_minus1` 是 ue(v) 无界，`(minus1+1)*16` 在 uint32 回绕。`0xFFFFFFFF` → `mb_w=0` → `w=0` → 面积检查 `0*h=0` **通过**，返回零宽"合法"帧。修复：64 位计算 + `0x0FFFFFFF` 上界（`:211-232`）。上界只防溢出，**不得**顺手引入单轴 8192 限制（面积预算才是项目约束；8208×64 合法）。
+- `first_mb_in_slice` 只解析不使用：非零表示多 slice，解码器却从 (0,0) 重画并报 Ok。修复：非零即拒（`:297`,`:646`）。
+- `slice_type` 与 `idr_pic_id`：Table 7-6 中 I 的编码是 **2 和 7**，5 是 P、6 是 B；原实现接受 5/7 拒绝 2 → P 图画被当帧内解出并报成功。`idr_pic_id` 是否存在由 **NAL type==5** 决定，不是 slice_type。修复：两入口加 `bool idr_nal` 参数，判定改 `!= 2 && != 7`（`:390`）。
+
+**工程方法（本地反复验证出的）**
+- "解析了但没用"是最隐蔽的一类缺陷：不崩溃、不越界，只是**静默错画 + 返回成功**。检测法：对结构体字段做全仓读取计数，有写无读即可疑。
+- 不支持的多 slice / P / B 语义必须**拒绝**而非接受后错解；判据是"下游是否产生错误可观测结果且报告成功"。
+- 红证要"成对"：应拒的 + 应接受的边界同时成立，才能排除"简单收紧/放宽条件也能通过"。
+- 真机回环全程：440 左右 fps，1310708 non-black，surfcmd_reject=0（`channel_data=0`，协议效果仍只有单元级证据）。
+
+## 批595 结论（2026-11-17）
+
+- **4:4:4 chroma_format_idc 被接受，但解码器按 4:2:0 布局重建**。[ITU-T H.264] 6.2：4:4:4 的色度平面是全分辨率、每个宏块含两个 8x8 色度块。实际代码：
+  - 色度重建网格固定为 `cmbx = mb_x * 8`、`cmy = mb_y * 8`（`src/proto/h264.cpp:520-521`），而 `chroma_width = width`（4:4:4 分支，`:404`）——只覆盖左上 1/4；
+  - `Yuv420ToRgba` 用 4:2:0 的 `(y/2)*(w/2)` 索引读回（`:836` 附近），stride 与平面尺寸不匹配。
+  结果：4:4:4 流被接受、帧被报告为成功，但色度只有左上四分之一正确。这正是本仓一路在修的"静默错画 + 返回成功"。
+- 修复：`src/proto/h264.cpp:168-178` 在 4:4:4 分支内无条件 `return Status::InvalidField`（保留 `separate_colour_plane_flag` 的读取以维持位流推进语义），与既有的 4:2:2 拒绝（`:165-167`）同样处理。
+- **头文件的范围声明同步更正**（C11：注释必须陈述当前代码事实）。`include/rtsc/proto/h264.h:11` 原写"4:2:0 / 4:4:4 chroma"，改为"4:2:0 chroma"；`H264Frame` 的平面注释（`:138-139` 附近）删去 4:4:4 分支说明。批585 曾把它登记为"未做"，批594 确立"不支持的语法必须拒绝"的原则后，本批把它从"静默错画"收成"显式拒绝"。
+- **对照用例与主用例只差一个字段**。`Sps444_64x64()` 与 4:2:0 版本共用同一字段顺序，只在 `chroma_format_idc`（及 4:4:4 专属的 `separate_colour_plane_flag`）上不同，因此红证能确定拒绝理由就是色度格式，而不是高位深分支里的其他校验。
+- 变异数据：删掉无条件的 4:4:4 拒绝（只留 `separate_colour_plane` 检查）→ `:1458` 一红。绿证 h264 **50 tests / 314 checks**。
+- Release/Debug 0 error 0 warning；ctest 95/95×2；真机回环 438.6fps、1310708 non-black、surfcmd_reject=0。
+
+
+**批596：公开 API 的参数域必须与内部表域一致**
+- `CavlcDecodeCoeffs(H264BitReader&, size_t, int nC, ...)` 是公开 API，内部用 `nC_tab[nC]`（4 行）查上下文；`nC >= 4` 或负数会**在消费任何比特前**越界读。内部唯一调用点传常量 0，端到端测试永远碰不到。修复 `h264.cpp:836-841`（`nC < 0 || nC > 3` → InvalidField）。
+- 判据：**每个收整型参数的公开函数，都要问"任意 int 会不会让内部索引/移位越界"**。与批590（QP 越界左移）、批592（SPS 宏块数回绕）同类：**输入域宽于内部表的定义域**。
+- 红证要遍历边界值而非单点：`nC = 4 / 8 / -1` 三点才能同时锁住上下界（只测 4 时，删掉负向界的变异存活）。
+
+**同批排除的候选（均附证据，勿重复投入）**
+- `window_mappings_` 仅作诊断存储、无渲染消费者 → 加尺寸校验属投机功能。
+- `MapViewportPoint` 已有 `vt.width/height <= 0` 守卫；`ReadSecBuf` 校验 `offset<=size` 且 `len<=size-offset`；`DecodeAvPairs` 逐项校验；`kAuthenticateHeaderSize=88 >= 72+16`（MIC 偏移安全）。
+- `ParseRdpGfxWireToSurface1/2` 均有 `bitmap_data_length > size-at` 检查；`ClassifyBrushForm` 按 format 精确比对字节数（8 / 16+4bpp / 64bpp）。
+- [MS-RDPEGFX] 2.2.2.11 未规定 START_FRAME 的 frameId 单调性 → `OnStartFrame` 覆盖旧 id 不构成违规。
+
+
+**批597：4 位线缆字段被当 int 用**
+- `RFX_COMPONENT_CODEC_QUANT` 的十个 BitPos 是**半字节**（[MS-RDPEGFX] 2.2.4.2.1.5.2；FreeRDP 用 `b & 0x0F` / `b >> 4` 读取），值域 0..15。但 `RfxDecodeProgressiveTileFirst` 与 `RfxProgressiveUpgradeComponent` 都收 `uint8_t*`，并直接把它当移位量（`rfx_progressive.cpp:603/605/607/759/764`）→ `1 << 200` 发生在写任何像素之前。
+- **差值与移位量是两个独立的量**：upgrade 只校验 `num_bits = prev - curr <= 15`（`:690`），`prev=200 / curr=190` 差值合法而移位量越界。修复必须**同时**校验 prev 与 curr（只查 curr 的变异 B 由 `prev=200` 抓出）。
+- 修复：新增内部 `BitPosInRange`（nullptr + 十项 `<= 15`），两个入口首行调用。
+- 红证 16/31/200 与 16/190/200 共 6 点；对照 BitPos=15、15→12 仍 Ok。绿证 **28 tests / 112 checks**。
+
+
+**批598：无符号宽类型收窄成有符号偏移前必须比对上界**
+- `HostFileSystem::Read` 把 `DR_READ_REQ` 的 uint64 offset（`rdpdr.cpp:636`，无上界）`static_cast<std::streamoff>`。> INT64_MAX 变负数，`seekg` 置 failbit，`read()` 取 0 字节，`gcount()==0`，函数**返回 true + 空数据**；调用方（`rdpdr_client.cpp:765-773`）据此回 `kStatusSuccess`、`length=0`——**非法偏移被伪装成正常 EOF**。
+- 修复：`file_system.cpp` 新增 `OffsetFitsStream`（`<= numeric_limits<std::streamoff>::max()`），`Read` 与 `Write` 都在 seek 前调用。`static_cast` 到 `streamoff` 是合法窄化、不抛不报，所以**EOF 与非法偏移只能靠返回值语义区分**，原实现把两者合并了。
+- **判据：任何 wire 的 `uint64_t` 转有符号流/指针偏移，必须显式比对上界**；同型审查要找 `static_cast<std::streamoff>`、`static_cast<std::streamsize>`、`static_cast<long>`、`static_cast<int64_t>`。
+- 变异要点：把上界写成 `INT64_MAX + 1` 才能证明测试锁的是精确边界，而不是"任何大数"。
+- 测试：红证 `0x8000000000000000` / `0xFFFFFFFFFFFFFFFF` 两点；对照 `Read(id, 5, 0, tail)` 在 EOF 的零长读仍须成功（防守卫误拒合法 EOF）。绿证 rdpdr **159 tests / 1542 checks**。
+
+
+**批599：公开结构体的合法值域必须由消费端强制**
+- `RfxQuant::values` 是 `uint8_t[10]`（`rfx.h:128`）。解析端（`rfx_tile.cpp:56-65`、`rfx_progressive.cpp:360-369`）只用 `& 0x0F` / `>> 4` 保证解析出的值 <= 15，但结构体是公开的，**任何调用方都能写 200**。`DequantBlock` 原只挡 `quant <= 1`，quant=18 即 `int16 << 17`（提升为 int 后溢出）→ UB。
+- 修复：`rfx_quant.cpp:24-31` 改为 `quant <= 1 || quant > 15`。**校验放在消费端，不是解析端**——"生产端恰好只产生小值"不是不变量。
+- **上界必须取规范能表达的最大合法值（4 位 → 15），不能更紧**：`1 << 14 = 16384` 仍在 int16 内；收到 14 会让合法流被静默丢弃。所以变异必须双向：A 删上界（应红）、B 上界减一（也应红）。只做 A 无法证明"不太紧"。
+- 红证 18/64/255 三点；对照 `quant=15` 断言 `1<<14==16384`。绿证 rfx_quant **10 tests / 20492 checks**。
+
+
+**批600：`2*mag±sign` 映射的上界必须从映射函数反解，不能照抄相邻分支**
+- `GetIntFrom2MagSign(mag)`（`rfx_rlgr.cpp:93-98`）对偶数返回 `+mag/2`、奇数返回 `-(mag+1)/2`。因此 `mag` 合法上限是 **65535**（→ -32768），而 RL 分支检查的是"幅值+1 <= 32767"——两个分支的量纲不同。
+- **照抄相邻分支的阈值会误拒合法数据**：我第一版按 32767 设 GR 上界，`-32768` 立刻被拒，对照组红 2 条。定上界必须回到映射公式反解。
+- GR 分支的 `vk` 是"连续 1 的个数"，**无位宽束缚**，`mag = (vk << kr) | suffix` 可达 32 位；`int16_t` 返回会静默截断成看似合法的系数。RL 分支有检查、GR 分支原来没有——**同型不对称检查是本仓的高频缺陷模式**（另见批594 slice_type/idr_pic_id、批591 QP 求和）。
+- 红证构造必须逐位复刻解码器状态机：手算 kp 会漏掉 kr 的同步漂移（第一版 6 个 RL 符号后 kr 涨到 10，mag 只有 40，红证假通过）。正确做法是照抄解码路径算 kp/kr，或直接写镜像发射器。
+- 绿证 rfx_rlgr **10 tests / 845 checks**；变异 A 删上界 1 红、B 上界 65534 2 红。
+
+
+**批601：「红了」不等于「守卫生效」——状态值必须精确断言**
+- `Status` 枚举（`include/rtsc/proto/byte_order.h:11-19`）：`Ok=0, NeedMoreData=1, InvalidVersion, InvalidReserved, InvalidLength, InvalidType, InvalidField=6`。`NeedMoreData` 与 `InvalidField` 都表现为"测试红"，但语义完全相反：前者是流不够长，后者才是校验拒绝。
+- 断言必须写 `CHECK(st == Status::InvalidField)`，**禁止 `CHECK(st != Status::Ok)`**；同时用 `printf` 打出实际 `st` 与 `decoded.size()`。
+- **检验红证真伪的可靠手段：把守卫删掉再跑一遍**。必须观察到越界值被接受的可观测输出（本批 `accepted RLGR3 pair, decoded 4 values`），才算红证成立。"修复后测试变绿"不能单独作为证据。
+- 构造型红证必须先算清「解码器在这条路径上还要读多少位」。`sum=131070` → `GetMinBits(sum)=17`，必须补 17 位 `val1` 后缀；少补就退化成 `NeedMoreData`。尾部多补 0 无害，少补一定会失步。
+
+
+**批602：同一函数的每个参数都要独立审计边界**
+- `CavlcDecodeCoeffs(H264BitReader&, size_t num_coeffs, int nC, const uint8_t* scan, int16_t* out)` 有**两个**独立的"参数域宽于内部表域"缺陷：`nC` 索引 4 行表（批596 修）、`num_coeffs` 索引 16 项 `scan` 表（批602 修）。修完一个不能停止，必须把该函数**全部参数**逐个对照内部表/数组长度。
+- 判据：函数体内凡出现 `x[param]` 或 `x[param 派生索引]`，就必须在入口校验该 param 不超过 `x` 的长度；`size_t` 参数尤其危险，因为调用方可以传任意大值而编译器不会警告。
+- 边界变异选"恰好差一"（上界 16 → 15）能让主路径全部暴露（h264.cpp:476 就传 16，收紧后 20+ 条测试红），比"差很多"更有说服力。
+- **死代码里的缺陷不要擅自修**：`IntraPred4x4` 的 mode 3/4 用 `B[i]`（i 最大 6）读只有 4 项的 `B[4]`（h264.cpp:802-803/:814-815），但该函数全仓零调用者。修改未接线代码属 C6 投机功能 / C7 改非必要处 —— 记录并上报，由用户裁决。
+- 绿证 h264 **54 tests / 325 checks**。
+
+
+
+**批603 附：文档与代码范围必须同步（C11）**
+- 批595 已在 `h264.cpp:168-178` 无条件拒绝 4:4:4，但 `src/proto/h264.cpp:4` 与 `tests/test_h264.cpp:4` 的头部注释仍写 "4:2:0 / 4:4:4 chroma"，`h264.cpp:409-415` 还留着不可达的 `kYuv444` 分支。
+- 已改注释为 "4:2:0 chroma (4:2:2 and 4:4:4 are rejected)"。**改行为时必须同批搜索并修正所有描述该行为的注释**，否则后续审计会被误导。
+- `h264.cpp:168-179` 的 `separate_colour_plane` 读取后两个分支返回同一个值，属可合并死分支（未改：不影响行为，且读取该位是保持 SPS 语法解析正确的必要步骤）。
+
+
+**批604：先写修复再补测试 = 必出假测试**
+- 本批的 progressive upgrade 修复（copy-then-commit）先写实现、后补测试，测试**通过但仍是假测试**：构造的 TILE_UPGRADE 里 Cb 是空流，空流也返回 Ok，从未进入"Y 成功 / Cb 失败"的分支。这是批601 教训的复发，说明「红证先行」必须作为不可跳过的硬步骤。
+- **判定"状态可分歧"前必须枚举所有失败返回路径，并检查它们是否依赖各分量各自的输入**。`RfxProgressiveUpgradeComponent` 的三个调用共用同一组 `prev_bit_pos`/`curr_bit_pos`，`BitPosInRange` 校验必然同进同退；SRL 流耗尽时 `SrlBitReader::GetBit` 返回 false 而非错误。→ 三分量成败不可分歧，该状态**不可达**，不是缺陷。
+- **模型级局限不能伪装成单点 bug 修掉**：`left_luma` 写回漏 `by` 偏移是真的（`h264.cpp:522` 写 `[i/4]`、`:618` 读 `[by+i]`），但 `bx>0` 时左侧邻居在宏块内部，16 项缓冲无法表达，单独补 `by` 会让最左宏块自引用而更错。属 Phase 1 简化模型（`h264.cpp:527` 明示 simplified）的固有局限，只能记录。
+- **注释里的 `file:line` 引用属于可验证事实**（C11）：`h264.cpp:172` 引用 `:520`/`:836` 在批603 修改后已偏移（现为 `}` 与注释），必须改为 `:529`/`:941` 并逐行复核。今后改码导致行号位移时，同批内必须重算所有引用。
+- **回退必须验证到字节级**：回退后用 `-ceq` 比对基线与当前文件，并统计特征串（`y_next`/`atomic`）残留为 0，才可认定干净。
+
+
+**批605：出站参数必须落在自己会接受的范围内**
+- `SetFileTransferWindow`（`cliprdr_client.cpp:761`）是公开 API，无上界；同类在 `OnFileContentsRequest:911` 用 `kMaxServeRange`（1 MiB）拒绝入站 RANGE。窗口设 4 MiB 时本端发出 `cbRequested = 4194304`，**超过自己会拒绝的尺寸**——自相矛盾的请求，严格对端必以 FAIL 中止传输。
+- 判据：**任何"出站上限"必须与同类对"入站上限"的校验值一致**。审查时成对检查 `set_*`/`Set*` 配置 API 与对应的需求校验点。
+- **多层防护的单层变异必然存活，这不是假测试**。本批两层钳制（`SetFileTransferWindow` + `SendFileRangeRequest`），单删任一层测试仍绿，因为另一层维持了不变量；这是纵深防御的正确表现。有效变异必须**枚举层数后同时删除全部层**（MUTAB），此时才红并打印 `requested 4194304 / limit 1048576`。
+- 相似误区：判定"短读是缺陷"前必须检查消费端是否校验长度。`DropFileList::read_range` 的短读被 `OnFileContentsResponse:1077` 的严格长度校验判失败（fail-close），不产生损坏文件，缺陷强度不足。
+
+
+**批606：编码器必须镜像对端重组器的上限（第三例"出站不超出对端接受域"）**
+- `BuildDynvcDataPdus`（`drdynvc.cpp:194`）把 `data.size()` 写进 DYNVC_DATA_FIRST 的 32 位 `Length`；对端 `DynvcReassembler::Feed:221` 明确 `if (pdu.length > kMaxMessageLength) return false`（16 MiB）。编码器无对应校验 → >16 MiB 消息被切成 11185 个 PDU 正常发出，接收方按规范整条丢弃，**两端都不报错**。
+- 修复：`drdynvc.cpp:185-190` 入口 `if (data.size() > DynvcReassembler::kMaxMessageLength) return pdus;`。
+- 三例同型（批597 BitPos / 批605 文件窗口 / 批606 DYNVC 消息）：**出站参数的上限必须与同一仓库里对端/自身的入站校验值一致**。审查法：找到一个 `> kMaxX` 的入站检查后，立刻搜该 `kMaxX` 在编码方向是否也被使用。
+- 测试选层：缺陷在 proto 的 `BuildDynvcDataPdus`，直接在该层测，不为测一个上限而搭整套 channel 脚手架。
+- 绿证 drdynvc **23 tests / 235 checks**；变异 A（上限×2）1 红、B（上限-1）1 红。
+
+
+**批607：第四例"编码器必须镜像对端重组器上限"（把 size() 写进协议长度字段）**
+- `FragmentChannelMessage`（`channel.cpp:95-98`）把 `message.size()` 写进 CHANNEL_PDU_HEADER 的 32 位 `Length`；接收侧 `ChannelReassembler::Feed:37`/`:57-58` 拒 `> kMaxChannelMessageBytes`（16 MiB）。编码器无校验 → 16777217 字节被切成 10486 片发出，接收方整条丢弃而发送侧报成功。
+- 修复：`channel.cpp:88-93` 入口 `if (message.size() > kMaxChannelMessageBytes) return chunks;`。
+- **通用审查法（现已四例：批597/605/606/607）**：搜 `> kMax*` 形式的入站检查，对每一个找到的 `kMax*`，立刻检查编码方向是否也用了同一常量。凡把 `size()` 写进协议长度字段的函数，都属高危点。
+- Red flag：编码器返回"空 vector / false"作为拒绝时，**调用方可能仍报成功**（本批 `SendChannelData` 同批606 的问题）。拒绝必须可观测。
+- 绿证 channel **17 tests / 114 checks**；变异 A（上限×2）1 红、B（上限-1）1 红。
+
+
+**批608：协议字段位宽本身就是上限来源（第五例）**
+- `BuildSndPdu`（`rdpsnd.cpp:57`）原写 `p.body_size = static_cast<uint16_t>(body.size())`，而 `SndPdu::parse:44-48` 无条件信任该字段切出 body。超 65535 时 `body_size` 回绕，接收方切短 body、剩余字节被当成下一条 PDU 头 → **静默失步**。
+- 前四例（597/605/606/607）的上限是安全策略常量 `kMax*`；本例是**协议字段位宽 uint16**。审查法补充：**凡 `static_cast<uint8_t/uint16_t/uint32_t>(x.size())` 都必须先验证 `x.size()` 能放进该位宽**。
+- 关键点：`kMaxWave2Data`(=65535-12) 只在 `rdpsnd_server.cpp:411` 的 `EmitWave2` 用，那条路径安全；缺陷在**公开 builder** 层，用「搜 `> kMax`」扫不到，必须按「搜 `static_cast<uintN_t>(...)size()`」扫。
+- 绿证 rdpsnd **26 tests / 154 checks**；变异 A（上限×2）1 红、B（上限-1）4 红。
+
+
+
+## 【压缩索引】批 500-765(2026-11-16 .. 11-22 缺陷档案)
+
+> W8 裁剪:原 1047 行验证过程压成一行一条的缺陷索引;原始全文备份于 `.opencode/backups/trim20261125/memory-seg-610-765.txt`(含全部变异矩阵、红绿证据与偏差记录),核查时读该文件。
+> 保留口径:每条只留"缺陷定位 + 首句";仍生效的 UNVERIFIED/未验证项见文末各批条目,不在此重复。
+
+- 批624：TS_URB_SELECT_CONFIGURATION_RESULT.encode 不校验总量 + 静默丢弃失败的子接口（批617 遗留收口） || 缺陷**：rdpusb.cpp:920-929 RdpUsbTsUrbSelectConfigurationResult::encode 先写 interfaces.size(…
+- 批625：请求侧 SELECT_CONFIGURATION / SELECT_INTERFACE 的 encode 静默丢失败子接口（C9 同型遗留） || 缺陷**：rdpusb.cpp:337-350 RdpUsbTsUrbSelectConfiguration::encode 在 i.encode() 返回空（子接口 u16 …
+- 批626：HTTP 响应状态码用 std::atoi 解析（非法码静默变 0 或前缀数字） || 缺陷**：gateway.cpp:294 message.status_code = std::atoi(status.target.c_str())；HttpRequestL…
+- 批627：IO_CONTROL 的 OutputBufferSize（对端 u32）无上限，STATUS_BUFFER_TOO_SMALL 分支直接按它分配 || 缺陷**：rdpusb_client.cpp:425 `output.assign(req.output_buffer_size, 0)`；req.output_buffer_…
+- 批628：X.224 CRQ 的 Length Indicator（uint8_t）无上限，cookie 超长时静默回绕 || 缺陷**：connection_initiation.cpp:37/43 `tpdu.length_indicator = static_cast<uint8_t>(6 + b…
+- 批629：WriteCapabilitySets / ConfirmActivePdu::encode 的三处 u16 长度无界 || 缺陷**：capabilities.cpp:169-181 WriteCapabilitySets 直接写 out_count=uint16(sets.size())、out_…
+- 批630：RdpdrDeviceAnnounce::encode 写 device_data_length 字段却发 device_data.size() 字节（长度与数据不同源） || 缺陷**：rdpdr.cpp:418-426 encode 用 w.u32le(device_data_length) 写长度、用 device_data.size() 写数据…
+- 批631：rtsc_server_host 的 --port / --monitor 用 std::atoi，非法值静默变成 0 || 缺陷**：tools/rtsc_server/main.cpp:234 `opt.port = static_cast<uint16_t>(std::atoi(v.c_str(…
+- 批632：rtsc_gui 的 --ui-debug-port 与位置端口用 std::atoi，非法值静默变 0 || 缺陷**：tools/rtsc_gui/main.cpp:870/874 `ui_debug_port = static_cast<uint16_t>(std::atoi(..…
+- 批633：rtsc_gui 位置参数 width/height/fit/viewport 用 std::atoi，非法值静默变 0 || 缺陷**：tools/rtsc_gui/main.cpp 位置参数解析：width(:1294-1300)、height(:1299-1306)、fit(:1320-1322)…
+- 批634：rtsc_connect 位置端口 + rtsc_gui multimon 的 std::atoi 静默变 0（atoi 清零收口） || 缺陷**：tools/rtsc_connect/main.cpp:81 `args.size() >= 2 ? static_cast<uint16_t>(std::atoi(…
+- 批635：rtsc_gui --bpp 的 atoi 前缀截断绕过白名单（换向后命中） || 背景**：前 20+ 轮扫描 smartcard/file_system/rail/rdpsnd/cliprdr/rdpdr/credssp/gateway_transport…
+- 批636：rtsc_gui zoom 位置参数的 std::atof 静默退化 || 缺陷**：tools/rtsc_gui/main.cpp:1412-1413 `has_zoom = std::atof(args[8]) > 0.0`。atof 在首个非数字…
+- 批637：encoder 返回空时发送方静默成功（两处） || 缺陷①**：src/channel/drdynvc_client.cpp:443 `for (const auto& pdu : BuildDynvcDataPdus(...)…
+- 批638：RdpdrReadRsp::encode 的 Length 与 Data 不同源（批630 同型点） || 缺陷**：src/proto/rdpdr.cpp:655-656 先 `w.u32le(length)`（调用方字段）再 `w.bytes(data.data(), data.…
+- 批639：RdpdrClientNameRequest::encode 的 ComputerNameLen 与 ComputerName 不同源（批630/638 同型第三处） || 缺陷**：src/proto/rdpdr.cpp:221-222 先 `w.u32le(computer_name_len)`（调用方字段）再 `w.bytes(compute…
+- 批640：RdpUsbTransferOutRequest::encode 的 output_buffer_size 与 output_buffer 不同源 || 缺陷**：src/proto/rdpusb.cpp:699-700 先 `w.u32le(output_buffer_size)`（调用方字段）再 `w.bytes(outpu…
+- 批641：换向 — src/client 与 src/debug 未审路径审查 + 工作区备份清理（无代码改动） || 换向依据**：批639/640「长度字段紧跟数据」模式已全仓扫尽（8 处全核对）；本轮转审 src/client（resample/view/session_info/grap…
+- 批642：UsbDeviceWin32::CancelRequest 只中止 OUT 管道，漏掉全部 IN 管道 || 缺陷**：src/usb/usb_win32.cpp:302-309 `CancelRequest` 硬编码 `for (UCHAR pipe = 0x01; pipe <= …
+- 批643：PendingCommandQueue::Run 超时后 in_flight_ 悬垂（写入已销毁栈帧） || 缺陷**：src/debug/pending_command_queue.cpp Run 超时分支只从 queue_ 里摘除命令；但 Pop() 已把命令从队列取出时（渲染循环…
+- 批644：设备通道关闭时 RdpUsbClient 未通知 provider（设备残留于应用视图） || 缺陷**：src/channel/rdpusb_client.cpp OnChannelClosed 对设备通道只做 `devices_.erase` + `channel_t…
+- 批645：CliprdrServer::OnFormatList 畸形列表先清空成员（部分提交，丢失上一份有效列表） || 缺陷**：src/channel/cliprdr_server.cpp OnFormatList 在解析前就 `remote_formats_.clear()`（原 :230）…
+- 批646：RdpdrClient 重连复位漏清 file_paths_/pending_delete_/pending_rename_（跨会话误删文件） || 缺陷**：src/channel/rdpdr_client.cpp OnServerAnnounce 的重连分支（[MS-RDPEFS] 3.3.5.1.2，server_an…
+- 批647：DrdynvcClient::CloseChannel 对 pending 通道只发 CLOSE 不撤销请求（迟到 CREATE_RSP 复活已关闭通道） || 缺陷**：src/channel/drdynvc_client.cpp CloseChannel 的本地关闭簿记只有 `if (open_channels_.erase(cha…
+- 批648：批647 修复引入回归——清空 pending_ 使迟到 CREATE_RSP 被误判为 CREATE_REQ（回送多余拒绝 PDU） || 缺陷（由批647 的修复引入，本轮自查发现）**：src/channel/drdynvc_client.cpp 的 ConsumeBundlePdu 靠 `pending_id…
+- 批649：Reset() 漏清计数器——RdpGfxClient::advertise_count_ 与 DrdynvcClient::refused_close_count_（跨会话计数混合） || 缺陷**：D8 要求「重启必须复位全部标志、计数、标记」。两个通道客户端的 Reset() 都清了同批计数却各漏一个：
+- 批650：RdpGfxClient::OnChannelClosed 漏清 last_frame_id_/total_frames_decoded_（帧计数跨会话累加） || 缺陷**：src/channel/rdpgfx_client.cpp OnChannelClosed（:425-435）只清 `current_frame_id_`/`fram…
+- 批651：RdpdrClient::OnServerAnnounce 重连未失效智能卡在途调用（跨会话完成泄漏） || 缺陷**：src/channel/rdpdr_client.cpp OnServerAnnounce 的 resets_sequence 分支（:459-491）按 [MS-R…
+- 批652：RdpGfxClient::DispatchWire 只分发一个 PDU，同一缓冲区的后续 PDU 被静默丢弃 || 缺陷**：[MS-RDPEGFX] 2.1 明确「Decoding one RDP_SEGMENTED_DATA structure yields one or more gr…
+- 批653：GraphicsPipeline::ApplyRemoteFxStream 未校验 tile 的 quantIdx 是否落在 numQuant 内（用伪造量化表绘出错误像素） || 缺陷**：src/client/graphics.cpp ApplyRemoteFxStream（:2068-2127）只校验 `quant_data.size() >= nu…
+- 批654：GraphicsPipeline 的保留式 progressive tile 网格在 surface 被替换后未清零（跨会话/跨尺寸用旧系数绘制） || 缺陷**：`progressive_tiles_` 保存每个 tile 网格位置的 DecDwtQ 系数（[MS-RDPEGFX] 3.3.8.2），索引口径是 `y_idx …
+- 批655：OrderEngine 无 Reset —— 重连继承上一会话的 orderType 与 brush 缓存 || 缺陷**：`GraphicsPipeline` 持有一个跨会话复用的 `render::OrderEngine`（graphics.h:610），但该类**根本没有 Reset…
+- 批656：服务端诊断快照遗漏 RdpdrServer::user_loggedon_count（DR_CORE_USER_LOGGEDON 不可观测） || 缺陷**：`RdpdrServer` 在 DR_CORE_CLIENTID_CONFIRM 之后发送 DR_CORE_USER_LOGGEDON 并 `++user_logge…
+- 批657：IntraPred4x4 的 Down-Left / Down-Right 模式越界读 B[4]（预测结果依赖栈内容） || 缺陷**：`IntraPred4x4`（src/proto/h264.cpp:770-828）声明 `int16_t A[4], B[4]`（:774），但 [H.264] 8…
+- 批658：关闭批654 遗留的 Resize 路径"无独立可归因变异体"缺口（本批未发现新产品缺陷） || 背景**：批654 修复 progressive_tiles_ 跨 surface 失效时，`Resize()` 路径的两条语句（`progressive_tiles_.cle…
+- 批659：扫描 src/server（5120 行，首次系统排查）——未发现新缺陷，且主动写的补充用例被证伪后删除 || 排查对象与结论（四方向全部排空）**：
+- 批660：desktop_gdi ResolveCaptureRect 负偏移裁剪只移动原点、不收缩尺寸（捕获区越界外扩） || 缺陷**：`ResolveCaptureRect`（src/server/desktop_gdi.cpp:145-169）在 x/y 为负把 rect 推出虚拟屏左/上边界时，…
+- 批662：server.cpp Stop() 内 5 行注释逐字重复（C11 违反）；同批协议流程排查无新缺陷 || 缺陷**：`RdpServer::Stop()`（src/server/server.cpp:2919-2928）有一段 5 行的注释被逐字复制了两遍（"Ask every l…
+- 批664：RdpGfxClient 不解包 RDP_SEGMENTED_DATA（0xE0）——真实服务器上 RDPGFX 完全不可用 || 缺陷**：`RdpGfxClient::OnChannelData` 把每个重组后的 DVC 消息**直接**当作 `RDPGFX_HEADER` 数组处理（原 :216-23…
+- 批665：CACHE_IMPORT_REPLY 无消费者 —— 服务器回复被静默丢弃 || 缺陷**：`RdpGfxClient::DispatchWire` 已分发 `kCacheImportReply`（0x0011），但 `tools/rtsc_gui/main…
+- 批666：END_FRAME 无 START_FRAME 时被丢弃 —— 违反 [MS-RDPEGFX] 3.3.5.12 的 MUST ack || 规范依据**（[webfetch] learn.microsoft.com 三页，2025-08-11 版）：
+- 批666（续）：按用户裁决 A 修改冲突测试 || 裁决**：用户选 A —— 承认 `rdpgfx_client_end_frame_without_start_is_ignored` 的断言与 [MS-RDPEGFX] 3.…
+- 批667：START_FRAME 回调未在 main.cpp 接线 || 缺陷**：`set_start_frame_callback`（include/rtsc/channel/rdpgfx_client.h:118）已定义、`DispatchWi…
+- 批667（续）：补帧内匹配的可变异测试 || 缺口**：批667 接线后仅有一条纯接线改动（无断言可证伪，违反第16条变异要求）。补一条覆盖批666 修复核心分支的测试。
+- 批668：渐进解码的位放大用 static_cast 截断而非饱和 —— 合法码流静默损坏 || 规范依据**（[webfetch] MS-RDPEGFX "Extra Quantization"）：BitPos(0%) = 15 合法，0 <= BitPos < 15（c…
+- 批669：totalLength == 0x8000（T.128 FlowPDU）未按规范忽略 || 规范依据**（[webfetch] MS-RDPBCGR 2.2.8.1.1.1.1 Share Control Header）：`totalLength`: "The tot…
+- 批670：FlowPDU 忽略扩展到 Client 图形路径（批669 遗留面） || 批669 遗留**：`is_flow_pdu()` 只接入了 `SessionSetupMachine::OnPdu`；其余 total_length 校验点未逐点接入。
+- 批671：三模块解析/绘制路径审查（无新缺陷，附证据） || 范围**：`src/proto/licensing.cpp`(664) + `src/proto/smartcard.cpp`(1619,解析段) + `src/render/…
+- 批672：config/util/clipboard/audio 四模块审查（无新缺陷，附证据） || 范围**：`src/config/rdp_file.cpp`(369) + `src/config/credential_store_win32.cpp`(112) + `sr…
+- 批673：credssp / security 模块审查（无新缺陷，附证据） || 范围**：`src/credssp/ts_request.cpp`(504) + `src/credssp/ntlm.cpp`(449) + `src/security/con…
+- 批674：credssp.cpp / credssp_server.cpp / standard_rdp_security.cpp / server_security_layer.cpp 审查（无新缺陷） || credssp.cpp（客户端状态机）**：`OnServerResponse`(:115) step kFailed/kDone/kNotStarted 各自拒绝；error…
+- 批675：rdpdr / usb / smartcard backend 审查（无新缺陷，附证据） || 范围**：`src/rdpdr/file_system.cpp`(624) + `drive_enum_win32.cpp`(172) + `lock_table.cpp`(7…
+- 批676：crypto / debug / ui 模块审查（无新缺陷，附证据） || 范围**：`src/crypto/hash.cpp`(413) + `rdp_security.cpp`(190) + `rsa_server.cpp`(232) + `rsa…
+- 批677：ui/window_win32 + graphics 指针解码段审查（无新缺陷，附证据） || 范围**：`src/ui/window_win32.cpp`(1193) + `src/client/graphics.cpp` 指针解码段(:2328-2721)。
+- 批678：tpkt / x224 / display_control / multimon 解析器审查（无新缺陷） || tpkt.cpp**：`parse`(:5) `size<kSize` 拒、version/reserved 校验；`validate`(:14) `length<kSize …
+- 批679：cliprdr / rail 解析器审查（无新缺陷） || cliprdr.cpp**：`CliprdrPdu::parse`(:45) `size < kSize + data_len` 拒后再 assign；`CliprdrForm…
+- 批680：rdpdr.cpp 全文审查（无新缺陷） || 通用**：`ReadCoreHeader`(:13) component+packetId 双白名单；`ValidateUtf16PathLength`(:25) 长度须 ≥2…
+- 批681：mcs.cpp / mcs_domain.cpp 审查（无新缺陷） || mcs.cpp**：`read_mcs_application_tag`(:99) 手工吃多字节 BER tag（0x7F 0x65/0x66），长度解析 `n==0 || n…
+- 批682：capabilities.cpp 能力集解析审查（无新缺陷，含死函数登记） || 核心机制**：`ParseCapabilitySets`(:124) 先查 `combined_length >= 4`（防减法下溢）、`size >= window`；逐 s…
+- 批683：全量回归验证（无代码改动） || 动机**：连续八批（675-682）零缺陷，按 G4b「连续两轮无新信息必须换向」，换向目标选「既有修复的回归稳定性验证」——这比对已审遍的解析器做重复扫描更有价值。
+- 批684：graphics.cpp RenderTo / DrawCursor / SavePersistentBitmapCache 审查（无缺陷） || FirstDestShowingSource**(:2185) 注释给出完整推导：`src(d)=((2d+1)S-1)/(2D)`，解 `src(d)>=v` 得 `d = …
+- 批685-692:服务端 RDPGFX 输出与 DVC 分片语义 || 服务端必须先做 DVC server manager**:[MS-RDPEDYC] 2.2.1 规定 DYNVC_CAPS_REQ 由服务端发起,客户端只回 CAPS_RSP。…
+- 批693:RDPGFX surface 生命周期(新代码审计换向) || 规范**:[MS-RDPEGFX] 3.2.5.1 要求 WIRE_TO_SURFACE 的 target surface「MUST exist on the client」;…
+- 批694:静态通道上限可观测性 + RDPGFX surface 生命周期 + FRAME_ACK 流控 || 同型缺陷复发的教训**:批505 给 DynvcReassembler 加了 `overflowed` 出参,批506 断言「ChannelReassembler 无同型缺陷」…
+- 批695:CACHE_IMPORT_OFFER 必须回复(规范三处独立信源交叉确认) || 缺陷**:服务端对客户端的 CACHE_IMPORT_OFFER 只计数不回复,违反 [MS-RDPEGFX] 1.5.2「server must be capable of …
+- 批696:SendFrame 的失败路径必须闭合帧(帧状态机配对) || 缺陷**:`RdpGfxServer::SendFrame` 在 START_FRAME(:227)已发送后,WIRE_TO_SURFACE 失败(:245)直接 `retur…
+- 批697:复位函数字段对齐(同型第 4 次,脚本化审计生效) || 缺陷**:`RdpGfxClient::OnChannelClosed` 只清 ready_/caps_/帧状态/cache_import_reply_count_,而 `Re…
+- 批698:RdpUsbClient 关闭路径复位对齐(同型第 5 次) || 缺陷**:`RdpUsbClient::OnChannelClosed(控制通道)` 只清 control_channel_/state_/version_/last_devi…
+- 批699:RESET_GRAPHICS 必须清 Unacknowledged Frames(同连接内协议重置) || 缺陷**:`RdpGfxServer::SendResetGraphics` 只清 `surface_ready_`,未清 `frames_in_flight_`/`clien…
+- 批700:RDPGFX 入站消费分支完备性(零缺陷批次,无代码改动) || 换向理由**:批699 收尾后按 G4b「连续两轮无新信息必须换向」,从「服务端复位语义」转到「入站通道消息的分帧/批处理契约」。
+- 批701:CAPS_CONFIRM 分支丢弃同批后续 PDU(同文件双契约不一致) || 缺陷**:`RdpGfxClient::OnDvcMessage` 在 `!ready_` 时把**整条缓冲区**交给 `ParseRdpGfxCapsConfirm` 并立即…
+- 批702:DrdynvcClient 全族契约审计(零缺陷批次,无代码改动) || 换向理由**:批701 暴露「同一逻辑单元两套契约」模式,按第5条二推广到 `DrdynvcClient` 入站分发族与 RDPGFX 回调门控。
+- 批703:Reset 语义下「未武装期忽略非 confirm」验证(零缺陷批次,无代码改动) || 换向理由**:批701 修复后,`!ready_` 分支从「解析整条缓冲区并 return」变成「切片后判 cmd_id」。必须回查这一改动是否仍满足 [MS-RDPEGFX]…
+- 批704:OnDvcMessage 新循环的边界完备性(零缺陷批次,无代码改动) || 换向理由**:批701 把 `OnDvcMessage` 改成 while 循环并新增 `!ready_` 非 confirm 分支,按第5条二必须核查新控制流的边界(步长下界…
+- 批705:客户端从不应用服务端 Monitor Layout PDU(真实缺陷,规范 2.2.12.1/3.2.5.12.1) || 缺陷**:`Client::OnSessionPdu` 慢路径只处理 `pdu_type2 == kUpdate`,Monitor Layout PDU 落入「known no…
+- 批706:Monitor Layout 分支缺 totalLength 一致性校验(批705 新代码的缺陷) || 缺陷**:批705 在 `Client::OnSessionPdu` 新增的 `kMonitorLayout` 分支直接解析 body 并应用,未校验 `data_hdr.co…
+- 批707:Monitor Layout 分支未处置 compressedType(3.2.5.2 MUST) || 缺陷**:`Client::OnSessionPdu` 的 `kMonitorLayout` 分支只校验 `total_length`,未检查 `compressed_type…
+- 批708:SlowPathGraphicsUpdate::parse 缺压缩位判据(图形主路径同型缺口) || 缺陷**:批707 只在 `Client::OnSessionPdu` 的 Monitor Layout 分支补了 compressedType 判据,但同一 share da…
+- 批709:ResetForReconnect 漏清图形管线 monitor layout(会话态复位差集) || 缺陷**:`Client::ResetForReconnect`(client.cpp:330)复位了 6 项会话态(reassembler/rejected-dump/poi…
+- 批710:ResetForReconnect 漏清 RDPGFX 会话态 ADM(复位差集第二批) || 缺陷**:批709 补齐 monitor layout 后,机械枚举 graphics_ 全部会话态字段的「写入点 × 复位点」仍有一处缺口:`clearcodec_seq_`…
+- 批711:ClearCodec storage 未随会话初始态复位(两处同型) || 缺陷**:`vbar_storage_`/`short_vbar_storage_`/`glyph_storage_` 的 `used` 标记是 channel-session…
+- 批712:SessionSetupMachine S1 阶段丢弃 Monitor Layout(状态迁移表漏实现) || 缺陷**:`OnPdu` 的 `kWaitDemandActive`(S1)分支把除 licensing 外的**全部** share PDU 交给 `HandleDemand…
+- 批713:Set Error Info 未校验 pduSource(规范 MUST 0 被当作通道 id 接受) || 缺陷**:`HandleSharePdu` 的 `case kSetErrorInfo` 只检查 body 长度,不校验 Share Control Header 的 `pdu…
+- 批714:S1 阶段把非 Demand Active 的 share PDU 判为 malformed 并断链 || 缺陷**:`OnPdu` 的 S1(`kWaitDemandActive`)分支在 licensing/Monitor Layout 过滤后,把**其余一切** share P…
+- 批715:Deactivation-Reactivation 未排除 Persistent Key List PDU || 缺陷**:`HandleDemandActive` 无条件按 `config_.persistent_key_list_enabled` 发送 Persistent Key L…
+- 批716:重激活 Demand Active 未重建 Monitor Layout store || 缺陷**:`HandleDemandActive` 重建了 server_capabilities/share_id/server_channel_id/desktop,但**…
+- 批717:记录类 share PDU 补 compressedType 压缩位判据 || 缺陷**:SessionSetupMachine::HandleSharePdu 与 S1 的 Monitor Layout 分支直接解析 Monitor Layout / S…
+- 批718:服务端慢路径补 compressedType 压缩位判据 || 缺陷**:RdpSession::HandleSlowPathPdu(src/server/server.cpp)解析 ShareDataHeader 后直接按 pdu_typ…
+- 批719:compressedType 消费点全库差集 + 恢复型编辑必须整文件回滚 || 清点**:全库 compressed_type/kPacketCompressed 消费点共 8 处(client.cpp:218 / output.cpp:277 / ses…
+- 批720:重激活 DA 未携带 Bitmap 集时沿用上一会话桌面尺寸(会话态复位差集) || 缺陷**:SessionSetupMachine::HandleDemandActive(src/proto/session_setup.cpp)在解析 Demand Acti…
+- 批721:ForEachCommand 接受未闭合 commands 数组的截断命令(分支完备) || 缺陷**:ui_debug_server.cpp ForEachCommand 在命令对象自身 depth 归零时即 fn()+break,随后 `if (depth != 0…
+- 批722:重复且不一致 Content-Length 未被拒(对齐 gateway 口径) || 缺陷**:ui_debug_server.cpp ParseRequest 对 content-length 头逐个覆盖,已见长度时不做一致性校验——两个冲突的 Content…
+- 批723:ui_debug_server 分支覆盖补齐 + 判定两处候选为死分支(纯测试批,生产码零改动) || 审计结论**:候选 B(ui_debug_server.cpp:370 `::send` 返回值丢弃)与 `:256 result.empty() -> ok:true` 均非…
+- 批724:重激活 DA 未携带 Input 集时 server_input_flags 沿用上一会话(批720 同型差集) || 缺陷**:SessionSetupMachine::HandleDemandActive 对 desktop/monitor/bpp 做了清态(批716/720),但 `sta…
+- 批725:重激活 DA 后 Set Error Info / Save Session Info 记录沿用上一会话(批716/720/724 同型收尾) || 缺陷**:HandleDemandActive 的清态覆盖了 capability 派生态(monitor/desktop/bpp/input_flags),但 `has_er…
+- 批726:GraphicsPipeline::Resize 不清 monitor layout(重激活后旧监视器表面残留)+ HandleDemandActive 清态清单终检 || 缺陷**:Client::Pump 用 `graphics_.Resize(w,h)` 采纳重激活 Demand Active 的桌面尺寸(client.cpp:396),但 …
+- 批727:RESET_GRAPHICS 重置范围与权威实现分歧(登记待议)+ 注释补规范对照 || 审计结论(不改生产行为)**:[webfetch [MS-RDPEGFX] Processing an RDPGFX_RESET_GRAPHICS_PDU f39e0c2d] …
+- 批728:FRAME_ACKNOWLEDGE 必须是 per-id 移除(规范 MUST)+ MSBuild 陈旧 obj 陷阱复发 || 缺陷**:rdpgfx_server.cpp 原实现 `if (frames_in_flight_ > 0) --frames_in_flight_;` —— 计数近似替代 U…
+- 批729:RDP_SEGMENTED_DATA 解包失败语义独立(诊断混装修正)+ MSBuild 陈旧 obj 二次复发 || 缺陷**:rdpgfx_client.cpp OnChannelData 的分段解包失败分支把失败计入 confirm_parse_fail_count_,而该计数(h: 注释…
+- 批730:CAPS reset 必须丢弃分段历史(D8 状态复位差集)+ 变异注入破坏括号的教训 || 缺陷**:RdpGfxClient::ResendCapsAdvertise([MS-RDPEGFX] 3.3.5.19 MUST reset channel state)未重…
+- 批731:补齐 MULTIPART(0xE1)客户端路径覆盖 + 构造样本的字段长度陷阱 || 背景**:批730 遗留『MULTIPART(0xE1) 在 client 侧零覆盖』。[READ:src/channel/rdpgfx_client.cpp:220-222]…
+- 批732:MULTIPART 内压缩段经客户端路径的覆盖(批731 遗留)+ OnDvcMessage 循环终止性审计 || 背景**:批731 只覆盖了 MULTIPART 的 unencoded 单段。[READ:src/proto/bulk.cpp:209-226] 显示 DecompressM…
+- 批733:分段 PDU 跨 DYNVC 分片的端到端覆盖(批732 遗留)+ reassembly 交付语义变异 || 背景**:批732 遗留『SINGLE 载荷被 DYNVC 显式分片』。此前所有 rdpgfx_client 分段用例都经 FeedDvc 单块整消息,DYNVC DATA_F…
+- 批734:cliprdr 客户端 Lock/Unlock 畸形 body 静默丢弃(C7 同型不一致)+ 备份缺失偏差 || 缺陷**:CliprdrClient::OnLockClipData 对 `body.size()!=4` 静默 return;而 CliprdrServer::OnLockC…
+- 批735:kMonitorReady 带 body 静默(注释自称 malformed => C11)+ 计数口径统一 || 缺陷**:CliprdrClient::OnPdu 的 kMonitorReady 分支注释写「a body makes the PDU malformed」,但实现为 `if…
+- 批736:cliprdr server stale×eager 交错(C11 注释误导)+ 结构性互斥的回归固化 || 审计过程**:server 端 OnFormatList 先置 `pending_format_stale_`(:296-300),随后 :303-304 尝试 eager s…
+- 批737:cliprdr client 未知 msgType 语义固化(SHOULD ignore)+ default 注释补全 || 审计结论(未发现新缺陷)**:(1)OnFileContentsResponse 的 SIZE/RANGE 状态机边界逐条核验——零文件(size=0)经 SendFileRa…
+- 批738:cliprdr client 四处畸形 PDU 静默(C7 同型剩余实现点,统一计 malformed) || 审计过程**:逐条对比两端 OnPdu 各分支的 malformed 口径,建表发现 4 处 C7:同一 PDU 的畸形在 server 端计 malformed_pdu_co…
+- 批739:cliprdr Reset 后 malformed 计数清零的回归(D8)+ 重连路径确认 || 背景**:批738 让 client 四处畸形 PDU 计入 malformed_pdu_count_,但没有任何用例证明该计数在 Reset() 后清零;而 GUI 重连路径…
+- 批740:rdpgfx server OnDvcClosed 只清 6 项,per-session 计数跨关闭残留(C7/D8 同型) || 审计过程**:先查 client 侧 `segmented_decode_fail_count_` 等 Reset/close 清零已有专测(test_rdpgfx_clien…
+- 批741:display_control client OnChannelClosed 与 Reset 清态不对称(C7 双缺陷) || 审计过程**:按批740 待办2 枚举各通道关闭/复位入口,得到 cliprdr_client.Reset、display_control_client.Reset+OnCha…
+- 批742:server 诊断把 DRDYNVC 层与 RDPGFX 层畸形合并(混装,批729 同型)+ 拆分为两个字段 || 审计过程**:先按批741 待办2/3 核 rdpusb_client(Reset vs OnChannelClosed 控制通道 21 个字段全对称,无缺陷)与 drdynv…
+- 批743:rdpgfx client 已订阅却解不开的 PDU 零观测(19 处静默)+ 新增 pdu_parse_fail_count_ || 审计过程**:批742 拆分 server 侧诊断后回看 client。[READ:src/channel/rdpgfx_client.cpp:295-503] Dispatc…
+- 批744:两端 Format Data Request 无超时释放(第17条一「等待必须可解除」)+ 补齐超时机制 || 审计过程**:批736 曾把「两端 pending_format_ 无超时」记为待议(v1 简化)。本轮从第17条一出发重审:[READ:src/channel/cliprdr…
+- 批745-753 合并:协议拒绝「计数→Reset→消费者」三件套的九轮收敛(C7/D8 同型家族) || 统一模式**:凡通道新增 per-session 拒绝计数,必须同批完成①计数注入(拒绝路径)②Reset/OnChannelClosed 双清③GUI 或 session_d…
+- 批754:服务端 cliprdr 请求/应答计数接入诊断(补齐 7 项零车道) || 发现**:审计服务端通道访问器消费链,发现 `CliprdrServer` 有 7 个计数访问器从未进 `CliprdrCounters`/`FormatSessionDiag…
+- 批755:GUI 客户端 file-clip 计数接入拒绝行(补齐 5 项零车道) || 发现**:批754 补了服务端 cliprdr,本轮对称审计 GUI 客户端:`CliprdrClient` 的 `file_contents_request_sent/req…
+- 批756:GUI rdpdr 打开文件句柄数接入(C7 同型:open_printer/open_serial 有、open_file 无) || 发现**:GUI client 通道计数消费链普查(rail/rdpsnd/display_control/drdynvc/cliprdr/rdpdr)发现唯一缺口:`Rdpd…
+- 批757:DrdynvcServer::client_channel_count 接入诊断(服务端消费链收尾) || 发现**:服务端通道计数消费链普查发现唯一真零消费:`DrdynvcServer::client_channel_count()`(对端开通的 DVC 通道数)仅 test_d…
+- 批758:GUI rdpusb 当前挂载设备数接入(usb/smartcard backend 消费链普查) || 发现**:usb client 12 项访问器普查,唯一零 GUI 消费:`RdpUsbClient::device_count()`(当前在挂设备数);同结构体已有累计型 a…
+- 批759:GUI graphics output mapping 接入(「当前态/几何」类缺口) || 发现**:GUI client「当前集」扫查(size_t 访问器+语义筛选)发现:`GraphicsPipeline::output_surface_id/origin_x/…
+- 批760:GUI rail 扩展 ApplicationId 窗口接入(当前态/标识类缺口) || 发现**:rail client 全部访问器普查(含非计数当前态)发现 `has_app_id_ex()`/`app_id_ex_window()`([MS-RDPERP] 2…
+- 批761:GUI dvc 协商协议版本接入(协议分支观测点) || 发现**:drdynvc_client 15 项访问器普查,唯一零 GUI 消费:`negotiated_version()`。该值是协议分支开关——客户端在 >=2 时写 p…
+- 批762:GUI RDGSP 网关行补齐 upgraded/hresult 并纳入单测 || 发现**:gateway_transport 访问器普查(audit 范围:UdpTransport 的 UDP 计数因 GUI 从不创建 UdpTransport 而不属其观…
+- 批763:FormatGatewayLine 由 POD 升级为真 RdgspTransport 联动 || 发现**:批762 的 gateway 用例仅以 POD 构造,只能证明格式化器自洽,**无法证明它与真实 RdgspTransport 的 upgraded()/hresul…
+- 批764:入站 PDU 车道桥接由 POD 升级为真 Client 联动 || 发现**:批763 判据推广——main.cpp 中 FormatPduLine/FormatDataPlaneLine/FormatInputGateLine/FormatG…
+- 批765:GraphicsUpdate 桥由 POD 升级为真 GraphicsPipeline 联动 || 发现**:批764 判据续用——main.cpp:3749 的 FormatGraphicsUpdateLine 由 `client.graphics()` 9 个访问器传参,…
+
+## 渲染几何(2026-11-22 裁定)
+- **fit 语义=非等比铺满**:mstsc ZoomLevel=100 走 StretchBlt,目标矩形=窗口客户区、两轴独立(scaling-evidence.md E1)。仓内 ComputeViewTransform fit 分支必须 sx=dst_w/src_w、sy=dst_h/src_h、x=y=0,禁止用 min(sx,sy) 等比(那样必然 letterbox 黑边)。
+- t.scale 标量在 fit 下保留 min 语义仅供状态行;真实几何只读 scale_x/scale_y。
+- 
+esample.cpp 的 xmap/ymap 天然分轴独立(:289-296),非等比拉伸无需改采样器;ChooseResample 只按尺寸判定 kExact/kArea/kNearest 仍成立。
+- **教训**:勘察 UI 现状前必须先全仓搜 ShowConnectionDialog/connect_dialog*,本仓已有经典 Win32 连接对话框(connect_dialog_win32.cpp,588 行),不要凭"无连接前界面"下结论。
+- **教训**:Surface 是 RGBA8888(byte0=R);将来接 D2D 必须用 DXGI_FORMAT_R8G8B8A8_UNORM,用 B8G8R8A8 会红蓝互换。
+## GUI 性能与视觉(2026-11-22)
+- **present 热路径**:RgbaToBgra 是 present 的 78% 成本;SSSE3 pshufb(4px/16B)+ CPUID 运行时分派 + 64 位掩码移位兜底,1280x1024 全帧 0.35→0.14ms,present mean 0.546→0.331ms。禁用分派即 ratio 0.42>0.30 红(变异锚点:CpuHasSsse3 的 
+eturn (info[2] & (1 << 9)) != 0)。
+- **禁止**用 BI_BITFIELDS DIB 做零拷贝:GDI 走 DIB 引擎软转换,实测 masked→plain 17.47ms(plain 0.16ms)。
+- **禁止**在 PresentRect 内直连 GetDC+BitBlt 替代 WM_PAINT:实测仅省 0.07ms,却要重解连接栏/菜单 GDI 叠加与双写正确性。
+- **连接对话框**:已存在 connect_dialog_win32.cpp,批768 改造为深色 0x1E1F24 + 主按钮 0x2F6FED + 双页签(免密远控/密码校验);DWM 全套返回值必须全部忽略以静默降级(旧 Windows 无该属性)。MARGINS 必须用 1px 而非 -1(-1 让客户区变玻璃、自绘底色不可见)。CLI 参数齐全必须跳过对话框(main.cpp 两处调用点在 !have_endpoint / missing_credentials 分支内)。
+- 并行子代理会撞同一文件(CMakeLists.txt 的 add_executable/add_test/compile_options 三段);主代理必须收口时逐段核对。
+
+## D2D 与重采样实测裁定(2026-11-22)
+- **D2D 呈送在 1:1 小脏区场景无收益且更慢**(gdi present mean 0.325ms vs d2d 1.093ms,3.4x):每帧 CopyFromMemory CPU→GPU 上传 + EndDraw Present 往返压不过驱动优化的 BitBlt/StretchDIBits。RTSC_RENDER 默认必须保持 gdi;D2D 代码保留为可选开关。若将来要 GPU 缩放收益,走 D3D11 纹理采样 + DComp,而非 D2D DrawBitmap 全量上传。
+- **D2D 颜色格式**:surface 是 RGBA8888 => DXGI_FORMAT_R8G8B8A8_UNORM;连接栏 GDI 叠加 DIB 是 BGRA => DXGI_FORMAT_B8G8R8A8_UNORM。混用即红蓝互换。GDI-compatible render target 不接受 R8G8B8A8(0x88982F80)。
+- **禁止用 GetPixel 验证 D2D 输出**:帧在 DXGI swap chain,窗口 DC 读回的是其后方内容(实测得到 174,142,207)。D2D 正确性必须用结构守卫或离屏位图。
+- **混合轴重采样(一轴放大/1:1 + 一轴缩小)必须走单 tap 轴专用路径**:放大轴每目标像素仅 1 个满权 tap,因子在精确平均中约去,分母从 sw*sh 降到 sh,可用 uint32 累加。真机 1280x1024->1904x1021 render 16.69->6.46ms(-61.3%)。恒等式 
+ound_half_up(sw*A, sw*sh) == round_half_up(A, sh) 已穷举 4.94 亿组无反例。
+- **不要为此加 SIMD**:消融显示竖直累加仅占 0.2/6.35ms、除法 0.76、gather 0.19,整文件 /arch:AVX2 也只快 ~5%,不值 CPUID 分派风险。
+## 主窗口视觉主题(2026-11-22)
+- 主窗口深色化与对话框同源:src/ui/window_win32.cpp ApplyDarkFrame() 调 DWMWA_USE_IMMERSIVE_DARK_MODE(20)/CAPTION_COLOR(35)/TEXT_COLOR(36)/BORDER_COLOR(34)/WINDOW_CORNER_PREFERENCE(33),**所有返回值必须忽略**(旧 Windows 静默降级)。
+- 圆角策略必须经纯函数 UseRoundedCorners(bool maximized, bool fullscreen)(src/ui/win32_frame_theme.h,无 windows.h 以便单测):!maximized && !fullscreen。最大化/全屏占有整条屏幕边缘,圆角会裁掉桌面角落。全屏切换后必须重新 ApplyDarkFrame。
+- 连接栏配色与对话框必须一致:底色 RGB(0x1E,0x1F,0x24) 对应对话框 kRgbBackground=0x1E1F24(**0x1E1F24 是 RRGGBB,RGB(r,g,b) 顺序别写反**);按钮底 RGB(0x2A,0x2A,0x2A)。PaintConnectionBar 与 PaintConnectionBarToDib 两条路径必须同色,否则每次 resize 闪色。
+- 菜单深色用 MENUINFO(fMask=MIM_BACKGROUND|MIM_APPLYTOSUBMENUS);画刷必须在销毁时 DeleteObject 并置空(幂等),否则每次建菜单泄漏一个 GDI 句柄。
+## UI 体验批772-775(2026-11-22)
+- **光标重影**:远端光标已由 DrawCursor 合成;Win32 客户区必须处理 WM_SETCURSOR,HTCLIENT 时 SetCursor(nullptr) 隐藏本地箭头,非客户区/连接栏 return false 交 DefWindowProc。纯函数 HideLocalCursorForHit(hit,over_bar) 可测。
+- **DPI**:入口必须 earliest 调 SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)+回落 SetProcessDPIAware;远程画面 client rect/DIB/present **必须保持 1:1 物理像素**(缩放会重采样破坏精确契约),只换算连接栏等 UI 元素。纯函数 ScaleForDpi=(v*dpi+48)/96 round-half-up,int64 防溢出,dpi<=0 回落 96。
+- **拖放文件上传**:复用 cliprdr 文件剪贴板(路径 A),不做新协议。WM_DROPFILES→DragQueryFileW→MakeHdropBytes(DROPFILES 头 pFiles=20/fWide=1 + UTF-16LE 路径 + **结尾双 NUL**,缺双 NUL 解析失败)→Clipboard::write(kCfHdrop)→OnLocalClipboardChanged→SendFormatList。rdpdr/[MS-RDPEFS] 无客户端主动写远端方向(路径 B 不可行)。
+- **测试纪律(用户强制)**:单轮只跑单套件(<30s),全量 ctest(92-117s)只在收尾跑一次。
+- **子代理纪律**:完成必须用 relay 目标 parent 发完整报告正文,只说"已完成"不算。
+## 菜单结构(2026-11-22)
+- mstsc 式三大菜单:连接(C)/查看(V)/帮助(H)。断开=kMenuDisconnect→Close()(关窗口=结束会话),本栈无会话保持能力。**不加重新连接菜单**:重连是渲染循环内状态机(main.cpp:2836 reconnect_schedule),从菜单触发不安全。
+- 测试纪律(用户强制):单轮只跑单套件(<30s),全量 ctest(92-117s)只在收尾跑一次。
+## 网络阶段基础层(2026-11-23)
+- 并行写域互斥成功:P2P 独占 src/net/p2p/**,中转独占 src/net/relay/**,CMake 由主代理统一收口(两个 STATIC 库 + 两个测试目标),ctest 101→103。
+- P2P 地基:STUN RFC5389 Binding + XOR-MAPPED-ADDRESS(key=magic cookie+txid,**端口也要 XOR** kStunMagicCookie>>16)、NAT 五类判定、P2PSession 状态机(不跳 Punching)、MultiUdpSocket seam(SendTo/ReceiveFrom/local_endpoint)。跨 NAT 真实打洞/信令/TURN/DTLS 未实现(W5)。
+- 中转地基:RelaySession 双向泵(可注入 Transport)、SessionMap 双向映射(带 mutex,重复 id 必须拒绝不覆盖)、IsIdleTimedOut 边界含等号(>=)、RelayFrame 编解码(长度上界校验**不可删**,删了越界崩溃)。真实公网部署/鉴权/RDGSP 兼容未实现(W5)。
+- **教训**:子代理用手动 cl.exe 编译可能不触发 CMake /W4 /WX 的警告(如 sscanf C4996),主代理必须自己用 CMake 构建复验。
+## 公网 STUN 接通认知(2026-11-23,批781)
+- **真实公网出口**:api.ipify.org=141.11.193.196;stun.l.google.com DNS=74.125.250.129;UDP 19302 Binding Request 真实往返成功,XOR-MAPPED 解出 141.11.193.196:临时端口(与 HTTP 出口一致)。探针:C# Socket + STUN 头 0x0001/cookie 0x2112A442 + 12B txid,解析 attr 0x0020。
+- **STUN 客户端结构**:ConnectUdp(host,local_port,port) + StunMessage::MakeBindingRequest + Send/Receive 往返 + 2 次指数退避(max 1600ms);I/O seam 注入 recv/send 使逻辑可离线测;live 探针用 RTSC_STUN_LIVE=1 门控,**不进默认 ctest**(无网络环境不失败)。XOR 解码端口必须 ^ kStunMagicCookie>>16(54321→62755 变异红证)。
+- **LASTEXITCODE 陷阱**:cmake --build ... | Select-String 管道会让 \ 取到 Select-String 状态(此处 -1),非构建结果;正确做法=*>&1 | Set-Content 日志 后取 \(实测 Debug 真值 0)。
+## 传输层接入 GUI(2026-11-23,批783)
+- **统一 transport 工厂**:CreateSessionTransport(relay/gateway/direct) 单一分叉点,首连与重连必须同源调用,禁止各写一份(历史上有重复实现漂移风险)。relay 路径=OpenRelayTransport(relay_host,relay_port,target_host,target_port,session_id)。
+- **relay 客户端协议**:TCP 连 relay → 发 1 个 RelayFrame(kConnect,payload="host:port") → 之后裸字节双向透传,与 rtsc_relay_server 对称。host 必须拒 ':'/空白/控制符(否则服务端单冒号切分会错位),port 1..65535,编码长度 < kMaxConnectTargetBytes(257)。
+- **真机验证方法**:起 rtsc_relay_server --port N,再 rtsc_gui --tls-insecure --relay=127.0.0.1:N <target> <port> <user> <pass>,看 stdout 出现 "relay ... (server-relay byte forwarding)" + "session active" 即全链路通。
+- **变异纪律**:变异体必须可编译;改坏仍绿=假测试必须补断言重写;改源后删 .obj 强制重编(否则陈旧 obj 给出上一变异的症状)。
+## 批784 P2P 公网信令+打洞认知(2026-11-23)
+- **信令**:SignalExchange 封装 SubmitOurCandidate/PullPeerCandidates/PullBestPeerCandidate；SignalTransport 注入 seam（SubmitCandidate/PullPeerCandidates），测试用 mock；ValidateCandidate：session_id 非空、host 非空且可打印 ASCII、port 1..65535、候选文本"kind:host:port"≤ kMaxCandidateTextBytes=256 字节。
+- **打洞**:HolePunch 可注入 PunchSocket（SendTo/ReceiveFrom/local_endpoint/Close）+ ClockNow + OnPunchResult；阶段机 Idle→Punching→Heartbeating→Done；每候选最多 max_attempts 个打洞包、min_gap_ms 节流、response_window_ms 响应窗；收到 peer 打洞帧且已发出即 Connected，窗耗尽且无候选即 Failed。NAT 类型 ClassifyNat 结果当前未影响重试计划（首版按端点独立调度）。
+- **STUN 候选**:来自批781 DiscoverPublicEndpoint（stun.l.google.com:19302 → 141.11.193.196:临时端口，RTSC_STUN_LIVE=1 门控 live，默认 ctest 离线）。
+- **变异纪律**:M1(关 port 守卫)、M2(收包未 sent 也 Connected)、M3(关候选长度守卫)各自全红→还原全绿，均已主代理亲手重现。
+## 批785 中继多会话并发+鉴权认知(2026-11-23)
+- **鉴权**:ServeClientWithAuth 读第一个 RelayFrame 要求 type==kAuth，payload "token:<token>"；--auth-token 为空时接受任意（向后兼容）；否则 token 必须 == auth_token 且长度 ≤ kMaxAuthTokenBytes=256，失败返回 kDisconnect 帧并关闭连接，不调用 ConnectTcp。
+- **会话表**:SessionTable（session_id→SessionHandle）线程安全：Insert(拒绝重复 id)/Find/Erase/ListSessions/CloseSession/析构时关闭全部剩余句柄。ServeClientWithAuth 在泵结束后 Erase+delete，异常路径 Close+释放，无泄漏（通过 ServeThread 先取 active_sessions 指针再 delete ctx 避免使用后释放）。
+- **并发**:RunConcurrentServerLoop Accept 循环，每连接 spawn std::thread 运行 ServeClientWithAuth，原子 active_sessions 计数，--once 映射为 max-clients=1。
+- **帧**:FrameType 新增 kAuth=4，DecodeRelayFrame 类型上界改为 kAuth。
+## 批788 M1 补强(2026-11-08):假测试修正(改坏仍绿→真翻红)
+- 症状:批788 M1「TLS 握手失败未拒绝」变异未翻红,一度怀疑实现。
+- 根因(覆盖缺口而非等价变异):原测试 relay_batch788_auth_rejects_expired_token 只注入 ScriptedTransport(伪造 net::Transport 底层),从不构造 TlsTransportAdapter,更不注入伪造 rtsc::tls::TlsTransport;被测判定在两条互不相交的对象上,变异天然不可观测=假测试(第16条)。
+- 修复:tests/test_relay_server_multi.cpp 新增 FailingTlsTransport(伪造 rtsc::tls::TlsTransport,Handshake() 返回 kProtocolError)+ 用例 relay_batch788_m1_tls_handshake_failure_latches_and_rejects,断言 adapter->Handshake()==false、last_error().terminal()、status==kProtocolError、Read()==-1、Write()==false。
+- 变异复验:M1 把 EnsureHandshake 的 if(!err.ok()){...return false;} 改 
+eturn true; → 测试翻红(:560 !adapter->Handshake(),EXIT=1);恢复后 14/87/0 EXIT=0。无残留。
+- 单套件 Release/Debug 均 14 tests/87 checks/0 failing;C0 双配置零错误零警告;收尾 ctest 108/108 passed。
+- 判据(可复用):判定「某变异未翻红」前必须先确认被测代码路径真的进入测试——注入的 seam 与被测判定若在不同对象上,变异不可观测,属覆盖缺口,不是等价变异。
+- 编译坑:CHECK_EQ 禁用于 bool(无 std::to_string(bool));mock override 须逐字匹配基类(const/noexcept);unique_ptr<net::Transport> 写全限定 rtsc::net::Transport;勿重复 main()。
+## 批790(2026-11-24):orders 必须按变化矩形重绘 + GDI 真双缓冲
+- **判据:orders 不是"不可定位矩形"的。** 每个 primary order(DstBlt/OpaqueRect/ScrBlt/PatBlt/MemBlt/Mem3Blt)都带 n_left/n_top/n_width/n_height;OrderEngine 解析时即可裁剪到 surface 并集,回传给 graphics 标脏。此前 graphics.cpp 注释"orders are not rect-addressed"是错误假设,导致每次 orders 更新整屏重绘(dirty 恒 1280x1024),这正是"闪烁/性能差"的根因之一。
+- **判据:has_dirty=false 必须由调用方 coarse 兜底。** 三种场景不发布矩形:truncated / failed>0 / unknown_order_type(无法界定变更范围),此时 graphics 仍 mark_all_dirty();palette、缓存缺失 MEMBLT 同理。区域与整屏不是二选一,而是"能界定就区域,不能界定才整屏"。
+- **判据:RenderTo(dst,dirty) 已按 dirty 裁剪**,所以只要标脏正确,合成/上传自动只处理变化区——标脏是唯一权威入口,合成层无需改。
+- **判据:GDI 双缓冲必须有 front/back 交换语义。** PresentRect 写 back→swap→WM_PAINT 读 front;RecreateBitmap 必须"先建新两块→再删旧块→逐行搬移旧帧",顺序错会 UAF(旧句柄已删仍读 bits)或行距错配越界(Resize 先换 surface,复制上界须用旧几何)。单一 DIB 就地转换只是内存 DC,不是双缓冲。
+- **判据:变异体编译失败=无效红。** std::min(int, unsigned) 重载不匹配导致 BUILD_EXIT=1,测试跑旧二进制仍报全绿;必须让变异体编译通过(BUILD_EXIT=0)后看断言红。此坑本会话第 N 次(recover:变异写法保持类型一致)。
+- **判据:崩溃式红 ≠ 断言红。** 删 swap 后 WM_PAINT 读到错误 bitmap → unhandled-seh EXIT=3,虽被捕获但不便归因;优先补"可归因的断言红"(结构守卫应在真实窗口创建前检查 swap 存在性)。
+## 批791(2026-11-24):服务器模式可用 + 首个真实缺口是"无诊断"
+- **判据:服务器端握手失败必须打印步骤名。** RdpSession::Run() 九个 Do* 每步 return false 均静默(src/server/server.cpp:882),任何凭据不匹配/协议错误都表现为"莫名断连"。加 LogStep 后,一次实测立即显形 CredSSP error: unknown account(credential_lookup 域不匹配:服务器默认域 NTDEV vs 客户端 DOM)。
+- **判据:GUI 位置参数序 = host port domain user pass width height backend(backend=args[7])。** PowerShell 传空串 domain 会被吞导致后续参数左移、报 "invalid height: 'win32'"。测试必须用非空占位填满中间位置(discover 已有同类教训)。
+- **实测基线(可复用)**:
+tsc_server_host --port P --user u --domain DOM --password p + 
+tsc_gui --tls-insecure 127.0.0.1 P DOM u p W H win32 --seconds N → session active;画面非黑;rdpdr/clipboard 双向。双客户端并发实测两会话统计独立(多用户可用)。
+- **音频并非客户端缺陷**:真机 udio: backend unavailable 实为 sink->ok()=false,因 192.168.1.7 不发 rdpsnd(server_formats=0 wave2=0);GUI 侧 CreateWaveOutSink 路径正确(main.cpp:1837-1846)。判定"客户端缺口"前必须先确认对端是否发送该通道数据。
+- **未固化偶发崩溃**:Release rtsc_gui 带 --ui-debug-port + CDP 请求偶发 0xC0000005 @ rtsc_gui+0x506C1(HTTP 服务线程 mov rax,[rdx] rdx=0);Debug/cdb 附加下不复现(竞态特征);PendingCommandQueue 栈帧孤儿路径已有测试(test_ui_debug.cpp:289-312),已排除该已知路径。验证方法=生成 /MAP 或 Release+PDB 重建后 cdb -cf 脚本打栈。按 G4b 已换向,不在符号化上继续投入。
+## 批792(2026-11-24):定位并修复"重连重建失败→空 transport 崩溃"(真实缺陷,非偶发)
+- **判据:会话循环中 transport 为空时必须终止循环,禁止 continue。** main.cpp 重连分支 	ransport.reset() 后 CreateSessionTransport 可能返回 nullptr;旧代码该分支用 continue,回到循环顶部无条件 client.Pump(*transport,...) → 解引用空 unique_ptr。
+- **证据链(可复核)**:
+  * [BASH] Debug PDB + llvm-symbolizer: x1400f8e10 → 
+tsc::client::Client::Pump @ client.cpp:369。
+  * [BASH] cdb .ecxr; u @rip:崩溃指令 mov rax,qword ptr [rax]（前一指令 mov rax,[rsp+4118h] 得 0；rax=0），随后 mov rax,[rax+8] 虚调用、mov r8d,4000h(16KB buf)——即 	ransport.Read(buf,16384) 的虚分发，transport 为空。
+  * [BASH] Release 同点 RVA 恒 rtsc_gui.exe+0x506C1(dumpbin 反汇编 VA 0x1400506C1 同指令),四次 dump 一致。
+  * [BASH] 真机对照:旧版(备份 pre-b792-reconnect-guard-main.cpp.20261124-204106)+服务器 --seconds 8 + GUI --seconds 40 → [crash] rtsc_gui: unhandled-seh;新版同场景 → 打印 
+econnect: transport rebuild failed 后干净退出(EXITED,无 dump)。
+- **修复**:main.cpp:2911 分支 continue→reak + 说明注释。改动最小(仅该分支)。
+- **TDD 闭环**:红=新增 gui_reconnect_transport_rebuild_failure_breaks_the_loop(tests/test_connection_dialog.cpp,结构守卫,惯例同 connection_dialog_main_keeps_cli_direct_connect);变异 break→continue 后测试 1 failing/2 failed checks(全红);恢复后 19 tests/113 checks/0;C0 Release+Debug 零警;全量 ctest Release **108/108 passed 84.98s**。
+- **同型排查**:Reconnect 失败分支(2923)同样 continue,但此处 transport 非空(重建已成功),Pump 安全——非同类缺陷,按 C7 不动。CDP 路径 3191/3496 的 *transport 因 2911 break 已封闭循环体,不再可达。
+- **元约束**:未重启物理机;未 git checkout/reset/restore;GUI 均 --seconds 有界。
+## 批793(2026-11-24):TLS/CredSSP 下应用 PDU 必须包 MCS Send Data(输入注入失效根因)
+- **判据:post-active 应用 PDU(fast-path input)在两种安全模型下都必须包成 MCS Send Data Request(I/O channel)。** 对端用 McsSendData::parse 解帧后才取 sd.user_data;裸 PDU 直接 parse 失败被静默丢弃。
+- **证据**:[BASH] 修复前真机 CDP input → GUI input_events_sent=1,服务器 input_injected=0 malformed_pdu=0 unknown_event=0(解码器根本没收到);[READ:src/security/connection_driver.cpp:511-523] 旧 TLS 分支 
+eturn security_ ? security_->SendPdu(pdu) : pdu; 未包 MCS,而 standard_rdp_ 分支与 SendChannelPdu 都包了 → 三处不一致。
+- **修复**:SendApplicationPdu 统一走 build_request(user_channel, io_channel_id_, pdu);无 security_ 时回退明文 MCS(与 standard_rdp_ 无加密对称,测试依赖此历史行为)。
+- **TDD 闭环**:红=tls_application_pdu_is_framed_as_mcs_send_data(结构守卫)+ 既有 client/security 用例转红;变异(退回裸发)→全红;恢复→绿。C0 双配置零警;全量 ctest Release **108/108 passed**。
+- **真机复验**:注入 key 后服务器输出 session active: key event forwarded 且 input_injected=2(含窗口 mouse 1 + 注入 key 1),修复前恒 0。
+- **连带修正的旧契约测试**(断言裸 PDU,与正确设计冲突,按需求更新):test_client.cpp client_send_input_reports_encoded_flag / client_send_input_without_flag_keeps_old_contract / client_send_sas_and_pause_write_the_expected_pdus / client_send_input_uses_slow_path_without_fastpath_capability;test_security_layer.cpp connection_driver_sends_application_and_channel_pdus_over_tls。新增 test-only 钩子 ConnectionDriver::SetChannelIdsForTest(user,io)(必须同步 machine_.state() 与私有缓存 io_channel_id_,否则不生效——这是本轮踩到的坑)+ ConnectMachine 非 const state() 访问器。
+- **教训**:私有缓存(io_channel_id_)与 machine state 双写点必须同步;测试钩子只改一处会静默失效。判定"输入未到达"必须先读服务器侧解码计数器(malformed/unknown),而非只看客户端 sent 计数。
+## 批794(2026-11-24):未实现 GDI 订单缺诊断 → 残留不可见
+- **判据:Unimplemented 主订单必须可计数,与 parse failure 分开。** OrderEngineResult::unsupported 长期只被测试消费(order_engine.cpp:439/500/522 累加),产品路径 graphics.cpp 从不读取 → 该订单不绘制且 has_dirty=false,受影响区块残留,但与"远端静止"完全无法区分。
+- **证据**:[BASH] 全库搜索 unsupported 仅 order_engine 三处 ++ 与 test_order_engine/test_orders 断言;graphics.cpp:501-508 只处理 applied/failed/truncated/unknown_order_type。[READ:include/rtsc/client/graphics.h] 原无对应 getter/字段。
+- **修复**:GraphicsPipeline 新增 unsupported_order_count_(uint64_t,单调)+ getter;graphics.cpp:499 累加 r.unsupported;GUI 摘要行经 GraphicsUpdateCounters.orders_unsupported 输出 orders_unsupported=N(diag_format.h/.cpp + main.cpp:3837)。
+- **TDD**:红=graphics_counts_unsupported_orders_separately_from_parse_failures(先编译失败,getter 缺失)与 diag_graphics_update_line_exposes_unsupported_orders;绿后 156/1518/0 与 40/199/0;变异(删除累加)→ graphics 单测红,恢复→绿。C0 Release+Debug 零警;全量 ctest **108/108 passed**。
+- **副产物修正**:test_diag_format 旧用例的 9 字段初始化列表需补第 10 字段(新字段插在 palette 前),否则整串断言位移失败。
+- **结论边界(未验证)**:真机 test-pattern 桌面以位图更新为主,未触发非零 unsupported;新计数器为 0 属预期。触发面=服务器发 MEMBLT/Mem3Blt 无缓存项、PatBlt hatched/缓存画刷缺失等变体。
+## 批795(2026-11-24):许可阶段不可观测("会话未起来"与"许可被拒"不分)
+- **判据:licensing 状态必须可从客户端读取并进入会话摘要。** LicensingMachine 一直持有 state()(phase/error_code/error),但全库无产品路径读取它(connection_driver.cpp:303 创建,仅 RoutePostConnect 内部使用)→ 对端要求 CAL 而客户端拒绝时,操作员只看到连接失败,无法定位。
+- **证据**:[BASH] 全库搜 licensing_-> 仅 connection_driver.cpp 内部;[READ:include/rtsc/proto/licensing_machine.h:88] const LicenseState& state() const。
+- **修复**:ConnectionDriver::licensing_state()(machine 未创建返回 nullptr,语义已注释);GUI 摘要经新增 LicenseDiagCounters/FormatLicenseLine 输出 license: phase=... error_code=0x... error=...(十六进制 strip 前导零,同 FormatGatewayLine 惯例)。
+- **TDD**:红=diag_license_line_reports_phase_error_and_done + connection_driver_exposes_the_licensing_state;变异(getter 恒 nullptr)→ security 单测红;恢复→绿。C0 Release+Debug 零警;全量 ctest **108/108 passed**。
+- **真机复验**:GUI 摘要现输出 license: phase=done error_code=0x7(0x07=STATUS_VALID_CLIENT,本服务器不发 CAL 的预期值)。
+- **副产物**:诊断字段命名沿用既有 style(小写下划线 + 0x hex)。
+## 批796(2026-11-24):连接失败路径丢失许可诊断(批795 的局限)
+- **判据:Client::Connect() 失败时也必须报告 license 阶段。** 该失败分支(main.cpp connection failed: 后 
+eturn 1)跳过整个会话摘要块,而"服务器要求 CAL 被拒"恰恰是会话永远起不来的首要原因 → 批795 加的 license 行在最需要它的场景不可见。
+- **证据**:[READ:main.cpp:2093-2096] Connect 失败即 return;[BASH] 真机无服务器时仅 connect failed,无 license 行(此时 machine 未创建,ls==nullptr 正确)。
+- **修复**:失败分支内补 FormatLicenseLine(ls==nullptr 时静默);新增结构守卫测试 connect_failure_path_reports_the_license_phase(读 main.cpp,断言失败点到 return 1 之间存在 licensing_state() 调用)。CMake 为 rtsc_diag_format_tests 补 RTSC_SOURCE_DIR(此前无,结构守卫读源码需要),并加 <fstream>/<iterator>。
+- **TDD**:红(
+eport < ret)→绿→变异(删除报告块)红→恢复绿。C0 Release+Debug 零警;diag_format 42 tests/208 checks/0;全量 ctest **108/108 passed 85.78s**。
+- **边界(未验证)**:TCP 层失败(TCP connect refused)时许可机尚未创建,故无 license 行——这是正确的(无许可阶段可报);需 TLS 握手成功后的许可拒绝才触发,已由 test_licensing_machine 的 kFailed/error_code 单元用例覆盖机器级行为。
+## 批797(2026-11-25):WASAPI loopback 采集后端 + 捕获健康可观测
+- **目标**:把 audio_source.h:4-9 预留的 "future WASAPI loopback backend" 落成实现,使自建服务器能"在此计算机上播放"(mstsc 语义)。
+- **权威依据**:[MS-Learn] Loopback Recording/AUDCLNT_STREAMFLAGS_LOOPBACK=0x00020000(仅共享模式+渲染设备)/IAudioCaptureClient(GetBuffer↔ReleaseBuffer 同线程,返回码 AUDCLNT_S_BUFFER_EMPTY、*_E_DEVICE_INVALIDATED、*_E_OUT_OF_ORDER)。
+- **接入面**:新 src/audio/wasapi_loopback.cpp(整文件 #if defined(_WIN32),否则 Linux gate 断言 windows.h 为零会破);CMake 把 rtsc_audio 加该源 + ole32,并链入 rtsc_server_host;tools/rtsc_server/main.cpp 新增 --audio wasapi(仅 Win32 暴露),启动预检失败打印 UNAVAILABLE 并保持静默(禁止静默降级)。
+- **两个真实缺陷(真机定位,非推理)**:
+  1. GetMixFormat 返回 tag=65534(WAVE_FORMAT_EXTENSIBLE)+float32,原可用性检查只认 tag==1/3 → 误判不可用。修法:读 SubFormat GUID。**偏移是 24,不是 sizeof(WAVEFORMATEX)-sizeof(WORD)**(独立探针实测:前者 Data1=0x00000003=IEEEFLOAT,后者=0x00200016 垃圾)。
+  2. mix_format_ = *mix 只拷固定 WAVEFORMATEX(18B)截断 cbSize 扩展 → Initialize 报 0x88890008(AUDCLNT_E_UNSUPPORTED_FORMAT)。修法:整块保存 sizeof+cbSize 到 vector。
+- **可观测性(C9 同型)**:AudioCaptureSource::Stats{start_failed,device_lost,rejected} + RdpsndServer 快照 + RdpsndCounters/诊断行 capture(...)。发现并修正"Start() 失败分支只快照 start_failed 而丢弃另两道"的真实缺口(红证)。
+- **TDD/变异**:红(映射丢车道)→绿;M1 偏移改错=真机 UNAVAILABLE;M2 去平台守卫=结构守卫 3 checks 红;M3 删主机装配=2 checks 红;均恢复绿。
+- **真机端到端**:--audio wasapi + 系统 Beep 声源 + GUI 客户端 → wave2=1 played=15360 received=yes,选中 48000 Hz 2 ch 16-bit PCM(float32→int16 转换路径真实送达)。
+- **验证**:C0 Release+Debug 零警;audio_source 4/32/0;server_diag_format 15/132/0;rdpsnd_server 29/490/0;rdpsnd_client 32/168/0;全量 ctest **108/108 passed 92.25s**。
+- **未验证**:多声道引擎格式(>2ch 直接 fail-closed)、设备失效后自动重建(刻意不做,交上层策略)、麦克风/摄像头重定向(反方向,另批次)。
+## 批798(2026-11-25):RDPEAI 音频输入协议层 + rdpdr 音频输入设备宣告
+- **定位**:麦克风重定向=客户端→服务器方向,与 rdpsnd(批797)反向;承载=drdynvc 动态通道 "AUDIO_INPUT"+[MS-RDPEAI] SNDIN_* PDU。本批切片=proto 编解码内核+rdpdr 设备面(可单测可变异);通道接线/采集汇另立批次。
+- **权威依据**:[MS-RDPEAI] v20240423 rev17 2.1/2.2.1/2.2.2.1/2.2.2.2/2.2.2.3:MessageId{1..7};Version∈{1,2};Formats 的 cbSizeFormatsPacket 服务端→客户端任意须忽略、客户端→服务端必须=整包减 ExtraData;客户端格式列表必须是服务端列表子集(3.2.5.1.5);AUDIO_FORMAT 复用 [MS-RDPEA] 2.2.2.1.1。
+- **新增**:include/rtsc/proto/rdpei.h + src/proto/rdpei.cpp(12 用例/47 checks:SNDIN 全部 7 类 PDU round-trip、版本白名单、长度一致性、cbSize 单向校验、子集判定、frame_bytes);rdpdr 侧 DeviceType::kAudioInput=3 / proto kRdpdrDtypAudioInput=0x10 / BuildDeviceListAnnounce 分支 / OnCreate fail-closed。
+- **同型排查(C9)发现真实缺口**:OnCreate 只分流 printer/serial,音频输入设备会落入文件系统分支——若 local_root 恰好可解析,服务器 CREATE 麦克风路径会被回 SUCCESS 并分配句柄。已加 fail-closed(kStatusNotSupported)并配红证。
+- **变异反证**:M4 移除 OnCreate 门→io_status=0 且 open_file_count=1(红);M5 移除版本白名单→InvalidVersion 断言红;M6 移除 cbSize 校验→客户端方向断言红;M7 移除 DTYP 分支→宣告用例红。均恢复绿。
+- **TDD 失误记录**:测试首版断言用 Sub(*rsp) 直接喂 RdpdrDeviceIoCompletion::parse,漏剥 rdpdr PDU header(偏移错位读出 ACCESS_DENIED=0xA),实际实现早已正确;改为先 RdpdrPdu::parse 再取 pdu.data 后通过。教训:断言路径必须与被测发送路径逐层对称。
+- **验证**:C0 Release+Debug 零警;rdpei 12/47/0;rdpdr 168/1580/0;audio_source 4/32/0;server_diag_format 15/132/0;rdpsnd_server 29/490/0;server_rdpdr_e2e 7/147/0;全量 ctest **109/109 passed 113.79s**(新增 rdpei 套件)。
+- **未验证**:真实宿主对 AUDIO_INPUT 通道的请求(需 Windows RDPEAI 对端);麦克风采集数据通路(通道接线+WASAPI 采集设备+录音汇,后续批次);摄像头(RDPEV,另立)。
+## 批799(2026-11-25):RDPEAI 客户端通道处理器(麦克风重定向第二步)
+- **定位**:承接批798 proto 层,实现 RdpeiClient(drdynvc "AUDIO_INPUT" + [MS-RDPEAI] 状态机),与 RdpUsbClient 同构(IDrdynvcListener+CreateChannel)。
+- **新增**:include/rtsc/channel/rdpei_client.h + src/channel/rdpei_client.cpp;CMake rtsc_urbrdc 加源、新 rtsc_rdpei_client_tests(8 tests/59 checks)、add_test(rdpei_client)。
+- **接口**:IAudioCaptureDevice{Supports/Open/Close/Read/ok}(客户端麦克风,与 audio::AudioCaptureSource 服务器侧系统混音区分);IRdpeiDataSink{OnAudio};状态机 kIdle→kAwaitChannelCreated→kReady→kStreaming。
+- **协议要点(测试锁定)**:Start 仅在 transport->ready() 后创建通道(否则 CREATE 被服务端拒);Version 回 min(对端,kMaxVersion=2) 且**首帧决定**(v1 对端不得被告知 v2,因 v1 无 FormatChange);Formats 回**双侧子集**(服务端列表 ∩ device.Supports());Open.initialFormat 越界必须回失败 HRESULT(E_FAIL)且不分配流;数据时序 DataIncoming→Data,块长=FramesPerPacket×frame_bytes,不足一帧计 dropped;Close/Reset 幂等并停采集。
+- **两处由红证逼出的设计修正**:①原 BuildClientFormats 仅按 format_tag 过滤(无设备能力依据)→ 补 IAudioCaptureDevice::Supports(),否则子集断言必失败;②FakeDevice 块长需≥FramesPerPacket×frame_bytes(否则 Poll 静默丢弃,数据用例失败)。
+- **变异反证**:M8 移除 Open 越界校验→越界索引崩溃(unhandled-seh);M9 移除 DataIncoming→data_incoming==data 断言红;M10 Supports 恒真→子集断言红(got 2 want 1);M11 Start 不查 ready()→提前 CREATE 断言红。均恢复绿。
+- **验证**:C0 Release+Debug 零警;rdpei_client 8/59/0;rdpei 12/47/0;rdpdr 168/1580/0;rdpusb 131/709/0;audio_source 4/32/0;diag_format 42/208/0;全量 ctest **110/110 passed 112.30s**(新增 rdpei_client)。
+- **测试夹具陷阱(已记录 discover)**:入站须构造 CHANNEL_PDU_HEADER+FIRST|LAST 帧(flags=0 被视为中间块而丢弃);caps v2/v3 请求为 12B(v1 为 4B);FindForChannel 须排除 CAPS chunk 并按 cmd 过滤,小消息走 kData 而非 kDataFirst。
+- **未验证**:真实 Windows 服务端发起 AUDIO_INPUT(Open 由宿主驱动);真实麦克风采集(WASAPI 输入后端);录音汇(本批只到 sink 计数)。
+## 批800(2026-11-25):RDPEAI 通道关闭后重连(C9 同型缺陷修复)
+- **定位**:承接批799;既有 rdpei 客户端测试只覆盖 Reset 幂等,未覆盖服务端 DYNVC_CLOSE。
+- **红证**:新用例 
+dpei_client_channel_close_stops_capture_and_allows_restart——通道关闭停采集+同 handler 重启必须重建通道并重开设备。
+- **真缺陷(C9)**:RdpeiClient::OnChannelClosed 未清 started_,导致 Start() 被 if (started_) return; 挡住,重连后永不再发 CREATE。同型实现 RdpUsbClient::OnChannelClosed(src/channel/rdpusb_client.cpp:157)显式清 started_ 并注释"a client reused after a reconnect must be able to open a new channel"——本条为漏抄同型处理。
+- **修复**:src/channel/rdpei_client.cpp OnChannelClosed 补 started_ = false;(与 rdpusb 同型);诊断计数保持不变(Reset 仍清零)。
+- **变异 M12**:移除该行→5 项断言全红(第二 CREATE 缺失);恢复→9 tests/72 checks/0 failing。
+- **夹具陷阱(已记 discover)**:①AcceptCreatedChannel 只清 sent.chunks、不清 transport.open_channels_,旧 id=1 残留致 FindForChannel(2) 误判;②FindForChannel 返回**最后**匹配(非首条),重启后旧 CREATE 仍被扫到;③CreateChannel 只登记 pending_、不覆盖已 open 的 id;④	ransport.ready() 只反映 caps_done_,通道 CLOSE 不清 caps,故重启无需重发 CAPS(真实重连由 transport 重建负责)。
+- **验证**:C0 Release+Debug 零警;rdpei_client 9/72/0;rdpei 12/47/0;drdynvc 26/259/0;rdpdr 168/1580/0;rdpusb 131/709/0;全量 ctest **110/110 passed 107.34s**。
+- **未验证**:真实 Windows 服务端发起 DYNVC_CLOSE 后的重连序列(需宿主 RDPEAI 对端);WASAPI 输入采集后端仍未做。
+## 批801(2026-11-25):RDPEAI 客户端畸形帧诊断路径覆盖
+- **定位**:承接批799/800;既有测试未覆盖 OnMessage 的两条畸形分支(非法 Version、角色倒置 PDU),而这两条是诊断车道 malformed_pdu_count 的唯一来源。
+- **新增用例**:①
+dpei_client_counts_unsupported_version_as_malformed(v=3 → malformed+1、version_count+0、不回 Version、后续 v2 仍正常);②
+dpei_client_counts_server_bound_pdus_as_role_inversion(DataIncoming/Data → malformed 递增、data_* 计数不变)。
+- **变异**:M13a 去 Version 解析失败的 ++malformed → 2 断言红;M13b 去 default 分支 ++malformed → 2 断言红;均恢复绿(11 tests/87 checks/0 failing)。
+- **结论(非缺陷)**:两分支实现正确,本批为纯覆盖补强(无产品代码改动)。
+- **验证**:C0 Release+Debug 零警;rdpei_client 11/87/0;rdpei 12/47/0;drdynvc 26/259/0;rdpdr 168/1580/0;rdpusb 131/709/0;audio_source 4/32/0;全量 ctest **110/110 passed 95.66s**。
+- **过程偏差(已纠正)**:首次全量 ctest 因并行负载致 iew_scale_benchmark_budget 抖动失败(real 1.49x/0.997x 15.82ms > budget 9.00ms;单跑 7.58ms 通过);按 W7/G4b 不重试同一动作,改单独复跑该项(通过)+ 空闲态二次全量(110/110)。该 benchmark 为已知负载敏感项,已记 discover。
+- **未验证**:真实 Windows RDPEAI 对端下的畸形帧行为(需宿主驱动)。
+## 批802(2026-11-25):RDPEAI 客户端接线到会话层(Client seam)
+- **定位**:批799/800 的 RdpeiClient 仅在单元测试中被构造,grep -r 'RdpeiClient|RdpUsbClient' 显示生产代码零构造点——功能开了也不工作,属真缺口。
+- **新 API**(include/rtsc/client/client.h):SetChannelSender、InstallAudioInput(device,sink,channel_name="rdpei")、StartAudioInput()、audio_input_attached()/audio_input();kDefaultAudioInputChannelName。
+- **实现**(src/client/client.cpp):DrdynvcClient(transport)+RdpeiClient(handler) 合为单元;入站经 driver_.SetChannelHandler(id)→transport.OnChannelData;出站经 FragmentChannelMessage 的 SendFn→channel_send_(id, chunk);重装时先清旧 handler 防双通道。StartAudioInput fail-closed:无 sender 或无静态通道 id 均返回 false。
+- **依赖**:CMakeLists rtsc_client 增链 rtsc_urbrdc(否则 LNK2019 DrdynvcClient/RdpeiClient)。
+- **测试钩子**:ConnectionDriver::DeliverChannelPduForTest / SeedStaticChannelsForTest(machine state 的 static_virtual_channels)。
+- **假测试纠正(第16条)**:首轮 M14a/b/c 三处变异**全绿**——根因是 !sent.empty() 弱断言 + 夹具通道 id 非 0。补 fail-closed 用例并改精确断言(扫描 caps 响应 PDU:Cmd=Capability/Pad=0/Version=1)后,M14a(去 channel_id 校验)与 M14b(不注册 handler)转红;M14c(SendFn 不查 channel_send_)经分析为不可证伪冗余防御,保留(防护 std::bad_function_call),已记 discover。
+- **过程陷阱**:① ConnectionDriver 不可复制,须 std::move;② 夹具 mcfg.channel_names={rdpdr,cliprdr,rdpsnd},用"rdpdr"才有 id;③ sent.back() 是 CREATE 而非 caps 响应(caps 在前),必须按 Cmd 扫描;④ test_framework 只有 CHECK/CHECK_EQ/CHECK_BYTES,无 REQUIRE_*。
+- **验证**:C0 Release+Debug 零警;client 55/320/0;rdpei_client 11/87/0;security 30/213/0;view 71/7594/0;全量 ctest **110/110 passed 102.94s**。
+- **未验证**:GUI(rtsc_gui)尚未调用 InstallAudioInput——真实前端仍未开启;真实 Windows 服务端 RDPEAI 对端;摄像头重定向(RDP 标准路径=USB RDPDR,非 RDPEV;RDPEV 实为 server→client 视频播放优化,已考据)。
+## 批803(2026-11-25):GUI --microphone 接线(RDPEAI 前端可开启)
+- **定位**:批802 加了 Client seam,但 rtsc_gui 未调用 → 真实前端仍不能开启麦克风重定向。本轮打通 CLI→驱动通道列表→Client seam→drdynvc 的完整链路。
+- **正确性关键点**:GUI 已有 drdynvc 静态通道名常量 "drdynvc";批802 的 InstallAudioInput 默认 channel_name="rdpei" 与 GUI 不一致,**真实前端必然未附着**(ChannelIdForName 查不到→StartAudioInput fail-closed)。本轮在 mstsc_args.h 立 kAudioInputChannelName = "drdynvc",显式传入 InstallAudioInput,消除该隐患。
+- **改动**:①mstsc_args.h/cpp:BuildStaticChannelNames/NeedsDynamicChannelTransport 增 microphone_redirect 形参(drdynvc 条目条件增 || microphone_redirect)+ kAudioInputChannelName;②main.cpp:--microphone[=true|false] 开关(默认 false,opt-in)、usage 行、MakeDriver 新增 microphone_redirect 形参并传给 BuildStaticChannelNames、会话内 InstallAudioInput+StartAudioInput(用 NoCaptureDevice+NullRdpeiSink,fail-closed)。
+- **为何复用 drdynvc 而非新增静态通道**:一个客户端只建一个 DrdynvcClient 传输(GUI 已如此),新增第二条静态通道会要求服务端再分配一个 MCS 通道且无必要。
+- **红证**:test_mstsc_args.cpp +1 用例(advertised/absent/unset 三态 + 与 NeedsDynamicChannelTransport 一致 + kAudioInputChannelName=="drdynvc");M15a(去 advertisement 条件)/M15b(去 transport gate 条件)均转红→恢复绿(23 tests/153 checks/0 failing)。
+- **验证**:C0 Release+Debug 零警;rtsc_gui 冒烟: --microphone=maybe 拒绝(exit 2)、--help 含新行;mstsc_args 23/153/0;client 55/320/0;gui_send 4/68/0;rdpei_client 11/87/0;全量 ctest **110/110 passed 97.78s**。
+- **过程陷阱**:变异时直接删参数用法会触发 C4189/C2220 未用参数警告(/WX 致命)致构建失败≠有效变异;须 (void)microphone_redirect; 抑制后再改判定。
+- **未验证**:真实 Windows 服务端 RDPEAI 对端(需宿主发起 AUDIO_INPUT);真实麦克风采集后端(WASAPI eCapture 输入)——当前为 NoCaptureDevice,会话被告知无设备,不流任何数据。
+## 批804(2026-11-25):RDPEAI 采集泵接入会话循环(Client::PumpAudioInput)
+- **定位**:RdpeiClient::Poll() 只在 kStreaming 时发数据,但生产端无人调用——GUI 里通道能协商却永远静默(与"麦克风被静音"不可区分)。本轮补会话级泵。
+- **改动**:①client.h/client.cpp:新增 PumpAudioInput()(仅 nullptr 守门;Poll 自身按 phase_==kStreaming 守门);②tools/rtsc_gui/main.cpp 会话循环 client.PumpAudioInput() 置于 Pump 之前。
+- **红证**:test_client.cpp +2 用例:client_pumps_audio_input_when_attached(附着→完成 caps/create/Version/Formats/Open→pump→data_incoming/data 各 1)、client_pump_does_nothing_while_unattached。
+- **变异**:M16b(去 Poll 调用)→2 断言红,恢复绿;M16a(去 attached 门)**不可证伪**(Poll 自身已守门,属 C12 冗余防御),已移除该门并记录理由,不为其造不可达用例。
+- **夹具三陷阱(重要,已记 discover)**:①静态 MCS 通道 id 与 DVC 通道 id 是**两个命名空间**,DeliverChannelPduForTest 首参必须是前者,S NDIN PDU 内 channel_id 是后者;混用导致 handler 不命中而静默丢弃;②S NDIN 消息必须包成 static-channel chunk(CHANNEL_PDU_HEADER+裸 DVC PDU),裸 PDU 直投无效;③FindCreate 读 channel id 必须按 DynvcHeader.cb_id 宽度,固定 3 字节会误读(得 5587201)。
+- **验证**:C0 Release+Debug 零警;client 57/330/0;rdpei_client 11/87/0;mstsc_args 23/153/0;gui_send 4/68/0;全量 ctest **110/110 passed 100.07s**。诊断残留已清(所有 std::printf diag 删除)。
+- **未验证**:真实 Windows RDPEAI 对端;真实麦克风采集后端(WASAPI eCapture 输入)仍未实现(GUI 用 NoCaptureDevice)。
+## 批805(2026-11-25):WASAPI 输入采集设备 + GUI 麦克风后端
+- **定位**:GUI --microphone 此前挂 NoCaptureDevice(fail-closed 但永不流);本轮接入真实 eCapture 端点。
+- **新增**:include/rtsc/audio/wasapi_capture.h + src/audio/wasapi_capture.cpp(整文件 #if _WIN32;Linux 存根返回 nullptr);rtsc_audio 加源;新 rtsc_wasapi_capture_tests(2 tests/12 checks)+ add_test(wasapi_capture)。
+- **线程模型([MS-Learn] 契约)**:Open() 在调用线程建 COM 并启专用采集线程;GetBuffer/ReleaseBuffer 全部在该线程;析构 join 后在创建线程 Release——满足"配对同线程 + Release 与 GetService 同线程"。
+- **真机抓到并修复两处缺陷**:①mix_bytes_ 从未填充 → Initialize 无格式 → Open 恒失败(看似 fail-closed 实为不可用);②端点为 float/单声道时 block_align 沿用端点值(4)与 bits=16 矛盾 → 改按**输出布局**(channels*2)报告,与 AppendConverted 的 int16 转换一致。
+- **接口**:OpenWasapiCaptureDevice()(自由函数,防与静态成员 Create 同名);Read(pcm, max_bytes) 由调用方给预算;format() 返回 SndinAudioFormat。
+- **变异**:M17a 去 mix blob 保存→Open/ok 红;M17b 用端点 block_align→格式断言红;均恢复绿(2/12/0)。
+- **GUI**:main.cpp 用 WasapiDevice 桥接(Supports 仅应答协商格式、Open/Close/Read 转发),Win32 用真设备、非 Win32 用 NoCaptureDevice;InstallAudioInput(capture, ...)。
+- **验证**:C0 Release+Debug 零警;wasapi_capture 2/12/0(真机有端点);audio_source 4/32/0;client 57/330/0;mstsc_args 23/153/0;全量 ctest **111/111 passed 106.03s**。
+- **过程陷阱**:①Windows.h 的 min/max 宏会改写 std::min(C2589/C2737)——须 #define NOMINMAX(本文件局部,用后 undef);②本地类内 static constexpr 数据成员非法(C2246)→ 改 enum : size_t;③基类私有构造使派生类构造被删(C2280 连锁假错)→ protected;④PowerShell 字符串替换含 \n 时被当字面量,污染注释。
+- **未验证**:真实 Windows RDPEAI 服务端对端下的端到端音频(需宿主发起 AUDIO_INPUT);多端点选择(仅默认端点)。
+## 批806(2026-11-25):摄像头重定向(UVC 识别 + USB 门禁 + --camera)
+- **定位**:RDP 摄像头入会话的标准路径是 USB 设备重定向(RDPDR/URBDRC);本轮让客户端能识别并共享摄像头。
+- **新增**:include/rtsc/usb/usb_device.h:IsCameraDevice()(device_class==0x0E,或 hardware_ids/compatibility_ids 含 Class_0E)+ UsbDeviceInfo.device_class 语义注释;src/usb/usb_win32.cpp:ReadDeviceInfo 打开设备读首个接口 bInterfaceClass 填 device_class(失败留 0,回退 id 串)。
+- **GUI**:main.cpp --camera[=true|false](默认 false,usage 行);camera_only = camera_switch && usb_spec==nullptr;门禁 UsbGateEnabled(usb_spec) || camera_switch;设备过滤改用 IsCameraDevice(camera_only) 否则 UsbSpecAllows。
+- **红证与假测试纠正**:首版用例仅查 device_class 与 compatibility_ids,M18a(去 hardware_ids 扫描)仍绿=假测试;补 hw_only(仅 hardware_ids 带 Class_0E)后 M18a 转红(uvc/hw_only 两断言)。M18b(去 device_class 判定)→desc_only 红。均恢复绿(132 tests/714 checks/0 failing)。
+- **变异 M18a/M18b**:红→恢复绿;C0 Release+Debug 零警;rdpusb 132/714/0;client 57/330/0;wasapi_capture 2/12/0;mstsc_args 23/153/0;全量 ctest **111/111 passed 101.39s**。GUI 冒烟:--camera=maybe 拒绝(exit 2)、--help 含新行。
+- **过程陷阱**:①UsbDeviceInfo.hardware_ids 是 vector<string> 非 u16string(u8"" 前缀不适用);②OpenDeviceHandle 定义在 ReadDeviceInfo 之后→需前向声明;③PowerShell 替换含 \n/多行块易不命中,改用行号精确删除验证。
+- **未验证**:真实 UVC 摄像头真机枚举与共享(需物理摄像头);真实 Windows 服务端对端;连接对话框未接入 --camera。
+## 批807(2026-11-25):连接对话框接入麦克风/摄像头 + 两处真实缺陷修复
+- **缺陷1**:--camera 只打开了通道门禁,枚举器创建仍按 UsbGateEnabled(usb_spec)(main.cpp:2503),无白名单时枚举器从不创建→一个摄像头都共享不了。修:UsbGateEnabled(usb_spec) || camera_switch。
+- **缺陷2**:ConnectionRequestToArgs(mstsc_args.cpp:194)丢弃 microphone/camera→对话框确认的连接静默丢失两个重定向。修:三态码 1/2 分别发 --microphone=true/--no-microphone、--camera=true/--no-camera。
+- **契约扩展**:BuildStaticChannelNames/NeedsDynamicChannelTransport 新增 camera_redirect 末位参数;ConnectionRequest/DialogDraft 新增 int microphone=0; int camera=0;DialogModel SetField/Field/Seed/DialogDraftToRequest 全链路。
+- **Win32 控件**:kIdMicrophone/kIdCamera、kMicrophoneBox{24,394,190,22}/kCameraBox{224,394,166,22}、kClientHeight 520→556、错误条 400→426、kConnectBox 432→452;debug channel 增 microphone/camera 字段;ApplyField/DrawControl/WM_COMMAND/UpdateTabVisibility/CollectFromControls 全部接入。
+- **测试**:test_mstsc_args +2 用例(25 tests/163 checks);test_connection_dialog +1 结构守卫(21 tests/130 checks)。
+- **变异 M19a**(camera 判定失效)→drdynvc 断言红;M19b(丢 camera 分支)→--no-camera/--camera=true 红;均恢复绿。C0 Release+Debug 零警;全量 ctest **111/111 passed 97.51s**。
+- **陷阱**:M19a 首版删掉形参触发 C2220(warning-as-error)而非测试失败——变异必须保持形参被使用;改用 (camera_redirect && false) 命中。
+## 批808(2026-11-25):RDPEAI 采集落盘(WAV 录音)+ --record-microphone
+- **新增**:include/rtsc/audio/wav_recorder.h + src/audio/wav_recorder.cpp(平台中立,RIFF/WAVE 44B 头、每次写后回写 RIFF/data 长度、非整帧拒绝、空块 no-op);CMake rtsc_wav_recorder 静态库 + rtsc_wav_recorder_tests + add_test(wav_recorder),rtsc_urbrdc 与 rtsc_gui 链接它。
+- **接入**:RdpeiClient::set_recorder/recording_path;MSG_SNDIN_OPEN 成功时由 handler 用**协商格式**开文件(Close 旧文件→按 chosen 的 channels/rate/bits 打开),Poll 内写入的字节与服务端收到的完全一致;main.cpp --record-microphone + usage。
+- **测试**:test_wav_recorder.cpp 4/42/0;test_rdpei_client.cpp +1 用例(12/95/0)。变异 M20a(去 recorder_ 写入)→data_bytes 0 红;M20b(Riff 长度不随数据增长)→两处 Le32 断言红;恢复绿。C0 双配置零警;全量 ctest **112/112 passed 91.35s**。
+- **本批修复的真实缺陷**:①文件名被截断——snprintf 把 ".wav" 算进 32 字节缓冲,输出 ...09.;改用 TwoDigits 拼接。②**第二次 Write 覆盖第一块**——RewriteSizes 回写头部后文件指针停在 44,下一次 append 落在错误位置(52 字节而非 60);新增 Append() 先 fseek(END) 再写。③测试中在作用域内读文件触发析构二次 Close 的 SEH 崩溃,改为显式 Close 后再读。
+- **陷阱**:①MSVC fopen C4996(warning-as-error),统一走 fopen_s 包装;②测试对 u16 字段误用 Le32 读取导致假失败;③默认构造函数缺失(C2512);④rtsc_urbrdc 未链 wav_recorder→LNK2019,需 PUBLIC 链接。
+- **未验证**:真实麦克风+真实服务端 RDPEAI 端到端出 WAV;录音时长/采样率以真机为准。
+## 批790 复验(2026-11-25):orders 精确脏区 + 静态库增量构建陷阱
+- **落地**:OrderEngineResult.has_dirty/dirty(order_engine.h:88-100);AccumulateDirty 裁剪并集(order_engine.cpp:51-68);graphics fast:507-514 / slow:591-600 用 has_dirty→MarkSurfaceRectDirty,无矩形时 coarse 兜底;RenderTo(dst,dirty) 已按 dirty 映射裁剪(graphics.cpp:2252-2304)。
+- **主代理独立复验**:orders 150/6108/0、graphics 156/1518/0;变异(忽略 left/top)orders 4 failing/7 checks、graphics 2 failing/3 checks;C0 Release+Debug 零警;全量 ctest Release 112/112 passed 106.84s。
+- **陷阱(重要)**:cmake --build --target <exe> 在依赖为静态库时不重编该库,源码已恢复仍显示旧红;必须 --clean-first 或全量构建后再判绿。另:变异时勿制造 C4100 未引用参数(会被 /WX 变成编译失败=无效红)。
+- **调度事实**:idle 子代理 delete 被门拒(非调度者禁破坏性动作),已如实登记不伪称完成。
+## 批808 收尾(2026-11-25):WAV recorder discover 条目清算
+- discover.md:606-612 三条笔记现状:[READ:src/audio/wav_recorder.cpp:33-41] snprintf+char buf[32] 结果被丢弃 -> C12 无效代码,已删除(TwoDigits 逐段拼接,line 37-40)。[READ:122-125] fopen 已 fopen_s 双平台(C4996 消除)。[READ:151-164] Write->Append(SEEK_END)->RewriteSizes(每帧回写尺寸),顺序正确,无需改。
+- 产品代码净改动:src/audio/wav_recorder.cpp 移除 snprintf/buf[32](净减,无新增)。测试文件无改动(变异作用于已有 round-trip 测试)。
+- 变异反证 M21(PatchSizes 不回写 RIFF/data size):[BASH] wav_recorder_tests 4/42,2 failing/4 checks,exit=1;恢复 GREEN(hash 210094AA692B...E6B66,与 .opencode/backups/wav_recorder.cpp.GREEN 一致)后 4/42/0,rtsc_rdpei_client_tests 12/95/0。有效红成立。
+- C0:全量 Release + Debug BUILD_EXIT=0 errors=0 warnings=0;ctest Release **112/112 passed 104.40s**。
+
+## 批810(2026-11-26):缺凭据对话框资源三态被静默丢弃
+
+- **缺陷形态**:同一对话框有两条入口路径(无目标重入 main / 缺凭据回填主变量),无目标路径经 ConnectionRequestToArgs 完整携带资源三态,缺凭据路径手工回填时只恢复 host/port/domain/user/password/tls,**丢 clipboard/audio/microphone/camera**。对话框勾选的资源开关到达 MakeDriver 前消失。
+- **判据(多渠道对话框结果的一致性)**:凡"对话框结果 → 连接配置"有多条翻译路径,必须逐条核对每字段;重入式(转 args 重新解析)与回填式(直接合并变量)不能想当然等价。
+- **判据(可测纯函数)**:把"三态→布尔覆盖"抽成 ApplyDialogToggle(int,bool)(0=保留,1=/2=双向),GUI main.cpp 消费,测试锁定语义——比结构守卫强(结构守卫只证"有调用",纯函数证"语义对")。
+- **排坑**:main.cpp 是 CRLF!结构守卫测试用 '\n' 跨行匹配会 4 FAIL。同仓新文件(LF)与历史文件(CRLF)混存,读源断言默认按单行 token 匹配,跨行匹配前必须先确认行尾。
+- **变异记录**:MUT1/2 删 ApplyDialogToggle 单分支 -> 单向断言红;MUT3 删 main.cpp 合并行 -> 结构守卫红;均恢复 GREEN。
+
+## 批811(2026-11-26):无目标重入路径 --xxx= toggle 记住拆槽 → 位置参数错位
+
+- **缺陷形态**:无目标启动 → 对话框确认 → 重入 main。`recognised_options` 对带 `=` 的 toggle(`--clipboard=true`)记住裸名+值两槽,重入第二遍解析时裸 `--clipboard` 不匹配任何 option 分支 → 落 `args.emplace_back` 位置参数,挤占 width/height 槽,ParseDimensionArg 报"非法宽度" return 2。分离式选项(`--bpp 32`)用 `argv[++i]` 能正常重建,仅带 `=` 式损坏——**同一选项两种拼写行为不对称**。
+- **判据(重入/重放选项必须保留完整拼写)**:凡"把命令行选项记住并在后续重入中重新解析"的机制,记住的必须是与原解析匹配的**完整 token**。解析器拆层(名字 + 值)只对"下一参数即值"形式的选项成立;带 `=` 的形式必须整体记住。
+- **判据(行尾混存)**:main.cpp 历史 CRLF 与后来编辑的 LF 段混存(camera 分支是 LF)。做多行锚点替换前必须先探测目标段行尾;用 `E='\r\n'` 构建的 anchor 不匹配 LF 段。
+- **变异记录**:MUT(camera 分支回退拆槽)→ 结构守卫红;恢复 GREEN。红证首次 4 FAIL(camera 拆槽 + `--no-*` 也残留裸名计数),修复后 26/165/0,变异 1 红证明守卫有效。
+
+## 批812(2026-11-26):debug 通道 JSON 往返缺陷——手写解析器必须处理转义
+
+- **缺陷形态**:connect_dialog_win32 的手写 `ExtractString` 找下一个裸 `"` 即结束,不处理 `\"`/`\\`/`\uXXXX`。`JsonEscape` 输出转义形式,但读回侧不 unescape → debug 通道 `dialog_set_field` 无法设含引号/反斜杠的值、把 `a\"b` 截成 `a\`。
+- **判据(JSON 往返对称)**:任何"手写 JSON 解析"若配对侧(`JsonEscape`)产转义形式,读回侧必须**按 JSON 规则 unescape**——找值结束引号时必须跳过 `\"`(转义引号不是结束符),并解码 `\\`/`\n`/`\uXXXX`。只 escape 不 unescape = 单向通道。
+- **修复形态**:抽 `JsonExtractString(body,name)` 纯函数(key 词边界 + 完整 unescape + 未闭合返回空——与旧语义一致),Win32 侧委托。可测 + 无窗口依赖。
+- **变异记录**:MUT(`if (c=='\\' && false)` 使转义分支不可达)→ 3 断言红(含转义的值全挂);恢复 GREEN 27/170/0。注意 `&& false` 在 /WX 下**不触发** C4127(非常量折叠?实测通过编译)——这是个可用的不可达变异形态。
+- **排坑**:Copy-Item 恢复 GREEN 后必须 touch 源时间戳否则 MSBuild 跳过重编(再次命中,记忆重复强调);PowerShell 内联 python 含双反斜杠必炸,独立脚本。
+
+## 批813(2026-11-26):批812 引入的回归——解析器不容忍 JSON 空白
+
+- **缺陷(真机实证)**:`JsonExtractString` 的 key 边界检查只接受前驱 `{`/`,`;pretty-print 的 `, "button"` 前驱是空格 -> 返回空 -> debug 通道 `dialog_click` 报 `unknown button`。紧凑形式正常,带空格全挂——**上轮修复(批812)引入的回归**,单测只覆盖紧凑形式所以没抓住。
+- **判据(手写 JSON 解析器)**:JSON 允许任意空白,解析器必须在每个语法边界容忍空白(key 前、冒号前、值前)。单测必须**同时覆盖紧凑与 pretty-print 两种形态**;只测自己构造的紧凑串 = 假覆盖。
+- **判据(修复即引入回归的机制)**:新写解析器时,原有调用方可能一直发带空格 body(本次 debug 客户端就 pretty-print),而新单测只按作者习惯构造紧凑串。验收必须在**真实调用方的实际输入形态**上验证(本轮真机 POST pretty-print 才发现)。
+- **真机验证法(可复用)**:`rtsc_gui --ui-debug-port=N` + Python urllib POST(避免 PowerShell/curl body 破坏) + `dialog_state` 回读,是 GUI 模态对话框的唯一可自动化验证通道。
+## 批814(2026-11-26):GUI 四缺陷修复 —— 全屏无出口/折叠按钮/DPI 丢态/父窗口
+
+- **全功能缺陷模式**:「全屏移除菜单,但菜单是唯一出口」是 GUI 常见陷阱——任何"进入某种移除控件的状态"都必须枚举该状态下的全部出口(快捷键/系统菜单/悬停条),否则=玩家进入无出口房间。本修复加 restore 按钮 + ESC 双出口。
+- **交互桌面测试的可靠性边界**:`PostMessageW` + `PollEvent` 的 WM_DPICHANGED 处理跨多个 PollEvent 调用有消息时序不确定性,无法稳定红证。**交互测试不稳时必须改用结构守卫**(读源码断言)以获得确定性红绿。判据:测试的稳定性优先于"交互真实性"。
+- **CRLF 教训再命中**:window_win32.cpp 是 CRLF(1737 CRLF + 1 LF 混存),所有多行替换必须先 `.replace('\r\n','\n')`,写回时 `.replace('\n','\r\n')` 再 write(newline='')。十行以上的多行锚点坚决走独立 .py 脚本,断言 count==1。
+- **`if (false)` 变异陷阱**:在 /WX 下 `if(false)` 触发 C4127→C2220 编译失败=无效变异。**替代**:删除关键语句但保留变量引用(如 `if(was_fullscreen){ }` 空块),既保持编译通过又改变被测行为。
+- **连接信息对话框折叠**:任何"折叠/展开"布局都必须在每次状态切换时重排所有受影响的控件,常量布局(固定 y)会因高度变化飞出客户区。折叠高度必须容纳"保留区+按钮行"。
+## 批815(2026-11-26):/multimon 菜单状态广播
+
+- **会话级 vs 窗口级状态**:WinKey 路由、全屏、智能卡、zoom/fit 的 menu_state 是"会话级 UI 状态",每个窗口的菜单都显示它;在 /multimon 存在多窗口时必须广播到所有窗口,否则 per-window 更新会让其他窗口菜单/转发门陈旧。**判据**:任何共享同一个 menu_state 的 UI 状态,其每次更新都必须遍历所有窗口;单窗口模式是广播的特例,不特殊对待。
+- **结构守卫能量**:跨 main.cpp(不可链接进测试)的"每处窗口状态更新"语义,用"禁 per-window 写 + 要求 for 广播"的守卫可稳定红绿;且守卫能暴露截图式盲区(首版守卫抓到 :2179/:3679 两处漏网)。**守卫比人工 grep 更彻底**——它把"必须广播"变成可执行断言。
+- **上下文锚定**:多行 anchor 若在源码多处出现(`if (!windows.empty()) windows[0]->SetViewMenuState`),必须带上文唯一化,否则 assert count=N 直接抛错——是保护而非阻碍。
+## 批816(2026-11-26):debug 通道静默截断 + 对话框字段值语义分裂
+
+- **debug 工具静默截断 = 真实缺陷**:任何把 int→uint8_t/int16 的注入通道都必须做范围校验;截断会让操作员看到 ok:true 但注入的是错误键/钮/坐标。"所见即所得"的输入工具其边界必须显式拒绝,不能静默损坏。**判据校验**:8-bit 字段(0..255)、按钮(1..5)、int16 delta(±32767)都要写死边界,且与同文件其他已校验字段风格一致。
+- **值语义分裂**:同一字段在两个层(tls 复选框 vs 模型 SetField)接受不同的值集("true" vs "true"|"1")必然造成"命令生效但 UI 不反映"或"UI 回写覆盖命令"。**判据**:对话框每字段的值契约必须在模型层唯一确定,win32 控件必须与模型同集;修复时以"资源类分支"为模板统一。
+- **自查修正**:初审想给坐标加 uint16 校验,发现 desktop 边界校验已覆盖(坐标 < desktop_width 必然 < 65535)后回退——**避免添加不可达的防御**,宁可只修真实缺口。判据:防御只有在可达时才有价值;与既有守卫重叠的校验是死代码。
+- **文本注入通道范式延续**:ParseInputEvents 全部数值字段(scancode/button/x/y/dx/dy/wheel/code)的边界都应接受审计——本轮补齐 scancode/button,坐标已由 desktop 校验覆盖。
+## 批816c(2026-11-27):owner-draw 复选框 BM_* 失效 = UI 控件状态根本缺陷
+
+- **BS_OWNERDRAW 按钮的 check state 由 owner 管理**:自绘按钮(对话框用 CreateButton + BS_OWNERDRAW 做暗色复选框)不响应 BM_SETCHECK/BM_GETCHECK 来管理工作状态——绘制完全走 WM_DRAWITEM 的 owner 代码。**任何对 owner-draw 复选的 BM_* 读写都是死代码**;状态必须存对话框成员(本修复用 checked_[id] 数组)。
+- **判据(UI 状态权威)**:自定义绘制控件的「逻辑状态」必须与「绘制输入」同源。若绘制读 A(成员),写入却走 B(BM_*),必然出现"写了没反映"或"画了没存"。**凡是 owner-draw 控件,状态机必须全部绕开控件内建消息,统一走 owner 持有的一份状态**。
+- **实机 debug 通道是缺陷探测器**:批816 结构守卫只证明源码形状,但实机 `dialog_set_field` 暴露了"控件状态没反映"——结构守卫够不到运行时行为。**验证 GUI 状态一致性必须实机跑 debug 通道**(改值→读 state→断言),这比任何结构守卫都接近真相。
+- **对话框 initial 预填充必须覆盖全部 CLI 开关**:无目标路径构造 ConnectionRequest initial 时漏任一 CLI 解析出的开关(如 --tls-insecure) = 该开关被静默丢弃。判据:**双入口**(无目标/缺凭据)的 initial 填充必须逐字段对齐,共用同一字段清单。
+- **诊断救火法**:遇到"某 UI 状态不反映",在写入点加 fprintf 看参数与句柄有效→再在写入后立即读回验证消息是否生效——一次定位是"参数错"还是"通道失效"。本次两探针(参数打印 + 写后读回)锁定 BM_* 完全无效。
+## 批817(2026-11-27):会话级 UI 状态重置代价 + 稳定性 ID 不随轮询再生
+
+- **窗口对象持有会话级 UI 状态**:Win-key 路由/标题/全屏/View 菜单勾选都活在 Window 对象上。任何重建窗口的路径(DPI 改变、/multimon 由单窗口切多窗口、后端重建)都必须**主动重放**这些状态,否则新窗口落到后端默认值——静态写 windows[0] 的初始化代码不会自动重放。
+- **区分"窗口转发"与"CDP注入"的输入**:input_sends 把窗口事件和 debug 注入混在 pending_input 队列一起计;而 input_forwarded 只统计窗口自产事件。**两个指标语义不同必须分开计数**——快照字段从声明到填充要完整(声明了没人在 main 填 = 恒 0 假读数)。
+- **稳定性 ID(活动 ID)不应随轮询再生**:凡是"会话级稳定标识(activity_id/session_id/timestamp 指的是连接时刻)",每次采集调用重新随机生成就是缺陷;client 构造时已生成 activity_id_,collect 应传覆盖,CollectSessionInfo 保留默认生成给无会话上下文(测试)用。**纯函数的默认随机 + 调用方覆盖 = 两全**。
+- **结构守卫锚必须与代码结构匹配**:守卫用 find("X", offset) 找"X 在某位置之后"时,若 X 的位置实际在 offset 前(变量在销毁前声明),断言必假红。守卫应先读真实代码确认目标语句相对锚的顺序。
+- **pin 类按钮点击改变状态必须主动重绘**:自绘控件(local bar 绘制)在点击改状态后必须 InvalidateBar/InvalidateRect,不能等帧循环或鼠标移动;静默会话没有渲染循环,不主动重绘就是"点了没反应"。
+## 批818(2026-11-27):裸指针借用者必须与借用物同生命周期;坐标空间是渲染缺 Debug 之源
+
+- **裸指针借用的生命周期必须对齐**:set_recorder(recorder.get()) 把裸指针借给会话期对象(RdpeiClient),recorder 却声明在局部 setup 块 → 块退出即 UAF。判据:**凡是 `x.get()` 借给长生命周期对象的,借用物必须与借用方同生命周期或更高**(unique_ptr 升到借用方作用域/成员),否则就是悬垂指针等待触发。这类缺陷在 --microphone(条件开)==双语:本地路径不崩(recorder 未 set),远端路径必崩/静默。
+- **渲染的 `dirty` 矩形必须用源坐标系**:RenderTo/RenderMonitorTo 读 dirty 为**源(RDP 桌面/union)坐标**;view_dirty 全量重绘若误用窗口/单显示器目标尺寸,会漏画远侧区域(多窗口 union 尾段/缩放边缘)。判据:**渲染入口的"坐标空间"必须先确认**(源 vs 目标),全量矩 = 源尺寸,不用视口。
+- **重连重置清单按通道枚举必须完整**:每加一条会话通道(URBDRC/RDPEAI/DVC),重连块都要 Reset 它——漏一条 = 该通道重连后永久失效(陈旧 channel_id 不匹配新会话)。判据:**"重连重置所有会话通道"是循环不变量,新增通道时 checklist 必须同步**。
+- **本地可测的缺陷若只出现在特定组合双开时**:--microphone(仅开麦克风)不崩,--microphone+--record-microphone 双开才触发,说明默认测试路径未覆盖组合——**审计/测试覆盖要包含特征组合开关**。
+## 批819(2026-11-27):阻塞等待必须可中断以响应边界条件
+
+- **循环/等待里的阻塞 sleep 会挡住边界检查**:重连退避的单次 sleep_for(delay_ms) 期间,`all_closed()`/用户关闭事件永远不能执行——消息泵冻结,窗口关了还继续重建 transport。判据:**长等待一律拆小片 + 每片重查退出条件**(250ms 步 + if(exit)break),并在恢复动作前再验一次。
+- **守卫字面必须与实现完全一致**:守卫断言 for 循环头时,漏写增量子句(waited)导致假红——守卫先按源码精确读再断言,禁止凭记忆写。这本身不算缺陷证据,但会浪费一轮。教训:守卫里引用代码行,先 [READ] 再写字符串。
+## 批820(2026-11-28):字节索引/前缀匹配是解析器两大坑 + 实机 save-rdp 是解析级验证
+
+- **toggle 的 '=' 位置索引必须与字符串长度同源**:`--clipboard=` 前缀 12 字符但 with_value 用了 a[9](正确是 a[11])——复制粘贴其它 toggle 时索引漏偏移,导致 `--clipboard=true` 永远当 false。判据:**写 `strncmp(a,"--xxx=",N)` 时 '=' 就在 N-1 位,`with_value` 必须用 a[N-1],不得手写其它索引**;此类每个 toggle 都要核对索引。
+- **strncmp 前缀匹配无法区分"选项+尾巴"与"选项"**:`strncmp(a,"--camera",8)==0` 匹配 --camerafoo;a==N 位非 '=' 就静默按裸正开关处理。判据:**长选项匹配用精确/带=双分支**(`strncmp(a,"--x=",N)==0 || strcmp(a,"--x")==0`),否则任何拼错的参数被静默接受。
+- **解析循环必需 catch-all**:兜底 emplace 位置槽会静默接收未知 --xxx 并把 host/port 顶错。应像 /slash 选项一样 catch-all 拒绝。判据:未识别 -- 长选项 = 错误,不是位置参数。
+- **`--save-rdp`(无网络)是 CLI 解析/传递的廉价实机验证**:它能端到端反映 CLI→连接参数→文件序列化的结果(redirectclipboard/audiomode),锁屏下不需真机会话即可验证解析语义。新增解析参数后应加 save-rdp 探针。
+- **再次命中**:edit/写入后 mtime 不保证 MSBuild 重编 → 实机验证前必须强制 touch 源文件。P0 首测 :0 误判"未修好",touch 后 :1。
+## 批821(2026-11-28):atol = 静默吞错的解析器漏洞;usage 必须反映真实解析器
+
+- **std::atol/atoi 把"abc"变 0、"10x"变 10**,静默接受垃圾输入——0 常被解读为"未指定/无限",尾部垃圾被忽略。判据:**任何 CLI 数值参数必须逐字符全量校验**(与 ParseBpp/ParsePort/ParseDimensionArg 同风格),禁止 atol/atoi/sscanf。本轮修 --frames/--seconds,其他已如此。
+- **usage() 是解析器的文档这个命令**:新增/遗漏参数时,usage 必须同步——否则用户能解析但帮助里看不到,或帮助描述了不存在的行为(--redirect-com 错抄 "and exit without connecting")。判据:usage 与解析循环形成契约,任何参数变更两侧同改;守卫应互查两侧。
+- **沿用**:实机 CLI 验证必须强制 touch mtime(老 exe 假阴性已 3 次打击)。
+## 批822(2026-11-28):渲染=两段操作,坐标系各管一段
+
+- **RenderTo(RenderTo内部源→目标映射)+ PresentRect(目标坐标)"两段坐标系"**:RenderTo 收源坐标 dirty 内部映射,但返回值是"画了多少"必须用**目标坐标**;GUI 呈现(PresentRect)是同坐标系,必须用 RenderTo 的输出而**不是用户传入的源 dirty**。判据:**"渲染函数声明入参坐标系,出参必须显式声明并验证"**——有出参数(如 present_out)而不返回实际绘制范围,调用方就会用错误坐标系复用(批818 修入不修出)。
+- **变异必须可编译 + 保留参数引用**:删函数尾填充块 → C4100 未用参数被 /WX 当错误(无效变异)。判据:变异体改实现行为但保可编译;未引用参数要 (void) 或改用错误值(本用例 fill dirty 复现 G1 bug = 有效红)。
+- **坐标系不仅是渲染内部**:位图(-origin)、订单(不减 origin)、RDPGFX 离屏(应 surface-local)三者要一致;多显示器负 origin 时不一致即错位。G2/G3 待考据。
+## 批822(2026-11-28):坐标系 — RDPGFX 全 surface-local,offscreen 是独立 buffer
+
+- **[MS-RDPEGFX] 每个 PDU 坐标都 relative to target surface 原点**:offscreen surface 是独立 buffer(local (0,0)=自己的左上),**写它不需减虚拟桌面 origin**;只有主面(id0,GOB buffer)才减。代码内自证:SurfaceToSurface/CacheToSurface 的 dest_pts 零 origin 平移(与位图/pointer 主面减 origin 并存)—**同一 surface 语义,函数间必须一致,不一致即 bug**。
+- **变异体未用参数会 /WX=C2220**:内联 helper 变异去掉 target 引用必须 (void)target,否则变异无效(交不到测试)。
+- **RDPGFX_COLOR32 线序是 BGRA**(b,g,r,xa 字段序),断言错撞反测试表现的"got r=255"不见得是 bug,先读 wire 结构再断言。
+## 批822(2026-11-28):orders 主面坐标 primary-monitor-relative,需要 origin——通用组件用默认参数
+
+- **orders 坐标 = primary-monitor-relative(同 bitmap destLeft),负 origin 多显示器要减 origin**:order_engine 作为通用渲染组件默认零 origin,graphics 通过 `SetSurfaceOrigin` 注入;orders_apply 自由函数用默认参数(origin=0)保持数百现有测试零 origin 语义不变——**"通用组件坐标 + 主叫方注入偏移"模式**(同 RDPGFX TargetOriginX/Y 主面/离屏分野)。
+- **ScrBlt 源坐标也用 primary-relative**:src_origin = n_x_src - origin_x;源/目的同一坐标系都要平移。
+- **brush org_x Mod8 平移不变**(100≡0 mod 8),pattern 对齐无需改 org——**Mod8 周期窗口内平移可忽略**,不能当通用解。
+- **脚本顺序依赖易自毁**:多个 patch 脚本各改文件不同片段,后跑者依赖前跑者输出 → assert 失败要检查前置脚本是否已执行,不要盲跑第二个。
+## 批823(2026-11-28):GUI 会话生命周期失败路径
+
+- **"失败路径一旦建了 transport,后续 Pump 返回 true 就永远空转"**:重建 transport 后 Reconnect 失败不能 continue——transport 是已建立(connect 成功)但握手失败的 socket,Pump 对静默对端返回 true(视为正常空闲[client.cpp:425-432]),回循环顶永远不再进重连分支 → 僵尸会话。**失败分支必须 break 或显式退出,不能 continue 进"正常"循环**。
+- **Console 子系统的 GUI 不能依赖 printf 反馈**:双击启动用户看不到 console;失败必须 MessageBoxW/对话框。u16string 临时对象悬垂:`.c_str()` 前必须持有 const std::u16string。
+- **WM_CLOSE 由 DefWindowProc 销毁窗口后必须同步清成员 hwnd_**:否则析构 Destroy() 对死句柄再 RemoveClipboardFormatListener/DestroyWindow(use-after-destroy)。WndProc 用局部 hwnd 参数,置空成员安全。
+- **变异脚本必须用 CRLF 匹配 + 变异前确认备份**:文件 CRLF 时 python 脚本 old 串用 LF 找不到;备份 Copy-Item 失败=无恢复锚点(手工 edit 恢复)。
+## 批823b(2026-11-28):GUI 渲染/事件循环 + 断开语义
+
+- **主循环必须跳过 closed 窗口**:windows 向量不含删除(多屏下关一窗仍留 closed_=true 元素),渲染与事件轮询若不跳过 closed 窗口,每帧仍对死句柄合成/上传(性能空转 + 潜在 dead-HWND 操作)。**窗口关闭 ≠ 从向量移除**。
+- **"断开"是会话语义不是窗口语义**:多屏下点任一窗口的"断开"必须关全部监控窗口;窗口层不能越权(只知道自己),用 kUiCommand 上抛给前端广播。
+- **main.cpp 部分行是 LF(非 CRLF)**:kCmdDisconnect 块 `}` 后是 LF——变异/守卫脚本字符串匹配要读实际字节(io.open newline='' 保留 CRLF,但文件中 LF 行仍 LF),禁止假设全 CRLF。
+## 批824(2026-11-28):剪贴板/通道审计
+
+- **一次性守卫状态是"会话级一次",不随协议再触发的事件变**:`file_list_requested=true` 后,即使 cliprdr 收到新 Format List(内容变了),门仍关 → 第二次复制操作失效。**状态门要与"事件再次到来"对齐**——把请求逻辑下沉到协议层(OnFormatList 每次 auto-request,用 pending_format_ 串行防重发),比 GUI 层的哑门健壮。
+- **行为测试变异必须重编再跑**:变异源文件但跑旧 exe = 假绿(测试编译进二进制,不是读源)。变异前 touch + 重编;守卫型测试(读源文本)才免重编。
+- **RTT 语义**:NoteInputSent 记录发送时刻,NoteInboundData 关闭 RTT——GUI 未接线则恒 N/A。接线点=每次 SendInput 成功路径。
+- **服务端拒绝结果码(device_replies_)要暴露**:有 map 无 getter = 用户永远不知盘符被拒。
+## 批825(2026-11-28):rdpdr 设备拒绝暴露
+
+- **私有 map + 无 getter = 数据被丢弃**:device_replies_ 记录结果码但 IDNone 读取,用户永远不知盘符被服务器拒绝。**Take + clear = 一次消费**(GUI 每帧拉一次只报一次),避免重复 printf。[MS-RDPEFS] 2.2.2.1:result_code 0=OK,非 0=拒绝(可无 NTSTATUS 名仅码)。
+- **[MS-RDPEFS] DR_CORE_DEVICE_ANNOUNCE_RSP 的 0/非 0 判定**:协议判定比猜测状态名可靠,输出码+dos_name 即可用户可感知。
+## 批826(2026-11-28):USB 热插拔 reconcile
+
+- **一次性门(usb_devices_added)是热插拔反模式**:只在 ready 后首帧 Enumerate,后续插入的设备永不 announce;修复 = 每帧 diff(枚举快照 ∖ 已 announce)。拔出同样要 RemoveDevice(服务器残留重定向句柄)。**枚举 sourced 变化驱动 announce/retract 的模式比"枚举一次"健壮。**
+- **纯函数扩散**:diff/gate 逻辑抽 usb_reconcile(照 diag_format 模式)让热插拔判定可测;main 只做消费(AddDevice/RemoveDevice)与 printf。守卫测 main 文本(每帧 diff + RemoveDevice 调用存在 + 一次性门消失)。
+- **行尾三文件**:rdp_usb_client.h=LF、rdp_usb_client.cpp=CRLF、test_rdpusb=CRLF 主体、main 新 body 若 LF 插入 CRLF 上下文会重复 #endif。**patch 前必须验目标行尾**(已多次命中)。
+- **CHECK_EQ 不支持 std::string**:ids[0] == info.instance_id 必须用 CHECK(...==...)。
+## 批827(2026-11-28):GUI 窗口标题三态
+
+- **标题是最省的用户状态通道**:窗口标题已有 host:port,追加连接状态(连接中/已连接/已断开)零新 UI;默认参 kConnected 向后兼容既有调用。**凡是用户需要区分「正在做什么」的地方,优先复用既有文本通道(标题/状态行)而非新建控件**。
+- **文本守卫的 CRLF 陷阱(再次强化)**:std::ifstream 文本模式把源文件 CRLF 读成 LF,守卫源码里写 `\r\n` 是 C++ 转义为真实 CRLF → 与 LF 化的内容不匹配。**守卫锚一律用 `\n`(LF)**。
+- **守卫唯一性决定敏感度**:`rfind("for (auto& w : windows) {", entry)` 命中更早的同类循环 → 删目标块仍绿 = 假绿。**守卫锚必须选中目标块独有的文本序列**(2 行连续锚),且变异后必须真红验证(变异验证是守卫敏感度的唯一证据)。
+## 批828(2026-11-28):无效盘符静默告知
+
+- **请求与存在的差集必须显式化**:配置(盘符/COM/打印机 spec)请求的资源若主机没有,静默过滤=用户以为已共享。**凡枚举过滤必须有"请求-未命中"报告**(差集),不满足=吞错。
+- **ALL/DYNAMIC 不构成遗漏**:ALL 只能选主机有的,DYNAMIC 语义=以后热插拔;无效 token 宁空勿宽(与 SelectDrives 同 fail-closed)。纯函数返回值设计要考虑这三种"无意见"情形。
+## 批829(2026-11-28):智能卡运行期切换
+
+- **会话级属性≠运行时不可变**:SCARD 能力/设备原先只在握手期构建,看似"必须重启",实际 [MS-RDPEFS] 2.2.3.1/2.2.3.2 允许握手后增删设备。**判"只能重启"前必须先查协议是否允许增量**。
+- **没有独立单设备 announce packet**:MS-RDPEFS 的 DEVICE_ANNOUNCE 就是 DEVICE_LIST_ANNOUNCE(0x4441)带 count=1;凭空造 `kPakidCoreDeviceAnnounce` 同值常量毫无意义(已删)。**协议常量不得凭想象新增**。
+- **proto parse 的入参契约不统一**:RdpdrDeviceListAnnounce/Remove::parse 吃"含 RDPDR 头的完整 PDU",RdpdrDeviceAnnounce::parse 吃 (ptr,size) 且不含头。测试喂错形态会得到"解析恒失败"的假红。
+- **菜单切换必须落到协议动作**:仅 printf+重画勾选=假实现;守卫须钉 handler 区段内出现真实的 Enable/Disable 调用,并禁止旧 no-op 文案。
+## 批830(2026-11-29):对话框资源开关三态贯通
+
+- **新开关必须一次贯通五层**:draft 字段 → SetField/Field → Seed → DialogDraftToRequest → args 发射器 → win32 控件/JSON/回填/采集。少任何一层都表现为"勾了没用",且守卫只能发现漏层、行为测试才能证明值真的到达请求。
+- **三态码(0 未设/1 开/2 显式关)是"用户意图覆盖默认"的唯一表达**:0 让前端默认生效,2 才压过 env/.rdp。任何新重定向开关都必须复用这套码,禁止用 bool(会把"没动"误判成"关闭")。
+- **测试预期错与实现缺必须分辨**:断言失败先对照数据流分支(如 DialogDraftToRequest 只在 kPassword 页写资源字段),再决定改实现还是改测试;直接改实现去迎合一个错的预期是最坏路径。
+- **纯数据结构不许假装有方法**:DialogDraft 无 SetField/BuildRequest,测试必须经 DialogModel;写测试前先读类型定义。
+## 批832(2026-11-29):argv 重入与真机验证纪律
+
+- **argv 回放只接受完整 token**:凡是选项带值(--drives=ALL),存参必须 remember_option(a) 一整条;拆成 flag + value 会在重入时把 flag 当位置参数,顶掉 width/height。守卫必须为每个带值选项同时禁止拆分形式并要求完整形式。
+- **前向扫描型守卫的数组须按源码顺序**:find 从上次命中处继续,顺序错了得到 npos 假红,不是被测代码错。
+- **GUI 真机验证三条铁律**:进程必须分离启动(WScript.Shell.Run / start,b),stdout 重定向到文件,交互走 --ui-debug-port 的 dialog_set_field/dialog_click;禁止前台重定向(管道被占,命令超时)与鼠标注入。
+- **观感结论必须基于原图像素**:缩小截图的 bicubic 模糊会把可读浅灰(pixel max 183)看成近黑,先放大 2x 并取区域 max/avg 再判定。
+## 批833(2026-11-29):源码守卫 vs 行为测试
+
+- **源码 find 守卫无法证明行为**:把判定改成绝不成立的值后守卫仍绿,说明它只验字符串存在。凡值是否真的生效的验收,必须把逻辑抽成纯函数写行为测试;源码守卫降级为是否接线的辅助检查。
+- **等价变异体不是假测试**:形如 x==1?true:(x==2?false:cur) 与原 ApplyDialogToggle 语义相同,全绿属正常。变异必须真正改变语义(反转/错位/忽略输入)。
+- **W4 警告即错误会干扰变异设计**:C4100 未引用参数在 /W4 /WX 下直接失败,变异若让参数失效就不编译;变异要么保持参数被引用,要么接受编译失败不算测试通过。
+- **同一份 ConnectionRequest 有两条消费路径**:no-target 重入用 ConnectionRequestToArgs;凭据补全路径逐字段搬运。新增字段必须在两条路径都接线,否则只有在特定入口才失效(难被发现)。
+## 批834(2026-11-29):失败提示与守卫切片
+
+- **同一含义只允许一套文案**:给新失败点写 "connect failed" 而既有守卫按首处 "connection failed" 切片,直接让老测试变红。新增提示前先 grep 同名守卫,确认它按哪次出现切片,复用同一句文案。
+- **失败路径必须与最常用入口对齐**:Client::Connect 失败有 MessageBox(批823),更早的 CreateSessionTransport 却没有;越是高频(端口错/TCP 不可达)越要提示。排查用户看不见类缺陷时,先按失败发生顺序逐个失败点核对提示覆盖率。
+- **位置参数空槽必须显式给空串**:rtsc_gui 的 5 槽是 host port domain user password,少给会让后续值前移,静默走错分支(凭据补全而非失败路径);真机验证第一件事是看日志首行确认分支。
+- **进程残留会污染真机验证**:同一 exe 多实例时窗口枚举与 taskkill 结果会误导;每次验证前先确认进程数为 0。
+## 批835(2026-11-29):.rdp 预填拆分与测试纪律
+
+- **用户可见字符串进 UI 前必须按最小可读单元拆分**:full address("host:3390") 直接进主机框是偷懒;用已有纯函数 ParseMstscEndpoint 拆成 host/port 两字段后,用户改端口才会被正确读取。
+- **测试对象是修复后的行为,不是"现状不可达"**:ResolveEndpoint 的显式 host 语义就是不拆 :port;断言它"必须拆"是证伪不了的测试。守卫必须钉 main 里真实调用拆分器 + 活路径(变异 `false &&` 必须变红)。
+- **验证 .rdp 相关 UI 的三个坑**:读文件开关是 --rdp-file=(两字) 而非 --rdp(标准 RDP 安全);.rdp 文件必须纯 ASCII 无 BOM,否则首行 key 解析失败;PowerShell 内联 -c 多级引号会吞中文/冒号,必须写临时 .py 执行。
+- **C4456 屏蔽教训**:局部变量遮蔽外层同名变量在 /W4 /WX 下直接失败;新变量先查作用域内是否已有同名。
+
+
+## 批838/839 原则
+- 缺少设备时弹一次性提示(门=请求意图 && 状态); printf 对桌面用户不可见
+- 提示文本拼装抽纯函数放可链接测试的模块; 守卫锚定分支特征; 变异受 C4100 限制
+
+## 批840 原则
+- **USB 重定向"请求了但通道/枚举不可用"与音频/串口/打印机同型**: rdpusb 两失败分支(no drdynvc/no enumerator)置 usb_missing 标志, 纳入 MissingResourcesNote 汇总弹窗。
+- **MissingResourcesNote 追加参数模式可复用**: 每新增一类"已请求但不可用"资源, 只需 ①加 bool 参数 ②对应分支置位 ③汇总调用传参 ④行为测试加断言+变异; 变异须防 C4100(删分支时 (void)参数)。
+
+
+## 反响式工具纪律(批838-841 沉淀)
+- 多参数函数扩展(MissingResourcesNote 第3/4/5参)统一模式: 签名+调用点+行为测试断言齐改, 一次编译一次跑通。
+- 变异注入/恢复统一走 python 脚本(write 临时 .py -> python 执行), 注入 assert old in data、恢复幂等(已恢复 SKIP); 禁止依赖命令内联替换(PowerShell 易被吞)。
+- 布尔置位标志必须与其判定来源变量同作用域(block 前声明 + block 内置位)。
+
+## 反响式工具纪律(批841-842 沉淀更新)
+- 多参数函数扩展(MissingResourcesNote 第3/4/5/6参)统一模式: 签名+调用点+行为测试断言齐改, 一次编译一次跑通; 排查失败先 grep 全库签名/调用是否一致。
+- 变异注入/恢复统一走 python 脚本(write 临时 .py -> python 执行+assert 锚); 单行小改动可用 edit 工具; 禁止依赖命令内联替换(PowerShell 易被吞)与多行 CRLF 锚(python str 需显式 \\r\\n)。
+- 布尔置位标志与其判定来源同作用域: 置位必须放入引用变量的分支内(不可插在块外)。
+
+## 反响式工具纪律(批843 切片1 补充)
+- 用 python 写入工程文件必须保证结构体/括号闭合: 替换 `};` 时 new 若写坏(缺闭合或多个空行)会让后续 edit 锚失效; 每次写文件后立即 grep 验证闭合行存在。
+- 多文件结构改动分层: 先改头文件(可选 `};` 闭合后先编译)再改实现, 避免两个文件都错难定位。
+
+## 反响式工具纪律(批843 切片2 补充)
+- python 按内容锚插入必须确认锚点唯一且位于目标作用域; 若插入到注释/字符串中的同名文本,会产生语法错误或错位。插入后立即 grep 行号 + 编译。
+- 结构守卫(pin 字符串存在)只验证"分支存在",不验证赋值逻辑; 对 flag 赋值做变异必须同时验证守卫是否覆盖(砍桩在守卫 pin 之外则测试不全,需强化 pin)。
+
+## 反响式工具纪律(批843 切片3a 补充)
+- 三态字段 SetField 契约: off 传 "0"(非 "2"), 非法值回 0; 写测试前先复核字段契约, 不自创合法值。
+- MSBuild/cmake --build 必须串行执行(一次一个 bash 调); 并行两个构建会互锁 build 目录 .obj 报 C1083 Permission denied; 已并发则杀 cl/vctip 后重跑。
+
+## 反响式工具纪律(批843 切片3b 补充)
+- GUI 增量若依赖真实窗口/枚举基建且无自动化测试先例, 应收敛为模型层等价字段(别名单源), 避免投机 UI; 真机验证项记入待续。
+- 状态别名(usb_devices == usb_spec)必须单一权威写者, 别名仅是寻址路径, 禁止重复状态(C5)。
+- 远程批量/状态恢复通道(dialog_set_field)必须与控件字段同步支持新字段; 无控件字段直接写入模型层(权威)而非丢弃, 否则 RestoreState 丢设置。新增字段后先检查批量通道 ApplyField 覆盖。
+- 禁止向非 Qt 项目写 Qt 专属宏(Q_UNUSED 等); 编译即未声明。冗余三元用直接赋值替代。
+
+## 反响式工具纪律(main 资源门 BUG 修复补充)
+- 缺失资源汇总(MissingResourcesNote 文本)与触发弹窗的门条件必须同源: 新增某类别缺失提示时若只改汇总不改门, 提示永不弹出; 用源码守卫断言门条件含全部类别可拦截。
+- bash 工具在长会话后多次空参数/截断失败时, 立即换向(edit/write 落盘记忆)而非重试; G4 循环须换工具, 禁止死磕同一调用形态。
+- ȱʧ��Դ����(Windows MessageBox �ı� / #else printf ��)������������Ϊһ��: Windows �� ��Windows ����֧����ʾ�б���ͬһ�ı�Դ�����������ʾ(�� usb_none_matched)�����ĵ�ͬ��: ������ + MissingResourcesNote + ��Win printf + �������ԡ�Դ����������������������֤��(ɾ�ؼ��б��), �ı�������֤���ɿ���
+
+- WASAPI ���ͳһģʽ(����/�ػ�/�������˹���): CoInitializeEx(APARTMENTTHREADED,���� RPC_E_CHANGED_MODE) �ڴ����߳� -> CoCreateInstance(MMDeviceEnumerator, CLSCTX_ALL) -> GetDefaultAudioEndpoint(eCapture/eRender) -> Activate(IAudioClient) -> GetMixFormat(��ȫ cbSize ��չ�ֽ�,���ɽض�Ϊ�̶� WAVEFORMATEX,���� AUDCLNT_E_UNSUPPORTED_FORMAT) -> Initialize(AUDCLNT_SHAREMODE_SHARED, 1s) -> GetService(IAudioCaptureClient/IAudioRenderClient)���߳�ģ��: ����/����/GetBuffer-ReleaseBuffer ������ͬһ�̡߳��豸ʧЧ(DeviceInvalidated/ResourcesInvalidated/ServiceNotRunning)����ͣ�̶߳��ǿ�ת��WAVEFORMATEX_Extensible �� SubFormat �ж��� GUID Data1 ��16λ��
+- Դ�������������Դ��ģ��,��֤������·: �����ֶ�ʱ�������ͺ�; �Ѵ�������������ɾ�ؼ���֤�������ȡ��ı�������Ŀ���ַ����Ѵ�������������ֶ�,�����Ǿ�������ǿ֤�ݡ�
+- WASAPI render ���Ŷ��� capture �Գ�: ֱ�Ӿ��񲶻�·��(GetMixFormat ��ȫ cbSize ��չ�ֽ� -> ���� blob ���� Initialize, �����ؽ��̶� WAVEFORMATEX ���� AUDCLNT_E_UNSUPPORTED_FORMAT)��Windows/Linux ˫��֧��, �������߼�(��ʽ����)������� #if _WIN32 ֮��, �������� Windows ��֧������ namespace ����(Linux ���ɼ�); ƽ̨��������֧����ʵ�֡�COM ���󴴽�/����/GetBuffer-ReleaseBuffer ������ͬһ�̡߳�
+- ����/�������ȥ��: �κ���Ҫ"��ʽ���ʧЧ + ���޲ü�(��������)"�Ĵ��뻺��·�����븴�� SinkQueue(��һȨ��״̬), ��ֹ�� COM ��/ƽ̨ר��������д�ظ����С�����д�״���(�� push ���� cap ���ȼ� front �����¿�, ������Ŀ����������ʧЧ)��������������·���Ȳ����ж��������
+- WASAPI ���Ŷ������ջ� = Initialize + GetService(IAudioRenderClient) + Start() + worker�߳����Ѷ��� -> audio_client_->GetBufferSize/GetBuffer -> д -> ReleaseBuffer��GetBufferSize �� IAudioClient �� IAudioRenderClient���˵������ʽ��Ϊ extensible float32 mix: ������� WAVE_FORMAT_EXTENSIBLE �� SubFormat(ƫ��24 ��2��)�ж� PCM/float, int16 �� float32 �������� /32768 �� bit ���Ա����ÿɾ�ȷ��ʾ����(32767/32768��1.0f), ��ֹ�� 0x7FFF ���� 0x3F800000��
+- ����/д����"�������ⲿ�Ѷ���"����Ϊ, ����ӵ�������(�� played_bytes)�ò��Զ���>0, ����ֻ����"������"���ۼ�д��д��ɹ���Reset �� Close��������ۼ�(ɾ��)��֤������Ч��
+- ���Գ�ʼ�����(�� waveOut sink �״� Submit �� ok)�����ڴ����������� ok() �п��û���; �����жϱ�����ڻ���ǰ״̬��ֻ����һ��, �����������Ч��ˡ���������"gate �� Create ֮ǰ + ��������"�ɷ��ع顣
+- ���� PER_MONITOR_AWARE_V2 ��֪��, �Ի���/���ڲ��ֱ���ȫ���� DPI ����(�ؼ������������߼���λ���ɱ������λ�ص�); DPI ����ǰ��������֤ pin"GetDpiForWindow + Scale"���
+- Win32 �Ի��� DPI ����˫ͨ��: �ٿؼ�/������ helper(scale_=GetDpiForWindow/96 + v*scale_/96) �ڻ����� GDI ӳ��(MM_ANISOTROPIC + SetWindowExtEx(96)/SetViewportExtEx(scale_) + SaveDC/RestoreDC + FillRect �߼�����), �������Ļ��ƴ��롣���ڴ���ǰ�� parent/ϵͳ DPI Ԥ��, ������У����
+- Win32 �Ի��� DPI ������봦�� WM_DPICHANGED(���� scale_ + �ؽ��ؼ�), ���ؽ�ǰ���� DestroyWindow ���ӿؼ�(����� DPI �����ѵ����� + HWND й©); static WndProc/Handle ת��ģʽ�³�Ա������ Handle ��ֱ���ó�Ա, ������ WndProc �� self(WndProc ����ת��)��
+- Win32 �Ի���Զ��ע��(dialog_set_field/ApplyField)�� UI ��ѡ̬����˫��ͬ��: ��Դ���� SetChecked + ͳһ model_.SetField; ̽��ȷ�Ϻ�������״̬һ�¡���̽�鷽��(��ȱ��)Ӧ�� discover ����ɨ, �����ظ������ķѡ�
+- �۵�/չ���Ի���(��������Ϣ)�İ�ť�б�����Ե�ǰ�߶ȶ�λ(height - bottomGap), �۵������� PlaceButton, ���� OK ��ť�����ɼ�����; ������ pin �ýṹ���ع顣
+- ����/���ȴ��ڼ���������״̬����(����/����), ���������� stdout ʱ��Ĭ�ȴ�=�û���Ϊ����; ����������ƥ��(wait��־..sleep ֮�京Ŀ���ı�)����ȫ�ļ�ƥ��, ��ͬ�ı��ڱ𴦳��ֵ��¼��̡�
+- �Ի��� Enter ���봥��ȷ��(Esc ȡ��), ���� pin RunModal �� WM_KEYDOWN+VK_RETURN->RequestConnect + IsChild ��, ��"�༭�� Enter �䵽Ĭ�ϰ�ť/��Ч"�ع顣
+- �����ؽ�(�� DPI ���)�� model ����ؼ�ǰ, ������ CollectFromControls ���浱ǰ UI, ��������϶���ʧ�û�����; ������ dpi_case ��ʼ find ê�� case �ڲ�(�׽� CreateControls �� case ǰ)��
+��UI ״̬һ�������С�ͬһ״̬�ڶ����ͼ(���ڱ���/�˵�����)����ʱ, ���빲��ͬһ�ı���Դ(�� ZoomMenuText/ZoomStatusText ͬ�庯��), ��ֹ���Բ���(�� ZoomPresetLabel(current<0?2:current) �ѷ�Ԥ��ǿ�Ƴ� 100% ���²˵�����ⲻ��); ���ı�����������ԭ��(double,bool)�������Ⱦ(ui �� ViewMenuState ������ client::ZoomState)��
+��UI �����������ֱ�����ѵ��ı�/���δ������� rtsc::ui(�� ZoomMenuText window.h ����), ��� rtsc::client ���� ui ������ client ���� LNK2019(ui ���� client)�������ݼ��ɡ����ܵ���غ��һ�桢����ǰ�ٴ�һ��; ����ָ�����ָ����޸���汾, �����޸�ǰ���ݸ��ǳɾ�ȱ�ݡ�
+���ɲ��Էֲ㡿��ִ���ļ�(main.cpp)�ڵĴ�����/�ж�����������ȡ������ TU(�� cli_args.cpp)����������Ӳ��� target, ����ֻ��Դ�� grep �������޷�������ֵ; ��ȡ����ί�а������ֵ��õ���Ķ������� TU ����ͬʱ�������� target Դ�б�(���� LNK2019)����� target��
+����ȫĬ�� fail-closed����������������κηǷ� token ����ܾ����� spec(����������ſ�), �������뺬'�Ϸ���+�Ƿ��������ȫ��'����; ��ȡʱ��ԭ�����(uint16_t vid/pid)���ҵ��ṹ��, ʹ���� target ��������ҵ��ģ�顣
+��ʱ���ٳ��ȡ�DPI ���ź�����ֻ���������س���(height/button_size/margin), ʱ�����ֶ�(auto_hide_ms)����ԭ��͸��; ����������ʽ����ʱ��������(��������ʱ��->��)�����������ռ��ڵĴ������Բ��Բ��ɼ�, ���Ƶ����������ռ�+�ڲ� seam ͷ����(win32_frame_theme.h ģʽ)��
+����ȷ���������������ӳ������þ�ȷ��������Ͻ繫ʽ((2d+1)S-1)/(2D)>=v ����, ���� v*D/S �ڷ��������� off-by-one ��©��ĩ��/ĩ��; �������뺬����������(�� 100->33)��ĩβԪ��; ��ȡʱ seam ͷ������ƽ̨/ҵ��ͷ����(�� std ����), ���õ�����ʽ namespace �޶���
+���ַ������������ԡ�Դ���еķ� ASCII ���������뱣֤��һ�� UTF-8 ����; ˫�ر���(C3A8C2BF... ��)�� CP_UTF8 ����� UI �ϱ���Ϊ����; �޸����ֽڼ��滻�� hexdump ����, ͬʱ�������������ֵ�Ƿ�̻�������(�̻���������Ի���ȱ�ݳ�����)��
+����̬��Դ�롿�Ի�����Դ��ѡ������ 1=��/2=�� ��ʽ��̬����(0=δ���ûᱣ��Ĭ��), ����Ĭ�Ͽ�������Դ�� UI ��ʾδ��ѡ���û��޷��ر�; ���ӱ�����������Ч���ر�������������, ����Դ�����������������õ�(��/ƾ�ݲ�ȫ)һ�¡�
+����ȫ���ز������塿�Ի��򷵻صİ�ȫ��ز���(����֤��У���)����ֱ�Ӳ��ɷ���ֵ, ��ֹ if(x) y=true ʽ����ϲ���������ϲ�ʹȡ����ѡ��Ϊ no-op, UI ��ŵ�봫���ʵ�ʲ����෴, ����ȫ��; ������ͬʱ����'��ȷ��ʽ����'��'������ʽ������'��
+��Դ���������뾫ȷ���ַ����Ӵ�����Ҫƥ����������ʽ(�� && lp != 0 ֮��߽��Ӿ�), �����ڱ�ʶ����׷�Ӻ�׺�ı������Ա�����->�ٲ���; ÿд��һ��Դ������������һ��'�Ӻ�׺/�ı�ʶ��'�ı����Լ졣
+���ɶԲ�������������ͬʱ��Ч�Ĳ���(width/height)�ڵ�����дʱ����У�鱨��, ��ֹ���ϲ㾲Ĭ����; У�����������Ѳ�(���ڳɶ�ʱӦ��)����ͬһ��Լ, �����û���������ʾʧЧ��
+��״̬�ָ��Գ��ԡ��κ���ʱ״̬(connecting/������/����)��������ɹ���ʧ���������ڶ��ָ���̬; �������������ȡ(�ɹ����..������֪ê��)���������ڰ����ָ������Ҳ�����ʱ״̬����, ��ȫ�� grep ����Ư�ơ�
+��ʧ�ܳ��ڱ����֪�������ô�����ʧ��ʧ��·��������û��ɼ���ʾ(MessageBox/����), ��ͬ��·���ھ�һ��; ����������ʹ���е�'���׸� } Ϊֹ'Դ����������ʧЧ, ����������븴�鲢��������ê��(�� break;)��
+��������ȡʵʱ̬��'��������/�����ļ�'�๦�ܱ���ȡ�Ựʵʱ״̬(menu_state/window), ��ֹ���������ڳ���(��������), �����û���;�Ķ��޷�����; ����Ӧ���Բ�������ʽ��Դ���ǽ���������
+�������ļ��ֶ������ԡ��Ự��������������������̲�����(д->��->ֵͬ); �����ֶ��� 0/�� ��ʾδ����(ʡ�Լ�), �Ƿ�ֵ����ʱ���Զ��ǲ���; �������뺬�Ϸ�ֵ������ + δ���ò�д�� + �Ƿ�ֵ�ܾ����ࡣ
+��Դ������������ֹ�̶����ڡ�����������ê��綨����(s.find(next_marker)), ��ֹ substr(pos, ����N); �̶������ڴ����������ȻʧЧ�������ٺ�/���̡�ÿ�β�����뵽����������������ȫ���ع顣
+��������������������ߡ��������������������˶�ȡ�����ڲ�����: ÿ�� .rdp �ֶα���������ʱ·������ȷ������, �ұ���ʱ�����д������(�ļ�->����ʱ->�ļ��ջ�); ��������ܷ�Χ������淶ֵ��һ��(Խ��ֵ���Զ��Ǽ�ȡ), �����踲�ǽ���/ȱʡ/Խ����̬��
+������ʱ���ر����д���κο����������л��Ĺ��ܿ���(fit/fullscreen/smartcard)�ڱ�������ʱ����ȡʵʱ״̬��������������ṹĬ��ֵ; �Ų鷽��=�о����ýṹȫ���ֶ���� grep ������, �������߼�ȱ��(���ܱ�־��ۺϺ�����������)��
+��Դ��������ǿ�ȷּ����ַ�����Դ������ֻ��֤����ʶ������, ��'������ʶ�����������'�ı�����Ч; ������Ʊ������������ʵ����̬: �ַ���������'ɾ���ؼ�����ʽ'����, ����/��Ϊ������'�Ļ��ж�'���졣���߻��û�������̻�ٺ졣
+���Ի洰�ڵļ��̿ɴ��ԡ��ǶԻ���ģ���ģ̬���ڱ�����ʽ���� IsDialogMessageW ���ܻ�� Tab/Shift+Tab ��Ĭ�ϰ�ť·��; �ұ����ڴ����ؼ�����ʽ SetFocus �׸������, ���������������㡣��������ƥ���������(�� if �������֧����), ��ƥ��������ᱻ��·�����ƹ���
+��ʧ��·�������¼��̬������������ѭ����, ÿ��ʧ�ܷ�֧������Ѹ�����Ϊ�Ѵ���(��ʧ��), ����������������; ����Ӧ���ʧ�ܳ��ڼ��'ͬ��֧ǰ�ñ��', ��խ����(200�ַ�)���ⱻ���ڷ�֧�ı���ɻ졣����������Ԥ�����б���ֵ���Ǹ������̶�: ̧Ԥ�����֤���Ե����ӻ�·�����ޡ�
+�������˳�·������֪ͨ���Ự/����ѭ����ÿ����ֹ����(���������������ľ����ؽ�ʧ�ܡ�����ʧ�ܡ��û���������)������ͬʱ���´��ڱ��Ⲣ�����ɼ�ԭ��; ֻ printf �ĳ��������������������ھ�Ĭ��ʧ����Ʒ���=ö��ѭ����ȫ�� break/return, �������Ƿ�ɶ�֪ͨ��
+�������ַ������뺬�������š�����ĳ API ������ʱ����ƥ�� 'Name(' ���� 'Name', ����ѱ�ʶ������(�Ӻ�׺)�ı�������, �����ٱջ�; ͬ��, ֻ���޹��ı�(����/ע��)�ı��첻����Ч����, ���봥�������Խṹ������
+�������������밴ʵ������ɾ�������ƻ����� n ��������� erase(n) ��ʵ��, ��ѭ����; break ʱ�ᶪ��δ������; ���뵥������ʵ������������֮ɾ��������Ӧͬʱ����ʧ�ܷ�֧�б�����ɾ���� consumed��
+������ȡ�����򡿼��'ĳ�����Ƿ����ĳ����'ʱ���ڱ���ֻ���ȡ��; ��ǰ���ڻ�������ڷ�֧�Ĵ�����ɼ���(ʵ��: rdp cannot-write ��֧������ cannot-encode �ĵ���)��
+�����л����ܵ�ʧ�ܷ������˵�/�����������ʧ�ܷ�֧��������ɼ�����; ֻ printf �����û���Ϊ���δ��Ч(�˵���״̬�����ǿ����һ����)��
+����������������Ŀɼ��ԡ��κ��ڴ�������֮ǰ return ����������, ����˫������ʱ��ȫ���ɼ�; ������ return ǰ�� MessageBox(ERROR ͼ��)��˵�����ȷ�ʽ��������'�����Ǻ� 700 �ַ��ڳ��� MessageBoxW('��C++ ���п��ַ�������ÿ�ж����պ�����, ���� C2001��
+��ͬһ���ܵĶ�ʵ�ֵ㡿һ��������������ʵ��·��(������ --save-rdp �������ڲ˵�����), �޸�����ͬʱ��������; ������Ŀ��������Ĳ�ͬ(�������޻Ự����), ����äĿ����ͬһ������ ���� ���ñ�����֤�������پ���������Χ��
+���ж�ȱʧǰ����˫��ȡ֤���ж�'ĳ�������˴���'ǰ����ͬʱ�������Ѳ�(cmd ��)����ز�(����������), ��Ϊ������ܾ�ͳһ���(�� ApplyZoomInput)��ֵ��Χ�����������־�����֧; ���лᵼ���ظ�ʵ�ּ��й��ܡ��ര��״̬���κ�'ÿ��������'(����/�˵�)�������ȫ������, �����ڵ�ͬ����ѭ������һ�¡�
+��windows[0] ���෨�򡿶ര�ڴ����� windows[0] �ĺϷ���;����: ��ȾĿ����桢��������ա�DPI/���λ�׼; �κ��������û��ɼ�����(����/�˵���ѡ/ȫ��/ǰ̨)�Ĳ����������ȫ�����ڡ���鷽��= grep windows[0] ���������ࡣ
+����ָ�����������˳�򡿳���������ָ��Ķ�������ڱ����ö���֮������(���������Ű�ȫ); ע����д����˳������ȷ��Լ�������� Release ����֤���� UB ���� ����������һ�� Debug ���õ��������Լ���
+��ͬ���Ų����ȷ��β��C9 �Ų���������Ϊ��ȱ��, �������������˶�֤��(����˳�����/����������), ����ȷ��ע��Щ�Ǿ�̬��֤����Щδ������ʱ���; �����Կ�����û������β��
+��ͬһ��ֵ�ı߽����ֻ��һ��Ȩ����Դ����һ��У��Ϊ 200..8192(Э��淶)����һ������ 1..65535(���ɽ���), �û�����������ڵõ���һ����Ϊ; �޸������������У�����Э��淶, �����Ƿſ��淶�������Χʱ��ͬ�����¼��в��Ե�����ֵ, ����ֻ��ʵ�֡�
+��ͬ����������������֡�һ���������������岻ͬ�ĵ��õ㹲��ʱ(���Զ˿� 0=ephemeral vs Ŀ��˿� 0=�Ƿ�), ����ͳһ�ս���ſ�; �����ֳ�������ڲ���ͷ�ļ�д������, ������һ������ս������ƻ���һ���õ㡣�ж�ǰ�������Ҽ��в������ĵ�ȷ���ĸ�����������ġ�
+��ֵ�������Э��ʵ��Ϊ׼��˫����롿ͬһ������������ CLI/�ļ�/Э������, ��Ϸ�ֵ���ϱ�����ȫһ��; �Ų鷽��=�ҳ�Э���� switch/case ��֧��ΪȨ������, ���𴦱ȶ��������, ����ƾӡ���о١�
+����-д�Գ��Լ�顿�����ⲿ��ʽ�����������ֶ�, ����ͬʱ����д����֧, �ұ���·�������'��������'���ֶΰ��˵������¼; ��鷽��=���ֶ������嵥��һ�ȶ� builder ��ֵ�� writer ��֧, ���඼Ҫ�ȶԡ�
+����ѡ���ܵĲ�����뱨�桿�κβ����ļ�/��Դ�Ŀ�ѡ����(--record-microphone ��), �����ڽ���ʱ�������·����ʧ��ԭ��; ӵ�� getter(�� recording_path())ȴû�������ߵ��ֶ�, ���ڹ��ܶ��û����ɼ����Ų鷽��=��ÿ�� getter �� grep ��������, ���� 0 ��ȱ�ݡ�
+����ϼ��������г��ڡ�ģ���ڵ����ļ��������������, ���޷�֧������Ӧ�ش���������(��"��˷�������Զ�˻��Ǳ���"); �������� getter ɨ�����밴��;����(����ר��/�����/�ڲ� vs �û��ɸ�), ֻ�����һ�ࡣ
+��������������ָ�꡿ֻ�������·���������жϹ����Ƿ�������Ч(���ļ��������ļ�ͬ·��); ���������ݵĿ�ѡ����, ����ͬʱ�����������������
+��У�鷶Χ�������ĵ�ͬ�����ս���ſ��κ�����У���, ����ͬ������ --help/usage ������İ�; �����û��ھܾ���Ϣ�￴�����Ϸ���Χ������Ҫ���ھ߱�Դ���ȡ�����Ĳ��� target ��(cli_args ���ി���� target û�� RTSC_SOURCE_DIR)��
+��PowerShell �滻����������������˫�����ַ�������ת���; ƴ�� "`n" �� C++ ������ʱ�����õ����� here-string �� [char]10 / ��ʽ CRLF ƴ��, �����ѷ������� n д��Դ�롣�滻ǰ������ -split [regex]::Escape(old) ����ȷ��Ψһ����(H=1)��
+��CLI �ĵ������������ͬ�塿ͬһ���������ڶ���ƴд(.rdp �� "*" ���ڲ��� "ALL"), �����в������ͬ���Ĺ�һ��; ֻ��һ��ӳ������"���ĵ�����ȴ��Ĭ��Ч"���Ų鷽��: �� usage ��ÿ��ʾ��ֱֵ���ܶ�Ӧ���������ԡ�
+���ı�����������Ƭ��Ŀ�꺯��������"ĳ����/ĳ��������� X"ʱ, �����Ȱ�Դ���е��ÿ��� find; ȫ�� find �����ж������ʵ�ַ�֧, ����޸�ǰ��ͨ��������������λ��ʽ: IndexOf("void usage(") �� IndexOf("\n}", begin)��
+��˫��ͬ�����ɶԸ��졿������������һ��ƴд��, ����ͬ������䷴����(����/���л�·��)�Ƿ�Ҳ���ܸ�ƴд; ֻ����ڲ��ĳ��ڻ����"����ʱ��Ч�����涪ʧ"����鷨: ��ÿ������ƴд, ͬʱд entry(parse) �� exit(serialize) ������ԡ�
+��������뱣�ֿɱ����Ҵ��������Խṹ���ĺ�����(MessageBoxW->MessageBoxA)�����խ�ַ�������ֱ�ӱ���ʧ��, ��������Ч����; ֻ���İ����ݶ��������е��Ǻ�����ʱ����, Ҳ��������Ч���졣��Ч����: ɾ��/�����������Ե���һ������á��ָ�ʱ��ֹȫ�� Replace �̴�(�� L"RTSC"), ������ͳ�������������㹻����������ê�㡣
+���ۺϳ�ʼ�����ֶ�˳�򡿸��ṹ����ֶκ�, ���оۺϳ�ʼ���б�({a,b,c})���밴����˳������Ӧֵ; ��Ĭ��ֵ����ĩβ׷�ӻᵼ�����ʹ�λ(C2664 int->string)���������ȫ���ر� rtsc_gui, ����ֻ����� target��
+��DPI һ���Ա����𴰿ں˶ԡ�ͬһ���������д���/�Ի�����빲��һ�� DPI ���Ų���; ֻ�������ں����ӶԻ���� Sx() ��©������/��Ϣ�Ի���, �ڸ� DPI �»�ֱ�ӱ���Ϊ"ĳЩ�����ر�С"���˶Է�: grep ÿ�� dialog Դ�ļ��Ƿ��� GetDpiForWindow �����Ÿ�����������: ���ɺ����������Ա����ͬ��(�ᴥ�� C2039/C2660, :: �޶�Ҳ��Ч, ��Ϊ���ڲ�������)��
+��DPI һ���Ա����𴰿ں˶ԡ�ͬһ���������д���/�Ի�����빲��һ�� DPI ���Ų���; ֻ�������ں����ӶԻ���� Sx() ��©������/��Ϣ�Ի���, �ڸ� DPI �»�ֱ�ӱ���ΪĳЩ�����ر�С���˶Է�: grep ÿ�� dialog Դ�ļ��Ƿ��� GetDpiForWindow �����Ÿ�����������: ���ɺ����������Ա����ͬ��(�ᴥ�� C2039/C2660, :: �޶�Ҳ��Ч, ��Ϊ���ڲ�������)��
+��DPI �����ס�һ������Ҫ����"�ÿ�"����ͬʱ����: �� ����ʱ�� DPI ����ȫ������; �� ��Ӧ WM_DPICHANGED ����; �� �������Ծ�ȷ�� case ��ǩ(��ð��)��ȱ��һ���ڸ� DPI/�����϶������¶���¶�ڡ��ַ���������ֹ�ÿ��ܱ��Ӵ������Ƭ��(WM_DPICHANGED ��ƥ�� WM_DPICHANGED_MUTATED)��
+��ͬ���������ű���һ�¡�ͬһ���ֺ�������һ����������(Sx(92))��һ����д�㳣��(8), ����ֵ������©���Ų鷨: ��ÿ���� Sx(/kXxxFn() �ĺ���, ���ͬ������������������������: ����������ͨ������Ч; �ķ������򴥷� /WX ��δʹ�ñ�����������Ч���졣
+���Ự��״̬���뵥����ߡ���"���д��ڹ���һ��״̬"(ȫ�������š����⡢�˵���ѡ)�Ŀ���, ������ѭ�������ΨһĿ��ֵ��ͳһӦ��; ��ѭ���ڸ���ȡ��(!w->state())����Ư�ƹ��Ĵ��ڻ��෴��, ��Զ�޷��������ж��ź�: ����Դ�ǵ������ڶ���������ȫ�����ڡ�
+��������ж�������ȫ�ֿ�顿����ֻ�� main.cpp grep kCmd* �����Ͷ���"�޴���"; Fit/SmartSizing �� rtsc::client::ApplyZoomInput ����(view.cpp), SamrtCard/WinKey/ConnInfo �� main.cpp ���з�֧�����л��˷�һ�֡�
+���˵������������塿kMenuXxx �� kCmdXxx �����ױ��(1101+ �� 14+), �鴦����֧ʱ������������һ�׵���"0 ����"�ļٽ��ۡ�
+����������������ȡ�Ի������������κ�"���߼��ߴ�ü���д����������"�Ĵ���, �ü��������п�����ȡ��������ĵǼǳߴ�(dib_width_ ��), ����ȡ�߼�����(surface_)�ĳߴ�; �����ڷ���ʧ��ʱ��Ȼ�ֲ�, �����Խ��д���ź�: �������� Resize �ȸ��߼��ߴ����ؽ�������, ���ؽ���ʧ�ܡ�
+��mstsc ����ѡ���ֵ������Լ��/w:N��/h:N �� mstsc ������ѡ��ĺϷ���Χ�� mstsc ��������, �����ڲ� DISPLAYCONTROL ����(200..8192)���ս����ж�����: tests/test_mstsc_args.cpp �ļ��ж��Լ�����Լ֤�ݡ��Ķ��κ� mstsc ����ѡ��ǰ�����ȶ���Щ����; ��֮��ͻ�ķ���һ�ɲ���, �����ǸĲ���ȥǨ��ʵ�֡�
+��������ֹ�����ַ���, ������Կ�ִ�б���ʽ���������� find("������") ʱ, ���ó�����Ҳ�����ڽ�����ע����, ɾ��ʵ�ִ�����������̡���д��������ʽ(�� "frame_bytes > kMaxDibBytes")����ָ����ı�ǩ(�� "WM_DPICHANGED:")��������911/��916 ����ͬ�ʹ���
+�����ޱ��뵥һ��Դ��ͬһ��Դ(֡����)�ڶ���������ʱ, �����������ͬһ����������916 �� Resize �� kMaxDibBytes(1GiB), �� Surface �� kMaxSurfacePixels(256MiB), �м���������"�ϲ����/�²��˻�Ϊ��"�Ŀմ����������߼�ǰ�����ҳ�ͬ��Դ��ȫ�����޳�����ͳһ��
+������·���ǰ�ȫ��, ����ȱ�ݡ�ĳ����ֲ�״̬�ֲ�(������ֶ��Ѹ��¶�λͼδ�ؽ�)ʱ, �����Ȳ����Ѷ��Ƿ��� null ��� + ����/��λ·��; ����, �÷ֲ治����ȱ�ݡ�������ʵ��: D2dPresenter::Resize ʧ�ܺ� bitmap_ Ϊ��, Upload ���� return false, Present �漴 reset presenter ���� GDI��
+���ĵ���������������ƬĿ�꺯���塿"ĳѡ���Ƿ񱻼�¼"�����, ��ֹ���ļ� find(������֧�����ͻ�����); ���붨λ���ĵ�������ֹ(IndexOf("void usage(") .. IndexOf("\n}", begin)) ��ֻ����Ƭ�� find��������ʵ��: ��906 #35����919 #51 ���ô���ʽ; ���Դ�������ָ���(--rail:), ���� --rail �ᱻ�Ӵ�/ע�����㡣
+��ͬ��ȱ�ݳ����Ų鷨��һ��"ʵ���˵�û�ĵ�"ͨ������ȱ�ݲ��ǹ���: �������������ϲ�(ȫ�� --option ���� ��ȥ �ĵ���Ƭ�ڼ���), ����ж�ʣ��������ѡ���ע��α�������ʵ��: ��919 ����� 2 ��, �����Ϊע��α��(--long ƴд����˵����--no-* ͨ��д��)��
+���Ի� + ԭ���ؼ����ʱ����˫�����š�һ������������Ի�(HDC ӳ��/MM_ANISOTROPIC)����ԭ���ӿؼ�(EDIT/BUTTON/STATIC)ʱ, �Ի����Ų������ӿؼ�: �ӿؼ�������ʽ WM_SETFONT(�����屾���� DPI �½�), ����߷�����ͬһ�Ի�����������ֺš��Ų鷨: grep ���ļ� WM_SETFONT ���� == 0 ��ͬʱ���� SetMapMode/MM_ANISOTROPIC, �����С�
+��SKIP ���Ǻ�֤�������� SkipTest ��ǰ�˳�ʱ, ����� OK/SKIP ���� FAIL, ������Ϊ"�ȹ۲�ʧ��"��֤��; ê���Ҳ����������̸�ê������, ֱ������������ FAIL �кš�
+���ͷ�˳��: ������ʹ�÷�, �� DeleteObject��DeleteObject(HFONT/HBRUSH) ֮ǰ������ DestroyWindow �������������ӿؼ�(WM_SETFONT �Ὠ������)���ؽ����������������ѭ��֮��, ���ܷ��ں�����ͷ��

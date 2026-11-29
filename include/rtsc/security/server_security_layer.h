@@ -114,6 +114,7 @@ class ServerSecurityLayer {
     StepResult DriveTls();
     StepResult DriveCredssp();
     StepResult EncryptAndWrite(const credssp::Bytes& plaintext);
+    StepResult EncryptPendingWrite();
     StepResult Fail(const std::string& reason);
 
     Phase phase_ = Phase::kTlsHandshake;
@@ -125,6 +126,8 @@ class ServerSecurityLayer {
 
     std::vector<uint8_t> plain_buf_;      // TLS plaintext (partial DER / TPKT)
     std::vector<uint8_t> pending_cipher_; // ciphertext not yet consumed
+    // Plaintext the TLS backend consumed only partially (see SecurityLayer).
+    std::vector<uint8_t> pending_write_;
 };
 
 }  // namespace rtsc::security

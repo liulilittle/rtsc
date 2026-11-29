@@ -1,4 +1,4 @@
-﻿#include "rtsc/proto/mcs.h"
+#include "rtsc/proto/mcs.h"
 
 #include <algorithm>
 
@@ -377,6 +377,7 @@ Status McsSendData::parse(const uint8_t* data, size_t size, McsSendData& out) {
         return Status::InvalidType;
     }
     if ((octet & 0x03) != 0) return Status::InvalidField;
+    out.is_request = choice == mcs::kSendDataRequest;
 
     s = ReadUserId(r, out.initiator);
     if (s != Status::Ok) return s;
@@ -399,6 +400,22 @@ Status McsSendData::parse(const uint8_t* data, size_t size, McsSendData& out) {
     out.user_data.assign(r.cursor(), r.cursor() + len);
     if (!r.skip(len)) return Status::NeedMoreData;
     if (!r.empty()) return Status::InvalidLength;
+    return Status::Ok;
+}
+
+Status McsSendData::parse_request(const uint8_t* data, size_t size,
+                                  McsSendData& out) {
+    const Status s = parse(data, size, out);
+    if (s != Status::Ok) return s;
+    if (!out.is_request) return Status::InvalidType;
+    return Status::Ok;
+}
+
+Status McsSendData::parse_indication(const uint8_t* data, size_t size,
+                                     McsSendData& out) {
+    const Status s = parse(data, size, out);
+    if (s != Status::Ok) return s;
+    if (out.is_request) return Status::InvalidType;
     return Status::Ok;
 }
 

@@ -553,3 +553,30 @@ RTSC_TEST(rail_channel_ignores_foreign_chunk_without_first) {
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_rail_tests"); }
+
+// ---- 批615: RAIL orderLength must not wrap ---------------------------------
+//
+// RailPduHeader::orderLength is a u16 and BuildRailPdu (rail.cpp:110-118) is the
+// single exit for every RAIL encoder, yet it narrows
+// kSize + body.size() without a bound and then writes the whole body.
+// ReadRailPduHeader derives the body size from orderLength, so a wrap makes the
+// peer read a truncated order (or resynchronise inside it).
+RTSC_TEST(rail_execute_result_rejects_a_body_that_does_not_fit_order_length) {
+    RailExecuteResult result;
+    // Fixed part is flags(2)+execResult(2)+rawResult(4)+exeLen(2) = 10 bytes,
+    // so orderLength = 14 + exe_or_file.size() * 2. One character past
+    // (0xFFFF - 14) / 2 = 32760 overflow the u16 length.
+    result.exe_or_file.assign((0xFFFF - 14) / 2 + 1, u'A');
+    CHECK(result.build().empty());
+}
+
+RTSC_TEST(rail_execute_result_accepts_the_largest_body_that_fits) {
+    RailExecuteResult result;
+    result.exe_or_file.assign((0xFFFF - 14) / 2, u'A');
+    const std::vector<uint8_t> pdu = result.build();
+    CHECK(!pdu.empty());
+    // orderLength at bytes 2..3 must describe the whole frame.
+    const uint16_t order_length =
+        static_cast<uint16_t>(pdu[2] | (pdu[3] << 8));
+    CHECK_EQ(order_length, static_cast<uint16_t>(pdu.size()));
+}

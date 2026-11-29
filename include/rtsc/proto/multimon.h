@@ -50,6 +50,16 @@ struct MonitorDef {
     bool read(ByteReader& r);
 };
 
+// True when a server-provided layout can be represented by this client: at
+// most kMaxMonitors entries, every rectangle non-degenerate (right >= left and
+// bottom >= top), the union width/height within 1..65535 (the virtual desktop
+// surface is 16-bit), and the union area within the surface pixel budget. A
+// layout that fails this check must be ignored, never truncated: a truncated
+// union lets a monitor rectangle address outside the surface, and a union past
+// the budget is dropped later by GraphicsPipeline::set_monitor_layout, so the two
+// must agree.
+bool MonitorLayoutRepresentable(const std::vector<MonitorDef>& monitors);
+
 // Client Monitor Data (TS_UD_CS_MONITOR, GCC block 0xC005,
 // [MS-RDPBCGR] 2.2.1.3.6). An Extended Client Data Block: it MUST NOT be sent
 // unless the server advertised EXTENDED_CLIENT_DATA_SUPPORTED, which this

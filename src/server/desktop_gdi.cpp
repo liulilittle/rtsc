@@ -39,6 +39,15 @@
 
 namespace rtsc::server {
 
+void Dib32ToRgba(const uint8_t* src, uint8_t* dst, size_t pixel_count) {
+    for (size_t i = 0; i < pixel_count; ++i) {
+        dst[i * 4 + 0] = src[i * 4 + 2];
+        dst[i * 4 + 1] = src[i * 4 + 1];
+        dst[i * 4 + 2] = src[i * 4 + 0];
+        dst[i * 4 + 3] = 0xFF;
+    }
+}
+
 namespace {
 
 // The desktop rectangle this source captures, in virtual-screen coordinates.
@@ -145,8 +154,14 @@ bool ResolveCaptureRect(const MetricSource& metrics, int monitor_index,
     const int vy = metrics.SystemMetric(SM_YVIRTUALSCREEN);
     const int max_x = vx + metrics.SystemMetric(SM_CXVIRTUALSCREEN);
     const int max_y = vy + metrics.SystemMetric(SM_CYVIRTUALSCREEN);
-    if (rect.left < vx) rect.left = vx;
-    if (rect.top < vy) rect.top = vy;
+    // Clamping must SHRINK the rectangle, never move it. Raising the origin
+    // while leaving `w`/`h` at their old values keeps the pre-clamp extent
+    // measured from the new origin, so a request pushed off the left edge
+    // came back with its right edge past where it started: a negative --x
+    // offset captured pixels the caller never asked for (and, with --monitor,
+    // pixels outside the monitored display). Shrink before moving the origin.
+    if (rect.left < vx) { w -= vx - rect.left; rect.left = vx; }
+    if (rect.top < vy) { h -= vy - rect.top; rect.top = vy; }
     if (rect.left > max_x) rect.left = max_x;
     if (rect.top > max_y) rect.top = max_y;
     if (rect.left + w > max_x) w = max_x - rect.left;
@@ -322,13 +337,7 @@ class GdiDesktopSourceImpl : public DesktopSource {
         // because BI_RGB leaves it undefined (a zero alpha would render as
         // transparent in a 32bpp client).
         const uint8_t* src = static_cast<const uint8_t*>(bits);
-        const size_t count = static_cast<size_t>(width) * height;
-        for (size_t i = 0; i < count; ++i) {
-            rgba[i * 4 + 0] = src[i * 4 + 2];
-            rgba[i * 4 + 1] = src[i * 4 + 1];
-            rgba[i * 4 + 2] = src[i * 4 + 0];
-            rgba[i * 4 + 3] = 0xFF;
-        }
+        Dib32ToRgba(src, rgba.data(), static_cast<size_t>(width) * height);
 
         (void)::DeleteObject(bitmap);
         (void)::DeleteDC(memory);

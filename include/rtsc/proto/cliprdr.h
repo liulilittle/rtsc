@@ -35,6 +35,17 @@ enum class CliprdrMsgType : uint16_t {
 
 const char* to_string(CliprdrMsgType type);
 
+// The Temporary Directory PDU's wszTempDir field ([MS-RDPECLIP] 2.2.2.3) is a
+// fixed 520-byte block holding a NUL-terminated UTF-16LE path.
+constexpr size_t kTempDirectoryFieldSize = 520;
+
+// Parses a Temporary Directory body into its UTF-16 code units. Returns false
+// unless the body is an even-length string of at most kTempDirectoryFieldSize
+// bytes that contains a NUL terminator; a malformed field must not be recorded
+// as the peer's directory.
+bool ParseTempDirectoryBody(const uint8_t* data, size_t size,
+                            std::u16string& out);
+
 // CLIPRDR_HEADER.msgFlags.
 enum CliprdrMsgFlag : uint16_t {
     kClipResponseOk = 0x0001,

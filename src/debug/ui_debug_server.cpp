@@ -120,6 +120,13 @@ Request ParseRequest(const std::string& raw) {
             // A body larger than this is not a debug batch, it is a mistake.
             constexpr unsigned long long kMaxBody = 1u << 20;
             if (v > kMaxBody) return req;
+            // Two Content-Length headers that disagree describe two different
+            // bodies: keeping the last one would slice the request at a length
+            // the client never sent. gateway.cpp:176 rejects the same shape
+            // with InvalidField; here it is a malformed request.
+            if (have_length && static_cast<size_t>(v) != content_length) {
+                return req;
+            }
             content_length = static_cast<size_t>(v);
             have_length = true;
         }
@@ -187,7 +194,14 @@ bool ForEachCommand(const std::string& body, const std::function<void(const std:
                 }
             }
         }
-        if (depth != 0) return false;  // unbalanced: truncated command
+        // The object must be complete AND the array must continue (a closing
+        // ']' or another element). A body that ends right after the object's own
+        // '}' has an unterminated "commands" array; dispatching it would execute
+        // a half-written batch (the depth counter reached zero inside the object,
+        // so checking it here alone let the truncated body through).
+        if (depth != 0 || i + 1 >= body.size()) {
+            return false;  // unbalanced or truncated
+        }
     }
     return true;
 }

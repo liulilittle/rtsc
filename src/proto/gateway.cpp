@@ -289,9 +289,19 @@ Status HttpMessage::parse(const uint8_t* data, size_t size, HttpMessage& out,
     if (status.method.rfind("HTTP/", 0) != 0) return Status::InvalidType;
 
     // The status line carries the code and the reason phrase. Build into a local
-    // message so a failed parse never leaves stale headers behind.
+    // message so a failed parse never leaves stale headers behind. The code is
+    // exactly three digits ([RFC 7230] 3.1.2); std::atoi would read "20x" as 20
+    // and "abc" as 0 while still reporting Ok, so a malformed gateway reply
+    // could pass for a successful tunnel or map to a bogus HRESULT.
+    if (status.target.size() != 3 ||
+        !std::all_of(status.target.begin(), status.target.end(),
+                     [](char c) { return c >= '0' && c <= '9'; })) {
+        return Status::InvalidField;
+    }
     HttpMessage message;
-    message.status_code = std::atoi(status.target.c_str());
+    message.status_code = (status.target[0] - '0') * 100 +
+                          (status.target[1] - '0') * 10 +
+                          (status.target[2] - '0');
     message.reason = Trim(status.version);
 
     size_t offset = status_consumed;

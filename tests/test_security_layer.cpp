@@ -1034,6 +1034,48 @@ RTSC_TEST(connection_driver_records_save_session_info_after_active) {
     CHECK_EQ(graphics_calls, 0);
 }
 
+// batch458: Set Error Info ([MS-RDPBCGR] 2.2.5.1.1) must be routed to the session
+// machine after activation. Before this fix only Save Session Info was, so a
+// post-active error notification was forwarded to the graphics pipeline (which
+// rejected it) and has_error_info() stayed false -- the real disconnect reason
+// ("idle timeout", "logged off by an admin tool") was lost.
+RTSC_TEST(connection_driver_records_set_error_info_after_active) {
+    auto driver = MakeDriver();
+    CHECK(DriveToActive(driver));
+    CHECK(driver.session_active());
+    CHECK(!driver.has_error_info());
+
+    int graphics_calls = 0;
+    driver.SetSessionPduHandler(
+        [&](const std::vector<uint8_t>&) { ++graphics_calls; });
+
+    // errorInfo = 0x00000003 (ERRINFO_IDLE_TIMEOUT). Like Save Session Info it
+    // arrives on the I/O channel (1003 in this capture), not the static virtual
+    // channel id ServerIndication() uses. The Share Control Header pduSource is
+    // zero for a Set Error Info PDU ([MS-RDPBCGR] 2.2.5.1 MUST be set to zero).
+    const std::vector<uint8_t> payload = {0x03, 0x00, 0x00, 0x00};
+    rtsc::proto::ByteWriter ew;
+    ew.u16le(static_cast<uint16_t>(18 + payload.size()));
+    ew.u16le(0x0017);
+    ew.u16le(0x0000);  // pduSource MUST be zero ([MS-RDPBCGR] 2.2.5.1)
+    ew.u32le(0x000103EA);
+    ew.u8(0);
+    ew.u8(0x01);
+    ew.u16le(static_cast<uint16_t>(payload.size()));
+    ew.u8(static_cast<uint8_t>(rtsc::proto::ShareDataPduType::kSetErrorInfo));
+    ew.u8(0);
+    ew.u16le(0);
+    ew.bytes(payload.data(), payload.size());
+    const auto wire =
+        rtsc::proto::McsSendData::build_indication(0x03EA, 1003, ew.take());
+    const auto step = driver.OnData(wire.data(), wire.size());
+    CHECK(!step.failed);
+    CHECK(driver.has_error_info());
+    CHECK_EQ(driver.error_info(), static_cast<uint32_t>(0x00000003));
+    // An error notification is not graphics data.
+    CHECK_EQ(graphics_calls, 0);
+}
+
 RTSC_TEST(connection_driver_reconnects_after_reset) {
     auto driver = MakeDriver();
     CHECK(DriveToActive(driver));
@@ -1158,12 +1200,21 @@ RTSC_TEST(connection_driver_sends_application_and_channel_pdus_over_tls) {
     CHECK(driver.session_active());
     CHECK(driver.security_active());
 
-    // The input Fast-Path PDU is application data on the TLS stream: it is
-    // passed to the security layer unchanged (no MCS wrapper).
+    // The input Fast-Path PDU is application data on the I/O channel: both
+    // security models frame it in an MCS Send Data Request, and the peer reads
+    // sd.user_data. Sending it unframed made the server's McsSendData::parse
+    // fail and dropped every injected key/click (observed: client
+    // input_events_sent=1 while the server reported input_injected=0).
     const std::vector<uint8_t> input = {0x40, 0x00, 0x01, 0x1E};
     const auto input_wire = driver.SendApplicationPdu(input);
     CHECK(!input_wire.empty());
-    CHECK(input_wire == input);
+    rtsc::proto::McsSendData input_sd;
+    CHECK(rtsc::proto::McsSendData::parse(input_wire.data(),
+                                          input_wire.size(), input_sd) ==
+          rtsc::proto::Status::Ok);
+    CHECK_EQ(input_sd.channel_id,
+             static_cast<uint16_t>(driver.machine().state().io_channel_id));
+    CHECK(input_sd.user_data == input);
 
     // A static virtual channel message is framed in an MCS Send Data Request
     // on that channel id, then carried by the same TLS stream. The scripted
@@ -1204,4 +1255,46 @@ RTSC_TEST(security_layer_exposes_negotiated_tls_version) {
     // the backend value through unchanged, never a compiled-in constant.
     CHECK_EQ(after.tls_version, static_cast<uint16_t>(0x0304));
 }
+// batch795: the licensing state must be observable through the driver. It is
+// null before the machine exists (the connection never reached Client Info) and
+// non-null with a phase afterwards -- otherwise a session that never comes up
+// gives an operator nothing to distinguish "licensing refused" from "the server
+// is silent".
+RTSC_TEST(connection_driver_exposes_the_licensing_state) {
+    auto driver = MakeDriver();
+    CHECK(driver.licensing_state() == nullptr);
+    CHECK(DriveToActive(driver));
+    const rtsc::proto::LicenseState* ls = driver.licensing_state();
+    CHECK(ls != nullptr);
+    if (ls == nullptr) return;
+    CHECK(ls->phase == rtsc::proto::LicensePhase::kDone);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_security_tests"); }
+
+RTSC_TEST(security_layer_retries_partial_send_tail) {
+    // A TLS backend may report kOk with consumed < size (OpenSSL on
+    // WANT_READ/WANT_WRITE). The layer must not drop the tail: it is retried
+    // on the next Step().
+    std::string why;
+    auto layer = rtsc::security::SecurityLayer::Create(MakeConfig(), why);
+    CHECK(layer != nullptr);
+    if (!layer) return;
+    layer->SetTlsTransportForTest(std::make_unique<PartialSendTls>());
+
+    auto r = layer->Step(nullptr, 0);
+    CHECK(r.want == rtsc::security::Want::kWrite);
+    // TLS round 2 completes and emits CredSSP step 1. The scripted backend
+    // consumes only the first byte of that step; the tail must be retried.
+    const uint8_t server_hello[] = {0x16, 0x03, 0x03, 0x00, 0x01, 0x02};
+    r = layer->Step(server_hello, sizeof(server_hello));
+    CHECK(r.want == rtsc::security::Want::kWrite);
+    CHECK(!r.to_wire.empty());
+    const size_t first_write = r.to_wire.size();
+
+    // Next Step() (no new input) must flush the pending tail.
+    r = layer->Step(nullptr, 0);
+    CHECK(!layer->failed());
+    CHECK(r.want == rtsc::security::Want::kWrite);
+    CHECK(r.to_wire.size() > first_write);
+}

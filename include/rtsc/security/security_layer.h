@@ -129,6 +129,9 @@ class SecurityLayer {
     StepResult DriveEuar();
     // TLS-encrypt `plaintext` and wrap it in a write StepResult.
     StepResult EncryptAndWrite(const credssp::Bytes& plaintext);
+    // Retry the tail of a partially-consumed write. Exposed so the driver can
+    // flush it after the socket drains.
+    StepResult EncryptPendingWrite();
     // Latch a failure and return it.
     StepResult Fail(const std::string& reason);
 
@@ -147,6 +150,10 @@ class SecurityLayer {
 
     // EUAR accumulation buffer (exactly 4 bytes are needed).
     std::vector<uint8_t> euar_buf_;
+    // Plaintext the TLS backend consumed only partially. A backend may report
+    // kOk with consumed < size (OpenSSL on WANT_READ/WANT_WRITE); the remainder
+    // must be retried on the next Step() instead of being dropped.
+    std::vector<uint8_t> pending_write_;
 };
 
 }  // namespace rtsc::security

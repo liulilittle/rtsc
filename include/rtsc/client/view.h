@@ -25,11 +25,15 @@ struct ViewTransform {
     int y = 0;
     int width = 0;
     int height = 0;
+    // Requested zoom factor (fit == false). In fit mode the two axes scale
+    // independently, so no single factor describes the painted geometry; this
+    // field then holds the smaller of the two ratios. Exactness is judged on
+    // the integer sizes and on scale_x/scale_y, never on `scale`
+    // (docs/spec/scaling-evidence.md E5).
     double scale = 1.0;
-    // Actual per-axis ratios (width/src_w, height/src_h). `scale` is the
-    // requested zoom factor; when the destination size is rounded these can
-    // differ slightly, and exactness is judged on the integer sizes, not on
-    // `scale` (docs/spec/scaling-evidence.md E5).
+    // Actual per-axis ratios (width/src_w, height/src_h). In fit they are
+    // dst_w/src_w and dst_h/src_h; in zoom mode they differ from `zoom` only by
+    // the rounding of the integer destination size.
     double scale_x = 1.0;
     double scale_y = 1.0;
 };
@@ -42,8 +46,8 @@ struct ViewTransform {
 enum class Resample { kExact, kNearest, kArea };
 
 // Picks the rule for a transform. `sw`/`sh` are the source dimensions. A view
-// whose size matches the source is exact even when it is offset (letterbox):
-// the criterion is size equality, not a zero origin.
+// whose size matches the source is exact even when it is offset: the criterion
+// is size equality, not a zero origin.
 Resample ChooseResample(const ViewTransform& vt, int sw, int sh);
 
 // Clamps a zoom factor to the supported range (mstsc's 50% .. 500%).
@@ -65,10 +69,15 @@ inline int ZoomPresetIndex(double zoom) {
 // Computes the destination rectangle for a source image (src_w x src_h) inside
 // a dst_w x dst_h viewport.
 //
-//   fit == true : the source is scaled by the largest factor that keeps it
-//                 inside the viewport, preserving the aspect ratio (letterboxed
-//                 and centred). This is mstsc smart sizing.
-//   fit == false: the source is scaled by `zoom` (1.0 == 1:1), centred.
+//   fit == true : the source is stretched into the whole viewport with one
+//                 factor per axis, scale_x = dst_w/src_w and
+//                 scale_y = dst_h/src_h; the destination rectangle is the
+//                 viewport at (0,0). This is mstsc's smart sizing: StretchBlt's
+//                 target rectangle is the window client area, whose two axes
+//                 are independent (docs/spec/scaling-evidence.md E1), so the
+//                 aspect ratio is not preserved.
+//   fit == false: the source is scaled by `zoom` on both axes (1.0 == 1:1) and
+//                 the result is centred.
 ViewTransform ComputeViewTransform(int src_w, int src_h, int dst_w, int dst_h,
                                    double zoom, bool fit);
 
@@ -99,9 +108,10 @@ void ScaleSurfaceClipped(const ui::Surface& src, ui::Surface& dst,
                          int clip_x1, int clip_y1);
 
 // Maps a viewport point (vx, vy) back to the source image coordinate that
-// ScaleSurface sampled there. Points in a letterbox bar (outside the image) are
-// clamped to the image bounds. This is the inverse of the scale transform and
-// keeps the remote pointer aligned with the local pointer while zoomed/fitted.
+// ScaleSurface sampled there. Points outside the image (a zoomed view leaves
+// bars; fit fills the viewport exactly, so it never produces one) are clamped to
+// the image bounds. This is the inverse of the scale transform and keeps the
+// remote pointer aligned with the local pointer while zoomed/fitted.
 // The mapping uses the sampling phase of the renderer: a destination pixel d
 // covers the centre of its source footprint,
 //     sx = ((2 * (vx - vt.x) + 1) * src_w - 1) / (2 * vt.width)
@@ -149,11 +159,23 @@ double ZoomCommandZoom(uint8_t command);
 // Human-readable status for the window title / status line.
 std::string ZoomStatusText(const ZoomState& state);
 
+// The connection state rendered into the window title. A session that is
+// still handshaking shows "<host>:<port> - connecting", one that is live shows
+// the zoom status, and an ended session shows "disconnected".
+enum class WindowConnectionState : uint8_t {
+    kConnected,
+    kConnecting,
+    kDisconnected,
+};
+
 // Window title for a session: "<host>:<port> - <ZoomStatusText>". The port is
 // omitted when it is 0 (no explicit port); mstsc shows the endpoint in the
-// title bar so the user can tell multiple sessions apart.
+// title bar so the user can tell multiple sessions apart. The default state
+// keeps existing callers (in-session title refreshes) unchanged.
 std::string WindowTitleText(const std::string& host, uint16_t port,
-                            const ZoomState& state);
+                            const ZoomState& state,
+                            WindowConnectionState conn =
+                                WindowConnectionState::kConnected);
 
 // A bounded retry schedule for auto-reconnect ([MS-RDPBCGR] 1.3.1.5). mstsc
 // silently retries a dropped session; an unbounded loop would spin forever

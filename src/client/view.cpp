@@ -59,21 +59,51 @@ ViewTransform ComputeViewTransform(int src_w, int src_h, int dst_w, int dst_h,
     ViewTransform vt;
     if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return vt;
 
-    double scale;
+    // Fit stretches the source into the viewport with one factor per axis:
+    //   sx = dst_w / src_w, sy = dst_h / src_h.
+    // The reference is mstsc's StretchBlt, whose destination rectangle is the
+    // window client area and whose two axes are scaled independently
+    // (docs/spec/scaling-evidence.md E1). Zoom keeps a single factor on both
+    // axes, so it is the aspect-preserving mode; fit is not.
+    double scale_x;
+    double scale_y;
     if (fit) {
-        const double sx = static_cast<double>(dst_w) / static_cast<double>(src_w);
-        const double sy = static_cast<double>(dst_h) / static_cast<double>(src_h);
-        scale = (sx < sy) ? sx : sy;
+        scale_x = static_cast<double>(dst_w) / static_cast<double>(src_w);
+        scale_y = static_cast<double>(dst_h) / static_cast<double>(src_h);
     } else {
-        scale = zoom;
+        scale_x = zoom;
+        scale_y = zoom;
     }
-    if (!(scale > 0.0)) scale = 1.0;
+    if (!(scale_x > 0.0)) scale_x = 1.0;
+    if (!(scale_y > 0.0)) scale_y = 1.0;
 
-    vt.scale = scale;
-    vt.width = static_cast<int>(std::lround(src_w * scale));
-    vt.height = static_cast<int>(std::lround(src_h * scale));
+    vt.scale_x = scale_x;
+    vt.scale_y = scale_y;
+    if (fit) {
+        // The destination rectangle is the viewport itself, so no rounding
+        // happens: the size is set to dst_* directly rather than derived from a
+        // rounded product (which could be off by one).
+        vt.width = dst_w;
+        vt.height = dst_h;
+        vt.x = 0;
+        vt.y = 0;
+        // `scale` stays a single scalar for callers that read only it (the GUI
+        // status line and the scaled offscreen composite use scale_x/scale_y;
+        // this field is the uniform factor when fit is false). In fit it is the
+        // smaller of the two ratios: the factor that would fit the whole image
+        // inside the viewport without distortion, i.e. what the old letterbox
+        // rule used. It does not describe the painted geometry here.
+        vt.scale = (scale_x < scale_y) ? scale_x : scale_y;
+        return vt;
+    }
+
+    vt.scale = scale_x;
+    vt.width = static_cast<int>(std::lround(src_w * scale_x));
+    vt.height = static_cast<int>(std::lround(src_h * scale_y));
     if (vt.width < 1) vt.width = 1;
     if (vt.height < 1) vt.height = 1;
+    // Recompute the actual ratios: rounding can move them slightly off the
+    // requested zoom factor, and consumers judge exactness on the integer sizes.
     vt.scale_x = static_cast<double>(vt.width) / static_cast<double>(src_w);
     vt.scale_y = static_cast<double>(vt.height) / static_cast<double>(src_h);
 
@@ -88,8 +118,8 @@ Resample ChooseResample(const ViewTransform& vt, int sw, int sh) {
     if (sw <= 0 || sh <= 0 || vt.width <= 0 || vt.height <= 0) {
         return Resample::kExact;
     }
-    // Size equality, not a zero origin: a centred view with letterbox bars is
-    // still a 1:1 copy (docs/spec/scaling-evidence.md E5 / D-4).
+    // Size equality, not a zero origin: an offset view whose size matches the
+    // source is still a 1:1 copy (docs/spec/scaling-evidence.md E5 / D-4).
     if (vt.width == sw && vt.height == sh) return Resample::kExact;
     // Any shrinking axis takes the area average, even when the other axis is
     // growing or unchanged: averaging is what the reference does for a
@@ -292,7 +322,8 @@ std::string ZoomStatusText(const ZoomState& state) {
 }
 
 std::string WindowTitleText(const std::string& host, uint16_t port,
-                            const ZoomState& state) {
+                            const ZoomState& state,
+                            WindowConnectionState conn) {
     std::string title = host;
     if (port != 0) {
         char buf[16];
@@ -300,6 +331,14 @@ std::string WindowTitleText(const std::string& host, uint16_t port,
         title += buf;
     }
     title += " - ";
+    if (conn == WindowConnectionState::kConnecting) {
+        title += "连接中";
+        return title;
+    }
+    if (conn == WindowConnectionState::kDisconnected) {
+        title += "连接已断开";
+        return title;
+    }
     title += ZoomStatusText(state);
     return title;
 }

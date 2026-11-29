@@ -13,6 +13,13 @@ Status NscHeader::parse(const uint8_t* data, size_t size, NscHeader& out) {
     r.u8(out.color_loss_level);
     r.u8(out.chroma_subsampling_level);
     // 2 reserved bytes follow.
+    // Field ranges ([MS-RDPNSC] 2.2.2): colorLossLevel is 1..7 and
+    // chromaSubsamplingLevel is 0/1. The header is the single validation
+    // point; decoders may rely on these values.
+    if (out.color_loss_level < 1 || out.color_loss_level > 7) {
+        return Status::InvalidField;
+    }
+    if (out.chroma_subsampling_level > 1) return Status::InvalidField;
     return Status::Ok;
 }
 
@@ -77,8 +84,11 @@ uint8_t ClampByte(int v) {
     return static_cast<uint8_t>(v);
 }
 
-uint16_t RoundUp(uint16_t v, uint16_t align) {
-    return static_cast<uint16_t>((v + align - 1) / align * align);
+size_t RoundUp(size_t v, size_t align) {
+    // 65535 rounded up to 8 needs a wider type: uint16 would wrap 65536 to 0
+    // and turn the plane capacity into zero (the zero-plane memset then writes
+    // past the empty buffer).
+    return (v + align - 1) / align * align;
 }
 
 }  // namespace
@@ -92,14 +102,18 @@ Status NscDecodeBitmap(const uint8_t* data, size_t size, uint16_t width,
     NscHeader h;
     Status s = NscHeader::parse(data, size, h);
     if (s != Status::Ok) return s;
-    if (h.color_loss_level < 1 || h.color_loss_level > 7) {
+    // NscHeader::parse already rejected out-of-range color_loss_level and
+    // chroma_subsampling_level.
+    // Same decoder allocation bound as RLE/RDP6: reject before any plane is
+    // sized from the remote dimensions.
+    if (static_cast<uint64_t>(width) * height > kMaxBitmapPixels) {
         return Status::InvalidField;
     }
     const uint16_t cs = h.chroma_subsampling_level;
 
     // The luma plane stride is rounded up to 8 (and its height to 2).
-    const uint16_t rw = RoundUp(width, 8);
-    const uint16_t rh = RoundUp(height, 2);
+    const size_t rw = RoundUp(width, 8);
+    const size_t rh = RoundUp(height, 2);
 
     // Per-plane decoded sizes, in stream order Y, Co, Cg, A.
     size_t org[4];

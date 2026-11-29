@@ -46,14 +46,23 @@ add_library(rtsc_proto STATIC
     src/proto/rdpdr.cpp
     src/proto/smartcard.cpp
     src/proto/rdpsnd.cpp
-src/proto/rdp6.cpp
-src/proto/nsc.cpp
+    src/proto/rdp6.cpp
+    src/proto/nsc.cpp
+    src/proto/rfx.cpp
+    src/proto/rfx_rlgr.cpp
+    src/proto/rfx_dwt.cpp
+    src/proto/rfx_quant.cpp
+    src/proto/rfx_tile.cpp
+    src/proto/rfx_progressive.cpp
+    src/proto/rdpgfx.cpp
+    src/proto/h264.cpp
 src/proto/orders.cpp
 src/proto/rop.cpp
 src/proto/secondary.cpp
-src/proto/rail.cpp
-src/proto/gateway.cpp
-src/proto/bulk.cpp
+    src/proto/rail.cpp
+    src/proto/gateway.cpp
+    src/proto/bulk.cpp
+    src/proto/rdpei.cpp
 )
 target_include_directories(rtsc_proto PUBLIC include)
 # RDP 8.0 bulk decompressor header.
@@ -118,11 +127,13 @@ add_library(rtsc_smartcard STATIC
 target_include_directories(rtsc_smartcard PUBLIC include)
 target_link_libraries(rtsc_smartcard PUBLIC rtsc_proto rtsc_rdpdr)
 
-# waveOut audio backend (Windows only).
+# waveOut audio backend (Windows only). Also carries the WASAPI loopback capture
+# source: both are Win32-only system-audio backends behind platform-neutral
+# seams (AudioSink / AudioCaptureSource).
 if(WIN32)
-    add_library(rtsc_audio STATIC src/audio/audio_win32.cpp)
+    add_library(rtsc_audio STATIC src/audio/audio_win32.cpp src/audio/wasapi_loopback.cpp src/audio/wasapi_capture.cpp src/audio/wasapi_render.cpp)
     target_include_directories(rtsc_audio PUBLIC include)
-    target_link_libraries(rtsc_audio PUBLIC winmm)
+    target_link_libraries(rtsc_audio PUBLIC winmm ole32)
 endif()
 
 # Crash capture (minidump + symbolized text) shared by every executable.
@@ -138,10 +149,18 @@ else()
     target_sources(rtsc_crypto PRIVATE src/crypto/random_posix.cpp src/crypto/rsa_posix.cpp)
 endif()
 
-add_library(rtsc_util STATIC src/util/crash_guard.cpp)
+add_library(rtsc_util STATIC
+    src/util/crash_guard.cpp
+    src/util/timer_resolution.cpp)
 target_include_directories(rtsc_util PUBLIC include)
 if(MSVC)
     target_link_libraries(rtsc_util PUBLIC dbghelp)
+endif()
+if(WIN32)
+    # timeBeginPeriod/timeEndPeriod ([MSDN] Multimedia Timers). Without winmm the
+    # 2 ms read poll is quantized to the 15.6 ms system tick and forwarded input
+    # lags by a whole tick.
+    target_link_libraries(rtsc_util PUBLIC winmm)
 endif()
 
 # RDP connection file (.rdp) settings codec: text <-> RdpFileSettings.
@@ -268,15 +287,37 @@ add_executable(rtsc_display_control_tests tests/test_display_control.cpp)
 target_link_libraries(rtsc_display_control_tests PRIVATE rtsc_proto rtsc_util)
 target_include_directories(rtsc_display_control_tests PRIVATE tests)
 
+# drdynvc (dynamic virtual channel) handlers, both roles: the client transport
+# ([MS-RDPEDYC] 2.2 server-manager half as seen from a client) and the server
+# transport (the mirror: CAPS_REQ originator and CREATE_REQ issuer).
+add_library(rtsc_drdynvc STATIC
+    src/channel/drdynvc_client.cpp
+    src/channel/drdynvc_server.cpp
+    src/channel/rdpgfx_server.cpp)
+target_include_directories(rtsc_drdynvc PUBLIC include)
+target_link_libraries(rtsc_drdynvc PUBLIC rtsc_proto)
+
+add_executable(rtsc_drdynvc_server_tests tests/test_drdynvc_server.cpp)
+target_link_libraries(rtsc_drdynvc_server_tests
+                      PRIVATE rtsc_drdynvc rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_drdynvc_server_tests PRIVATE tests)
+
+add_executable(rtsc_rdpgfx_server_tests tests/test_rdpgfx_server.cpp)
+target_link_libraries(rtsc_rdpgfx_server_tests
+                      PRIVATE rtsc_drdynvc rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rdpgfx_server_tests PRIVATE tests)
+
 # URBDRC (RemoteFX USB redirection) channel handler. Platform neutral: it
 # forwards TS_URB requests to an injected rtsc::usb::UsbDevice; the WinUSB
 # backend is the platform implementation (see src/usb/usb_win32.cpp).
 add_library(rtsc_urbrdc STATIC
     src/channel/display_control_client.cpp
     src/channel/drdynvc_client.cpp
+    src/channel/rdpgfx_client.cpp
+    src/channel/rdpei_client.cpp
     src/channel/rdpusb_client.cpp)
 target_include_directories(rtsc_urbrdc PUBLIC include)
-target_link_libraries(rtsc_urbrdc PUBLIC rtsc_proto)
+target_link_libraries(rtsc_urbrdc PUBLIC rtsc_proto rtsc_wav_recorder)
 
 add_executable(rtsc_display_control_client_tests
                tests/test_display_control_client.cpp)
@@ -341,6 +382,18 @@ add_executable(rtsc_rdpsnd_tests tests/test_rdpsnd.cpp)
 target_link_libraries(rtsc_rdpsnd_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
 target_include_directories(rtsc_rdpsnd_tests PRIVATE tests)
 
+# [MS-RDPEAI] audio input redirection structure layer: version/formats/open/
+# open-reply/data/formatchange PDUs, the subset rule and the client-side
+# cbSizeFormatsPacket contract.
+add_executable(rtsc_rdpei_tests tests/test_rdpei.cpp)
+target_link_libraries(rtsc_rdpei_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rdpei_tests PRIVATE tests)
+
+# RDPEAI audio input client channel handler on the real drdynvc transport.
+add_executable(rtsc_rdpei_client_tests tests/test_rdpei_client.cpp)
+target_link_libraries(rtsc_rdpei_client_tests PRIVATE rtsc_urbrdc rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rdpei_client_tests PRIVATE tests)
+
 add_executable(rtsc_rdpsnd_client_tests tests/test_rdpsnd_client.cpp)
 target_link_libraries(rtsc_rdpsnd_client_tests PRIVATE rtsc_rdpsnd rtsc_proto rtsc_crypto rtsc_util)
 target_include_directories(rtsc_rdpsnd_client_tests PRIVATE tests)
@@ -352,10 +405,36 @@ add_executable(rtsc_rdpsnd_server_tests tests/test_rdpsnd_server.cpp)
 target_link_libraries(rtsc_rdpsnd_server_tests PRIVATE rtsc_rdpsnd rtsc_proto rtsc_crypto rtsc_util)
 target_include_directories(rtsc_rdpsnd_server_tests PRIVATE tests)
 
-# Server-side audio capture source seam and the sine test source.
+# Server-side audio capture source seam and the sine test source. The suite
+# also carries structural guards on the WASAPI loopback backend's platform
+# isolation, so it needs the source root.
 add_executable(rtsc_audio_source_tests tests/test_audio_source.cpp)
 target_link_libraries(rtsc_audio_source_tests PRIVATE rtsc_rdpsnd rtsc_proto rtsc_crypto rtsc_util)
 target_include_directories(rtsc_audio_source_tests PRIVATE tests)
+target_compile_definitions(rtsc_audio_source_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+
+add_executable(rtsc_wasapi_capture_tests tests/test_wasapi_capture.cpp)
+target_link_libraries(rtsc_wasapi_capture_tests PRIVATE rtsc_audio rtsc_proto rtsc_util)
+target_include_directories(rtsc_wasapi_capture_tests PRIVATE tests)
+
+add_executable(rtsc_wasapi_render_tests tests/test_wasapi_render.cpp)
+target_link_libraries(rtsc_wasapi_render_tests PRIVATE rtsc_audio rtsc_proto rtsc_util)
+target_include_directories(rtsc_wasapi_render_tests PRIVATE tests)
+
+# WAV recording sink for the redirected microphone capture: platform-neutral, so
+# it is built on every configuration (the Linux gate can compile it too).
+add_library(rtsc_wav_recorder STATIC src/audio/wav_recorder.cpp)
+target_include_directories(rtsc_wav_recorder PUBLIC include)
+target_link_libraries(rtsc_wav_recorder PUBLIC rtsc_proto)
+
+add_executable(rtsc_wav_recorder_tests tests/test_wav_recorder.cpp)
+target_link_libraries(rtsc_wav_recorder_tests PRIVATE rtsc_wav_recorder rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_wav_recorder_tests PRIVATE tests)
+
+add_executable(rtsc_sink_queue_tests tests/test_sink_queue.cpp)
+target_link_libraries(rtsc_sink_queue_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_sink_queue_tests PRIVATE tests)
 
 add_executable(rtsc_rdp6_tests tests/test_rdp6.cpp)
 target_link_libraries(rtsc_rdp6_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
@@ -370,6 +449,48 @@ add_test(NAME bulk COMMAND rtsc_bulk_tests)
 add_executable(rtsc_nsc_tests tests/test_nsc.cpp)
 target_link_libraries(rtsc_nsc_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
 target_include_directories(rtsc_nsc_tests PRIVATE tests)
+
+add_executable(rtsc_rfx_tests tests/test_rfx.cpp)
+target_link_libraries(rtsc_rfx_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rfx_tests PRIVATE tests)
+
+add_executable(rtsc_rfx_rlgr_tests tests/test_rfx_rlgr.cpp)
+target_link_libraries(rtsc_rfx_rlgr_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rfx_rlgr_tests PRIVATE tests)
+
+add_executable(rtsc_rfx_dwt_tests tests/test_rfx_dwt.cpp)
+target_link_libraries(rtsc_rfx_dwt_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rfx_dwt_tests PRIVATE tests)
+
+add_executable(rtsc_rfx_quant_tests tests/test_rfx_quant.cpp)
+target_link_libraries(rtsc_rfx_quant_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rfx_quant_tests PRIVATE tests)
+
+add_executable(rtsc_rfx_tile_tests tests/test_rfx_tile.cpp)
+target_link_libraries(rtsc_rfx_tile_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rfx_tile_tests PRIVATE tests)
+
+add_executable(rtsc_rfx_decode_tests tests/test_rfx_decode.cpp)
+target_link_libraries(rtsc_rfx_decode_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rfx_decode_tests PRIVATE tests)
+
+add_executable(rtsc_rfx_progressive_tests tests/test_rfx_progressive.cpp)
+target_link_libraries(rtsc_rfx_progressive_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rfx_progressive_tests PRIVATE tests)
+
+add_executable(rtsc_h264_tests tests/test_h264.cpp)
+target_link_libraries(rtsc_h264_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_h264_tests PRIVATE tests)
+add_test(NAME h264 COMMAND rtsc_h264_tests)
+
+add_executable(rtsc_rdpgfx_tests tests/test_rdpgfx.cpp)
+target_link_libraries(rtsc_rdpgfx_tests PRIVATE rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_rdpgfx_tests PRIVATE tests)
+
+add_executable(rtsc_rdpgfx_client_tests tests/test_rdpgfx_client.cpp)
+target_link_libraries(rtsc_rdpgfx_client_tests
+                      PRIVATE rtsc_urbrdc rtsc_proto rtsc_util)
+target_include_directories(rtsc_rdpgfx_client_tests PRIVATE tests)
 
 add_executable(rtsc_orders_tests tests/test_orders.cpp tests/test_order_engine.cpp tests/test_secondary.cpp)
 target_link_libraries(rtsc_orders_tests PRIVATE rtsc_proto rtsc_render rtsc_crypto rtsc_util rtsc_client)
@@ -393,6 +514,11 @@ endif()
 add_executable(rtsc_ui_tests tests/test_ui.cpp)
 target_link_libraries(rtsc_ui_tests PRIVATE rtsc_ui rtsc_util)
 target_include_directories(rtsc_ui_tests PRIVATE tests)
+# The dark-frame corner policy is a pure function declared in
+# src/ui/win32_frame_theme.h so this suite can test it without an HWND.
+if(WIN32)
+    target_include_directories(rtsc_ui_tests PRIVATE src/ui)
+endif()
 # The fullscreen-dispatch regression guard in test_ui.cpp reads the one
 # front-end file the suite cannot link (rtsc_gui is an executable running a
 # full network client). CMake reports CMAKE_CURRENT_SOURCE_DIR with forward
@@ -402,6 +528,22 @@ target_compile_definitions(rtsc_ui_tests PRIVATE
 
 add_executable(rtsc_ui_debug_tests tests/test_ui_debug.cpp)
 target_link_libraries(rtsc_ui_debug_tests PRIVATE rtsc_debug rtsc_util)
+
+# The Present hot path: RgbaToBgra (the per-frame conversion inside PresentRect)
+# behaviour + budget, and structural guards on PresentRect's dirty-row clip.
+add_executable(rtsc_present_path_tests tests/test_present_path.cpp)
+target_link_libraries(rtsc_present_path_tests PRIVATE rtsc_ui rtsc_util)
+target_include_directories(rtsc_present_path_tests PRIVATE tests)
+target_compile_definitions(rtsc_present_path_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+
+# The opt-in Direct2D presenter (RTSC_RENDER=d2d): the selection/clipping rules,
+# structural guards on the Win32 integration, and a real-window pixel check.
+add_executable(rtsc_d2d_render_path_tests tests/test_d2d_render_path.cpp)
+target_link_libraries(rtsc_d2d_render_path_tests PRIVATE rtsc_ui rtsc_util)
+target_include_directories(rtsc_d2d_render_path_tests PRIVATE tests src/ui)
+target_compile_definitions(rtsc_d2d_render_path_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 target_include_directories(rtsc_ui_debug_tests PRIVATE tests)
 
 add_executable(rtsc_gui_debug_tests tests/test_gui_debug_host.cpp)
@@ -413,16 +555,101 @@ add_executable(rtsc_mstsc_args_tests
 target_link_libraries(rtsc_mstsc_args_tests PRIVATE rtsc_util)
 target_include_directories(rtsc_mstsc_args_tests PRIVATE tests tools/rtsc_gui)
 
+# Connection dialog: the pure tab/validation/state-machine layer (linkable on
+# CI) plus structural guards for the Win32 dark-glass front-end, which lives in
+# the rtsc_gui executable and cannot be linked here.
+add_executable(rtsc_connection_dialog_tests
+               tests/test_connection_dialog.cpp
+               tools/rtsc_gui/connect_dialog_model.cpp
+               tools/rtsc_gui/mstsc_args.cpp)
+target_link_libraries(rtsc_connection_dialog_tests PRIVATE rtsc_util rtsc_ui)
+target_include_directories(rtsc_connection_dialog_tests PRIVATE tests tools/rtsc_gui)
+target_compile_definitions(rtsc_connection_dialog_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+add_test(NAME connection_dialog COMMAND rtsc_connection_dialog_tests)
+
+# CLI argument parsers moved out of main.cpp (an executable the suite cannot
+# link) into cli_args.{h,cpp} so the value parsers are directly testable.
+add_executable(rtsc_cli_args_tests
+               tests/test_cli_args.cpp tools/rtsc_gui/cli_args.cpp)
+target_link_libraries(rtsc_cli_args_tests PRIVATE rtsc_util)
+target_include_directories(rtsc_cli_args_tests PRIVATE tests tools/rtsc_gui)
+add_test(NAME cli_args COMMAND rtsc_cli_args_tests)
+
+# RTSC_REDIRECT_USB whitelist semantics (fail-closed parsing) moved out of
+# main.cpp into usb_spec.{h,cpp} so the matching rules are directly testable.
+add_executable(rtsc_usb_spec_tests
+               tests/test_usb_spec.cpp tools/rtsc_gui/usb_spec.cpp)
+target_link_libraries(rtsc_usb_spec_tests PRIVATE rtsc_util)
+target_include_directories(rtsc_usb_spec_tests PRIVATE tests tools/rtsc_gui)
+add_test(NAME usb_spec COMMAND rtsc_usb_spec_tests)
+
 # Screenshot naming and BMP save: the platform-neutral helper the GUI uses.
 add_executable(rtsc_screenshot_tests
-               tests/test_screenshot_save.cpp tools/rtsc_gui/screenshot_save.cpp)
+               tests/test_screenshot_save.cpp                tools/rtsc_gui/screenshot_save.cpp
+               tools/rtsc_gui/file_trace.cpp)
 target_link_libraries(rtsc_screenshot_tests PRIVATE rtsc_ui rtsc_debug rtsc_util)
 target_include_directories(rtsc_screenshot_tests PRIVATE tests tools/rtsc_gui)
 add_test(NAME screenshot COMMAND rtsc_screenshot_tests)
 
+# GUI diagnostic evidence-file ownership (RTSC_PDU_REJECT_TRACE / RTSC_DVC_TRACE).
+add_executable(rtsc_file_trace_tests
+               tests/test_file_trace.cpp tools/rtsc_gui/file_trace.cpp)
+target_link_libraries(rtsc_file_trace_tests PRIVATE rtsc_util)
+target_include_directories(rtsc_file_trace_tests PRIVATE tests tools/rtsc_gui)
+add_test(NAME file_trace COMMAND rtsc_file_trace_tests)
+
+# Process-wide timer resolution: the GUI raises it to 1 ms so the read poll's
+# timeout is not quantized to the 15.6 ms Windows tick (forwarded input lag).
+add_executable(rtsc_timer_resolution_tests tests/test_timer_resolution.cpp)
+target_link_libraries(rtsc_timer_resolution_tests PRIVATE rtsc_util)
+target_include_directories(rtsc_timer_resolution_tests PRIVATE tests)
+target_compile_definitions(rtsc_timer_resolution_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+add_test(NAME timer_resolution COMMAND rtsc_timer_resolution_tests)
+
+# GUI diagnostic-line formatters: pure text assembly for the operator-visible
+# rdpgfx / clipboard-reject lines, extracted so the suite can link them (the
+# printf sites themselves live in the rtsc_gui executable).
+add_executable(rtsc_diag_format_tests
+               tests/test_diag_format.cpp tools/rtsc_gui/diag_format.cpp)
+target_link_libraries(rtsc_diag_format_tests PRIVATE rtsc_util rtsc_gateway rtsc_client rtsc_security rtsc_proto rtsc_ui)
+target_include_directories(rtsc_diag_format_tests PRIVATE src/net)
+target_include_directories(rtsc_diag_format_tests PRIVATE tests tools/rtsc_gui)
+target_compile_definitions(rtsc_diag_format_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+add_test(NAME diag_format COMMAND rtsc_diag_format_tests)
+
+# USB hot-plug reconciliation: pure diff between the physical snapshot and
+# the announced instance ids, extracted so the suite can link it (the call
+# site lives in the rtsc_gui executable; the gate/device callbacks stay in
+# main.cpp).
+add_executable(rtsc_usb_reconcile_tests
+               tests/test_usb_reconcile.cpp tools/rtsc_gui/usb_reconcile.cpp)
+target_link_libraries(rtsc_usb_reconcile_tests PRIVATE rtsc_util)
+target_include_directories(rtsc_usb_reconcile_tests PRIVATE tests tools/rtsc_gui)
+target_compile_options(rtsc_usb_reconcile_tests PRIVATE /W4 /WX)
+add_test(NAME usb_reconcile COMMAND rtsc_usb_reconcile_tests)
+
+# Server-side per-session diagnostic formatting (batch545): the text for one
+# live RdpSession's cliprdr/rdpdr/rdpsnd counters, extracted so the suite can
+# link it (the print site lives in the rtsc_server executable).
+add_executable(rtsc_server_diag_format_tests
+tests/test_server_diag_format.cpp tools/rtsc_server/diag_format.cpp
+src/server/session_diag.cpp)
+target_link_libraries(rtsc_server_diag_format_tests PRIVATE
+                      rtsc_util rtsc_cliprdr rtsc_rdpdr rtsc_rdpsnd rtsc_drdynvc)
+target_include_directories(rtsc_server_diag_format_tests PRIVATE tests tools/rtsc_server)
+add_test(NAME server_diag_format COMMAND rtsc_server_diag_format_tests)
+
 add_executable(rtsc_graphics_tests tests/test_graphics.cpp)
 target_link_libraries(rtsc_graphics_tests PRIVATE rtsc_client rtsc_proto rtsc_ui rtsc_util)
-target_include_directories(rtsc_graphics_tests PRIVATE tests)
+target_include_directories(rtsc_graphics_tests PRIVATE tests src/client)
+
+add_executable(rtsc_rdpgfx_pipeline_tests tests/test_rdpgfx_pipeline.cpp)
+target_link_libraries(rtsc_rdpgfx_pipeline_tests
+                      PRIVATE rtsc_client rtsc_urbrdc rtsc_proto rtsc_ui rtsc_util)
+target_include_directories(rtsc_rdpgfx_pipeline_tests PRIVATE tests)
 
 add_executable(rtsc_view_tests tests/test_view.cpp)
 target_link_libraries(rtsc_view_tests PRIVATE rtsc_client rtsc_proto rtsc_ui rtsc_util)
@@ -590,11 +817,26 @@ else()
     target_sources(rtsc_gateway PRIVATE src/net/udp_posix.cpp)
 endif()
 
-add_library(rtsc_client STATIC src/client/graphics.cpp src/client/client.cpp src/client/view.cpp src/client/resample.cpp src/client/session_info.cpp)
+# Network phase: P2P (批779) and server relay (批780) live in separate
+# source/header directories so the two implementation agents never touch the
+# same file. Each is its own static library with its own test executable.
+add_library(rtsc_p2p STATIC src/net/p2p/p2p.cpp src/net/p2p/stun_discovery.cpp src/net/p2p/signaling.cpp src/net/p2p/hole_punch.cpp src/net/p2p/punch_turn.cpp)
+target_include_directories(rtsc_p2p PUBLIC include)
+target_link_libraries(rtsc_p2p PUBLIC rtsc_net rtsc_proto rtsc_util rtsc_gateway)
+if(WIN32)
+    target_link_libraries(rtsc_p2p PUBLIC ws2_32)
+endif()
+
+add_library(rtsc_relay STATIC src/net/relay/relay_placeholder.cpp src/net/relay/relay.cpp src/net/relay/relay_server.cpp src/net/relay/relay_client.cpp)
+target_include_directories(rtsc_relay PUBLIC include)
+target_link_libraries(rtsc_relay PUBLIC rtsc_net rtsc_proto rtsc_util rtsc_server)
+
+add_library(rtsc_client STATIC
+    src/client/graphics.cpp src/client/client.cpp src/client/view.cpp src/client/resample.cpp src/client/session_info.cpp)
 target_include_directories(rtsc_client PUBLIC include)
 # view.cpp includes "resample.h" from its own directory.
 target_include_directories(rtsc_client PRIVATE src/client)
-target_link_libraries(rtsc_client PUBLIC rtsc_proto rtsc_render rtsc_ui rtsc_security rtsc_net rtsc_rail)
+target_link_libraries(rtsc_client PUBLIC rtsc_proto rtsc_render rtsc_ui rtsc_security rtsc_net rtsc_rail rtsc_urbrdc)
 # RtlGetVersion (the connection-information dialog's local-OS field) lives in
 # ntdll.dll. GetVersionExW is the alternative but is deprecated and trips C4996,
 # which is fatal under /WX.
@@ -608,9 +850,9 @@ target_link_libraries(rtsc_security_tests PRIVATE rtsc_client)
 add_library(rtsc_ui STATIC src/ui/surface.cpp src/ui/window.cpp src/ui/connection_bar.cpp)
 target_include_directories(rtsc_ui PUBLIC include)
 if(WIN32)
-    target_sources(rtsc_ui PRIVATE src/ui/window_win32.cpp)
+    target_sources(rtsc_ui PRIVATE src/ui/window_win32.cpp src/ui/window_win32_d2d.cpp src/ui/display_enum_win32.cpp)
     target_include_directories(rtsc_ui PRIVATE src/ui)
-    target_link_libraries(rtsc_ui PUBLIC user32 gdi32)
+    target_link_libraries(rtsc_ui PUBLIC user32 gdi32 d2d1 dwmapi rtsc_cliprdr)
 else()
     # X11 backend. Off by default (a REQUIRED find_package would break configure
     # on hosts without libX11).
@@ -679,15 +921,26 @@ target_link_libraries(rtsc_connect PRIVATE rtsc_security rtsc_net rtsc_proto rts
 # redirection path are all Win32.
 if(WIN32)
 add_executable(rtsc_gui tools/rtsc_gui/main.cpp
+               tools/rtsc_gui/cli_args.cpp
+               tools/rtsc_gui/usb_spec.cpp
                tools/rtsc_gui/mstsc_args.cpp
                tools/rtsc_gui/screenshot_save.cpp
+               tools/rtsc_gui/file_trace.cpp
+               tools/rtsc_gui/usb_reconcile.cpp
+               tools/rtsc_gui/diag_format.cpp
                tools/rtsc_gui/connection_info_dialog_win32.cpp
+               tools/rtsc_gui/connect_dialog_model.cpp
+               tools/rtsc_gui/connect_dialog_win32.cpp
                tools/rtsc_gui/help_dialog_win32.cpp)
-target_link_libraries(rtsc_gui PRIVATE rtsc_client rtsc_ui rtsc_security rtsc_net rtsc_gateway rtsc_proto rtsc_util rtsc_debug rtsc_config)
+target_link_libraries(rtsc_gui PRIVATE rtsc_client rtsc_ui rtsc_security rtsc_net rtsc_gateway rtsc_relay rtsc_proto rtsc_util rtsc_debug rtsc_config)
 target_link_libraries(rtsc_gui PRIVATE rtsc_rdpsnd rtsc_cliprdr rtsc_rdpdr rtsc_urbrdc rtsc_smartcard)
+# Dark connection dialog: DWM glass attributes plus the dark-mode control
+# theming call (SetWindowTheme).
+target_link_libraries(rtsc_gui PRIVATE dwmapi uxtheme)
 if(WIN32)
     target_link_libraries(rtsc_gui PRIVATE rtsc_audio rtsc_usb_win32)
 endif()
+target_link_libraries(rtsc_gui PRIVATE rtsc_wav_recorder)
 endif()
 
 # Crash-guard self test. Not registered with ctest: it intentionally terminates
@@ -701,6 +954,7 @@ target_link_libraries(rtsc_crashtest PRIVATE rtsc_util)
 # so the server degrades to "no encryption" rather than a broken key.
 add_library(rtsc_server STATIC
     src/server/server.cpp
+    src/server/session_diag.cpp
     src/server/rsa_posix_stub.cpp
     src/crypto/rsa_server.cpp)
 target_include_directories(rtsc_server PUBLIC include)
@@ -711,18 +965,19 @@ target_include_directories(rtsc_server PUBLIC include)
 # library above has no such code: the macro is never defined for it.
 add_library(rtsc_server_testing STATIC
     src/server/server.cpp
+    src/server/session_diag.cpp
     src/server/rsa_posix_stub.cpp
     src/crypto/rsa_server.cpp)
 target_include_directories(rtsc_server_testing PUBLIC include)
 target_compile_definitions(rtsc_server_testing PRIVATE RTSC_SERVER_TESTING)
-target_link_libraries(rtsc_server_testing PUBLIC rtsc_proto rtsc_crypto rtsc_net rtsc_security rtsc_cliprdr rtsc_rdpdr rtsc_rdpsnd)
+target_link_libraries(rtsc_server_testing PUBLIC rtsc_proto rtsc_crypto rtsc_net rtsc_security rtsc_cliprdr rtsc_rdpdr rtsc_rdpsnd rtsc_drdynvc)
 # The server's cliprdr static virtual channel runs the CliprdrServer handler
 # (src/channel/cliprdr_server.cpp, built into rtsc_cliprdr); the rdpdr static
 # virtual channel runs the RdpdrServer minimum handshake (built into
 # rtsc_rdpdr); the rdpsnd static virtual channel runs the RdpsndServer audio
 # handler fed by the ServerConfig audio_source_factory seam (built into
 # rtsc_rdpsnd).
-target_link_libraries(rtsc_server PUBLIC rtsc_proto rtsc_crypto rtsc_net rtsc_security rtsc_cliprdr rtsc_rdpdr rtsc_rdpsnd)
+target_link_libraries(rtsc_server PUBLIC rtsc_proto rtsc_crypto rtsc_net rtsc_security rtsc_cliprdr rtsc_rdpdr rtsc_rdpsnd rtsc_drdynvc)
 
 add_executable(rtsc_server_tests tests/test_server.cpp)
 # The suite links the RTSC_SERVER_TESTING build so Stop()'s two teardown-only
@@ -834,11 +1089,13 @@ endif()
 # tests drive, configured from the command line and served to a real client
 # (mstsc). The GDI desktop capture is Windows-only; other platforms fall back to
 # the synthetic test pattern inside the tool.
-add_executable(rtsc_server_host tools/rtsc_server/main.cpp)
+add_executable(rtsc_server_host
+               tools/rtsc_server/main.cpp tools/rtsc_server/diag_format.cpp)
 target_link_libraries(rtsc_server_host PRIVATE
                       rtsc_server rtsc_util rtsc_rdpsnd rtsc_server_desktop_input)
+target_include_directories(rtsc_server_host PRIVATE tools/rtsc_server)
 if(WIN32)
-    target_link_libraries(rtsc_server_host PRIVATE rtsc_server_desktop_gdi)
+    target_link_libraries(rtsc_server_host PRIVATE rtsc_server_desktop_gdi rtsc_audio)
 endif()
 
 # RAIL ([MS-RDPERP]) wire structures and virtual channel.
@@ -862,6 +1119,55 @@ target_link_libraries(rtsc_gateway_tests PRIVATE
                       rtsc_gateway rtsc_client rtsc_server rtsc_proto
                       rtsc_crypto rtsc_util)
 target_include_directories(rtsc_gateway_tests PRIVATE tests)
+
+add_executable(rtsc_relay_tests tests/test_relay.cpp)
+target_link_libraries(rtsc_relay_tests PRIVATE rtsc_relay rtsc_util)
+target_include_directories(rtsc_relay_tests PRIVATE tests)
+
+# 批782: standalone relay server executable. Parses a CONNECT frame naming the
+# remote host:port and pumps bytes between the client and the target.
+add_executable(rtsc_relay_server tools/rtsc_relay_server/main.cpp)
+target_link_libraries(rtsc_relay_server PRIVATE rtsc_relay rtsc_net rtsc_util)
+target_include_directories(rtsc_relay_server PRIVATE include)
+
+add_executable(rtsc_relay_server_tests tests/test_relay_server.cpp)
+target_link_libraries(rtsc_relay_server_tests PRIVATE rtsc_relay rtsc_util)
+target_include_directories(rtsc_relay_server_tests PRIVATE tests)
+
+# 批785: 多会话并发 + 鉴权 (offline, injectable seams).
+add_executable(rtsc_relay_server_multi_tests tests/test_relay_server_multi.cpp)
+target_link_libraries(rtsc_relay_server_multi_tests PRIVATE rtsc_relay rtsc_util)
+target_include_directories(rtsc_relay_server_multi_tests PRIVATE tests)
+add_test(NAME relay_server_multi COMMAND rtsc_relay_server_multi_tests)
+
+# 批783: client-side relay handshake (send CONNECT, then raw byte stream).
+add_executable(rtsc_relay_client_tests tests/test_relay_client.cpp)
+target_link_libraries(rtsc_relay_client_tests PRIVATE rtsc_relay rtsc_util)
+target_include_directories(rtsc_relay_client_tests PRIVATE tests)
+
+add_executable(rtsc_p2p_tests tests/test_p2p.cpp)
+target_link_libraries(rtsc_p2p_tests PRIVATE rtsc_p2p rtsc_util)
+target_include_directories(rtsc_p2p_tests PRIVATE tests)
+
+# 批784: P2P signaling + hole punch (offline, injectable seams; live STUN needs
+# internet and is intentionally NOT in default ctest).
+add_executable(rtsc_p2p_signaling_tests tests/test_p2p_signaling.cpp)
+target_link_libraries(rtsc_p2p_signaling_tests PRIVATE rtsc_p2p rtsc_util)
+target_include_directories(rtsc_p2p_signaling_tests PRIVATE tests)
+add_test(NAME p2p_signaling COMMAND rtsc_p2p_signaling_tests)
+
+# 批786: P2P two-end punch + TURN relay fallback (offline, injectable seams).
+add_executable(rtsc_p2p_punch_turn_tests tests/test_p2p_punch_turn.cpp)
+target_link_libraries(rtsc_p2p_punch_turn_tests PRIVATE rtsc_p2p rtsc_util)
+target_include_directories(rtsc_p2p_punch_turn_tests PRIVATE tests)
+add_test(NAME p2p_punch_turn COMMAND rtsc_p2p_punch_turn_tests)
+
+# 批781: real public STUN client. The live probe needs internet access, so this
+# executable is intentionally not registered with add_test (default ctest stays
+# offline). Set RTSC_STUN_LIVE=1 to run the real UDP probe explicitly.
+add_executable(rtsc_stun_live_tests tests/test_stun_live.cpp)
+target_link_libraries(rtsc_stun_live_tests PRIVATE rtsc_p2p rtsc_util)
+target_include_directories(rtsc_stun_live_tests PRIVATE tests)
 
 enable_testing()
 add_test(NAME proto COMMAND rtsc_tests)
@@ -902,18 +1208,38 @@ add_test(NAME rdpdr_server COMMAND rtsc_rdpdr_server_tests)
 add_test(NAME rdpdr_server_io COMMAND rtsc_rdpdr_server_io_tests)
 add_test(NAME drive_enum COMMAND rtsc_drive_enum_tests)
 add_test(NAME rdpsnd COMMAND rtsc_rdpsnd_tests)
+add_test(NAME rdpei COMMAND rtsc_rdpei_tests)
+add_test(NAME rdpei_client COMMAND rtsc_rdpei_client_tests)
 add_test(NAME rdpsnd_client COMMAND rtsc_rdpsnd_client_tests)
 add_test(NAME rdpsnd_server COMMAND rtsc_rdpsnd_server_tests)
 add_test(NAME audio_source COMMAND rtsc_audio_source_tests)
+add_test(NAME wasapi_capture COMMAND rtsc_wasapi_capture_tests)
+add_test(NAME wasapi_render COMMAND rtsc_wasapi_render_tests)
+add_test(NAME wav_recorder COMMAND rtsc_wav_recorder_tests)
+add_test(NAME sink_queue COMMAND rtsc_sink_queue_tests)
 add_test(NAME rdp6 COMMAND rtsc_rdp6_tests)
 add_test(NAME nsc COMMAND rtsc_nsc_tests)
+add_test(NAME rfx COMMAND rtsc_rfx_tests)
+add_test(NAME rfx_rlgr COMMAND rtsc_rfx_rlgr_tests)
+add_test(NAME rfx_dwt COMMAND rtsc_rfx_dwt_tests)
+add_test(NAME rfx_quant COMMAND rtsc_rfx_quant_tests)
+add_test(NAME rfx_tile COMMAND rtsc_rfx_tile_tests)
+add_test(NAME rfx_decode COMMAND rtsc_rfx_decode_tests)
+add_test(NAME rfx_progressive COMMAND rtsc_rfx_progressive_tests)
+add_test(NAME rdpgfx COMMAND rtsc_rdpgfx_tests)
+add_test(NAME rdpgfx_client COMMAND rtsc_rdpgfx_client_tests)
+add_test(NAME drdynvc_server COMMAND rtsc_drdynvc_server_tests)
+add_test(NAME rdpgfx_server COMMAND rtsc_rdpgfx_server_tests)
 add_test(NAME orders COMMAND rtsc_orders_tests)
 add_test(NAME rop COMMAND rtsc_rop_tests)
 add_test(NAME ui COMMAND rtsc_ui_tests)
+add_test(NAME present_path COMMAND rtsc_present_path_tests)
+add_test(NAME d2d_render_path COMMAND rtsc_d2d_render_path_tests)
 add_test(NAME ui_debug COMMAND rtsc_ui_debug_tests)
 add_test(NAME gui_debug COMMAND rtsc_gui_debug_tests)
 add_test(NAME mstsc_args COMMAND rtsc_mstsc_args_tests)
 add_test(NAME graphics COMMAND rtsc_graphics_tests)
+add_test(NAME rdpgfx_pipeline COMMAND rtsc_rdpgfx_pipeline_tests)
 add_test(NAME view COMMAND rtsc_view_tests)
 add_test(NAME session_info COMMAND rtsc_session_info_tests)
 add_test(NAME client COMMAND rtsc_client_tests)
@@ -930,8 +1256,19 @@ add_test(NAME credssp_sm COMMAND rtsc_credssp_sm_tests)
 add_test(NAME server COMMAND rtsc_server_tests)
 add_test(NAME server_multisession COMMAND rtsc_server_multisession_tests)
 add_test(NAME server_cliprdr_e2e COMMAND rtsc_server_cliprdr_e2e_tests)
-add_test(NAME server_rdpdr_e2e COMMAND rtsc_server_rdpdr_e2e_tests)
-add_test(NAME server_rdpsnd_e2e COMMAND rtsc_server_rdpsnd_e2e_tests)
+    add_test(NAME server_rdpdr_e2e COMMAND rtsc_server_rdpdr_e2e_tests)
+    add_test(NAME server_rdpsnd_e2e COMMAND rtsc_server_rdpsnd_e2e_tests)
+
+# Server-side RDPGFX over real loopback sockets: the in-tree RdpServer streams
+# frames through the Graphics dynamic channel and the project's own RdpGfxClient
+# renders them, asserting the whole chain (DVC caps exchange -> CREATE_RSP ->
+# CAPS_CONFIRM -> START/WIRE/END_FRAME) plus zero static-channel framing errors.
+add_executable(rtsc_server_rdpgfx_e2e_tests tests/test_server_rdpgfx_e2e.cpp)
+target_link_libraries(rtsc_server_rdpgfx_e2e_tests PRIVATE
+                      rtsc_client rtsc_server rtsc_drdynvc rtsc_urbrdc
+                      rtsc_proto rtsc_crypto rtsc_util)
+target_include_directories(rtsc_server_rdpgfx_e2e_tests PRIVATE tests)
+add_test(NAME server_rdpgfx_e2e COMMAND rtsc_server_rdpgfx_e2e_tests)
 
 # rtsc_server_host owns its own main(), so it is driven as a process. These
 # cases cover the start-up safety gate (desktop input injection must not be
@@ -951,8 +1288,17 @@ endif()
 add_test(NAME rail COMMAND rtsc_rail_tests)
 add_test(NAME rail_client COMMAND rtsc_rail_client_tests)
 add_test(NAME gateway COMMAND rtsc_gateway_tests)
+add_test(NAME relay COMMAND rtsc_relay_tests)
+add_test(NAME relay_server COMMAND rtsc_relay_server_tests)
+add_test(NAME relay_client COMMAND rtsc_relay_client_tests)
+add_test(NAME p2p COMMAND rtsc_p2p_tests)
 
 if(MSVC)
+    target_compile_options(rtsc_relay_server PRIVATE /W4 /WX)
+    target_compile_options(rtsc_relay_server_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_relay_client_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_p2p_signaling_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_p2p_punch_turn_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_ber_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_mcs_tests PRIVATE /W4 /WX)
@@ -995,9 +1341,14 @@ if(MSVC)
     target_compile_options(rtsc_drive_enum_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_rdpdr PRIVATE /W4 /WX)
     target_compile_options(rtsc_rdpsnd_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_rdpei_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_rdpei_client_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_rdpsnd_client_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_rdpsnd_server_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_audio_source_tests PRIVATE /W4 /WX)
+target_compile_options(rtsc_wasapi_capture_tests PRIVATE /W4 /WX)
+target_compile_options(rtsc_wasapi_render_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_sink_queue_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_cliprdr PRIVATE /W4 /WX)
     if(WIN32)
         target_compile_options(rtsc_audio PRIVATE /W4 /WX)
@@ -1009,8 +1360,14 @@ if(MSVC)
     target_compile_options(rtsc_rop_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_render PRIVATE /W4 /WX)
     target_compile_options(rtsc_ui_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_connection_dialog_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_screenshot_tests PRIVATE /W4 /WX)
+target_compile_options(rtsc_diag_format_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_graphics_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_rdpgfx_pipeline_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_drdynvc PRIVATE /W4 /WX)
+    target_compile_options(rtsc_drdynvc_server_tests PRIVATE /W4 /WX)
+    target_compile_options(rtsc_rdpgfx_server_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_view_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_session_info_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_client_tests PRIVATE /W4 /WX)
@@ -1035,7 +1392,8 @@ if(MSVC)
     target_compile_options(rtsc_server_multisession_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_server_cliprdr_e2e_tests PRIVATE /W4 /WX)
     target_compile_options(rtsc_server_rdpdr_e2e_tests PRIVATE /W4 /WX)
-    target_compile_options(rtsc_server_rdpsnd_e2e_tests PRIVATE /W4 /WX)
+        target_compile_options(rtsc_server_rdpsnd_e2e_tests PRIVATE /W4 /WX)
+        target_compile_options(rtsc_server_rdpgfx_e2e_tests PRIVATE /W4 /WX)
     if(WIN32)
         target_compile_options(rtsc_server_desktop_gdi PRIVATE /W4 /WX)
         target_compile_options(rtsc_desktop_gdi_tests PRIVATE /W4 /WX)

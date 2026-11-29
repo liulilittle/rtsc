@@ -95,10 +95,13 @@ uint16_t ExpectedCapabilityLength(uint16_t raw) {
         case CapabilityType::kBitmapCacheHostSupport: return 8;
         case CapabilityType::kBitmapCacheRev2: return 40;  // fixed layout
         case CapabilityType::kVirtualChannel: return 8;   // 8 or 12
-        case CapabilityType::kDrawNineGridCache: return 16;
-        case CapabilityType::kDrawGdiPlus: return 16;
+        case CapabilityType::kDrawNineGridCache: return 12;
+        // TS_DRAW_GDIPLUS_CAPABILITYSET: header(4) + 3 x u32(12) +
+        // GdipCacheEntries(10) + GdipCacheChunkSize(8) +
+        // GdipImageCacheProperties(6) = 40 ([MS-RDPEGDI] 2.2.1.3).
+        case CapabilityType::kDrawGdiPlus: return 40;
         case CapabilityType::kRail: return 8;  // TS_RAIL_CAPS (fixed)
-        case CapabilityType::kWindow: return 12;
+        case CapabilityType::kWindow: return 11;  // TS_WINDOW_CAPABILITYSET
         case CapabilityType::kCompDesk: return 8;
         case CapabilityType::kMultifragmentUpdate: return 8;
         case CapabilityType::kLargePointer: return 8;
@@ -163,18 +166,29 @@ Status ParseCapabilitySets(const uint8_t* data, size_t size, uint16_t count,
     return Status::Ok;
 }
 
-void WriteCapabilitySets(ByteWriter& w, const std::vector<CapabilitySet>& sets,
-                         uint16_t& out_count, uint16_t& out_combined) {
+bool WriteCapabilitySets(ByteWriter& w, const std::vector<CapabilitySet>& sets,
+                          uint16_t& out_count, uint16_t& out_combined) {
+    // numberCapabilities, lengthCombinedCapabilities and every lengthCapability
+    // are u16 ([MS-RDPBCGR] 2.2.1.13.1.1.1). Narrowing any of them without a
+    // bound would leave the receiver reading a short PDU and treating the
+    // remainder as new input, so the caller gets a failure instead.
     size_t total = 0;
-    for (const auto& set : sets) total += set.wire_size();
+    for (const auto& set : sets) {
+        const size_t wire = set.wire_size();
+        if (wire > 0xFFFF) return false;
+        total += wire;
+    }
+    if (sets.size() > 0xFFFF || 4 + total > 0xFFFF) return false;
     out_count = static_cast<uint16_t>(sets.size());
     // numberCapabilities(2) + pad2Octets(2) + sets.
     out_combined = static_cast<uint16_t>(4 + total);
+
     for (const auto& set : sets) {
         w.u16le(static_cast<uint16_t>(set.type));
         w.u16le(static_cast<uint16_t>(set.wire_size()));
         if (!set.data.empty()) w.bytes(set.data.data(), set.data.size());
     }
+    return true;
 }
 
 // ---- Demand Active --------------------------------------------------------
@@ -280,13 +294,14 @@ std::vector<uint8_t> ConfirmActivePdu::encode(
     ByteWriter caps;
     uint16_t count = 0;
     uint16_t combined = 0;
-    WriteCapabilitySets(caps, sets, count, combined);
+    if (!WriteCapabilitySets(caps, sets, count, combined)) return {};
 
     const size_t src_len = source_descriptor.size();
     // totalLength = 6 (share control) + 4 (shareID) + 2 (originator) + 2 + 2
     //             + src_len + combined
     const size_t total = 6 + 4 + 2 + 2 + 2 + src_len + combined;
-
+    // lengthSourceDescriptor and totalLength are both u16.
+    if (src_len > 0xFFFF || total > 0xFFFF) return {};
     ByteWriter w;
     w.u16le(static_cast<uint16_t>(total));
     w.u16le(static_cast<uint16_t>(
@@ -629,6 +644,33 @@ CapabilitySet GlyphCacheCapabilitySet::encode() const {
     return MakeSet(CapabilityType::kGlyphCache, b);
 }
 
+// ---- Window List ---------------------------------------------------------
+
+Status WindowListCapabilitySet::parse(const CapabilitySet& set,
+                                      WindowListCapabilitySet& out) {
+    out = WindowListCapabilitySet{};
+    if (const Status s = Expect(set, CapabilityType::kWindow); s != Status::Ok) {
+        return s;
+    }
+    // [MS-RDPERP] 2.2.1.1.2: capabilitySetType(2) + lengthCapability(2) +
+    // wndSupportLevel(4) + nIconCaches(1) + nIconCacheEntries(2) = 11 bytes.
+    if (set.data.size() < 7) return Status::InvalidLength;
+    out.wnd_support_level = FieldU32(set, 0);
+    out.num_icon_caches = set.data[4];
+    out.num_icon_cache_entries =
+        static_cast<uint16_t>(set.data[5]) |
+        static_cast<uint16_t>(static_cast<uint16_t>(set.data[6]) << 8);
+    return Status::Ok;
+}
+
+CapabilitySet WindowListCapabilitySet::encode() const {
+    ByteWriter b;
+    b.u32le(wnd_support_level);
+    b.u8(num_icon_caches);
+    b.u16le(num_icon_cache_entries);
+    return MakeSet(CapabilityType::kWindow, b);
+}
+
 // ---- Bitmap cache Rev2 ----------------------------------------------------
 
 Status BitmapCacheRev2CapabilitySet::parse(const CapabilitySet& set,
@@ -672,6 +714,96 @@ CapabilitySet BitmapCacheRev2CapabilitySet::encode() const {
     return MakeSet(CapabilityType::kBitmapCacheRev2, b);
 }
 
+Status MultifragmentUpdateCapabilitySet::parse(
+    const CapabilitySet& set, MultifragmentUpdateCapabilitySet& out) {
+    out = MultifragmentUpdateCapabilitySet{};
+    if (const Status s = Expect(set, CapabilityType::kMultifragmentUpdate);
+        s != Status::Ok) {
+        return s;
+    }
+    if (set.data.size() < 4) return Status::InvalidLength;
+    out.max_request_size = FieldU32(set, 0);
+    return Status::Ok;
+}
+
+CapabilitySet MultifragmentUpdateCapabilitySet::encode() const {
+    ByteWriter b;
+    b.u32le(max_request_size);
+    return MakeSet(CapabilityType::kMultifragmentUpdate, b);
+}
+
+// ---- Bitmap Codecs --------------------------------------------------------
+
+Status ParseBitmapCodecs(const uint8_t* data, size_t size, BitmapCodecs& out) {
+    out.codecs.clear();
+    if (data == nullptr || size < 1) return Status::NeedMoreData;
+    const uint8_t count = data[0];
+    size_t pos = 1;
+    for (uint8_t i = 0; i < count; ++i) {
+        // codecGUID(16) + codecID(1) + codecPropertiesLength(2).
+        if (pos + 19 > size) return Status::NeedMoreData;
+        BitmapCodec codec;
+        ByteReader r(data + pos, size - pos);
+        if (!r.u32le(codec.guid.data1)) return Status::NeedMoreData;
+        if (!r.u16le(codec.guid.data2)) return Status::NeedMoreData;
+        if (!r.u16le(codec.guid.data3)) return Status::NeedMoreData;
+        if (!r.bytes(codec.guid.data4, 8)) return Status::NeedMoreData;
+        if (!r.u8(codec.codec_id)) return Status::NeedMoreData;
+        uint16_t prop_len = 0;
+        if (!r.u16le(prop_len)) return Status::NeedMoreData;
+        pos += 19;
+        if (prop_len > r.remaining()) return Status::InvalidLength;
+        codec.properties.assign(r.cursor(), r.cursor() + prop_len);
+        if (!r.skip(prop_len)) return Status::InvalidLength;
+        pos += prop_len;
+        out.codecs.push_back(std::move(codec));
+    }
+    return Status::Ok;
+}
+
+std::vector<uint8_t> WriteBitmapCodecs(const BitmapCodecs& codecs) {
+    // The codec count is a u8 and the properties length a u16 ([MS-RDPBCGR]
+    // 2.2.7.2.10.1.1); ParseBitmapCodecs reads exactly count entries and
+    // prop_len bytes (capabilities.cpp:728-745). Narrowing without a bound
+    // would wrap the count, so the peer would parse fewer codecs than were
+    // written and every extra one would silently vanish.
+    if (codecs.codecs.size() > 0xFF) return {};
+    for (const auto& codec : codecs.codecs) {
+        if (codec.properties.size() > 0xFFFF) return {};
+    }
+    ByteWriter w;
+    w.u8(static_cast<uint8_t>(codecs.codecs.size()));
+    for (const auto& codec : codecs.codecs) {
+        w.u32le(codec.guid.data1);
+        w.u16le(codec.guid.data2);
+        w.u16le(codec.guid.data3);
+        w.bytes(codec.guid.data4, sizeof(codec.guid.data4));
+        w.u8(codec.codec_id);
+        w.u16le(static_cast<uint16_t>(codec.properties.size()));
+        w.bytes(codec.properties.data(), codec.properties.size());
+    }
+    return w.take();
+}
+
+CapabilitySet MakeNscodecCapabilitySet() {
+    BitmapCodecs codecs;
+    BitmapCodec nscodec;
+    nscodec.guid = kCodecGuidNscodec;
+    // [MS-RDPBCGR] 2.2.7.2.10.1.1: when the GUID is CODEC_GUID_NSCODEC the
+    // codecID MUST be 0x01 (and 0x01 MUST NOT be used by any other codec).
+    nscodec.codec_id = 0x01;
+    // TS_NSCODEC_CAPABILITYSET ([MS-RDPNSC] 2.2.1): fAllowDynamicFidelity(1) +
+    // fAllowSubsampling(1) + colorLossLevel(1). The client supports lossy
+    // compression and chroma subsampling, and accepts the full 1..7 CLL range.
+    nscodec.properties = {0x01, 0x01, 0x07};
+    codecs.codecs.push_back(std::move(nscodec));
+
+    ByteWriter b;
+    const auto body = WriteBitmapCodecs(codecs);
+    b.bytes(body.data(), body.size());
+    return MakeSet(CapabilityType::kBitmapCodecs, b);
+}
+
 // ---- RAIL -----------------------------------------------------------------
 
 Status RailCapabilitySet::parse(const CapabilitySet& set, RailCapabilitySet& out) {
@@ -690,12 +822,77 @@ CapabilitySet RailCapabilitySet::encode() const {
     return MakeSet(CapabilityType::kRail, b);
 }
 
+// ---- Surface Commands -----------------------------------------------------
+
+Status SurfaceCommandsCapabilitySet::parse(const CapabilitySet& set,
+                                           SurfaceCommandsCapabilitySet& out) {
+    out = SurfaceCommandsCapabilitySet{};
+    if (const Status s = Expect(set, CapabilityType::kSurfaceCommands);
+        s != Status::Ok) {
+        return s;
+    }
+    if (set.data.size() < 8) return Status::InvalidLength;
+    out.cmd_flags = FieldU32(set, 0);
+    return Status::Ok;
+}
+
+CapabilitySet SurfaceCommandsCapabilitySet::encode() const {
+    ByteWriter b;
+    b.u32le(cmd_flags);
+    b.u32le(0);  // reserved
+    return MakeSet(CapabilityType::kSurfaceCommands, b);
+}
+
+// ---- Large Pointer --------------------------------------------------------
+
+Status LargePointerCapabilitySet::parse(const CapabilitySet& set,
+                                        LargePointerCapabilitySet& out) {
+    out = LargePointerCapabilitySet{};
+    if (const Status s = Expect(set, CapabilityType::kLargePointer);
+        s != Status::Ok) {
+        return s;
+    }
+    if (set.data.size() < 2) return Status::InvalidLength;
+    out.support_flags = static_cast<uint16_t>(
+        static_cast<uint8_t>(set.data[0]) |
+        (static_cast<uint16_t>(set.data[1]) << 8));
+    return Status::Ok;
+}
+
+CapabilitySet LargePointerCapabilitySet::encode() const {
+    ByteWriter b;
+    b.u16le(support_flags);
+    b.u16le(0);  // pad2Octets
+    return MakeSet(CapabilityType::kLargePointer, b);
+}
+
+// ---- Sound ----------------------------------------------------------------
+
+Status SoundCapabilitySet::parse(const CapabilitySet& set,
+                                 SoundCapabilitySet& out) {
+    out = SoundCapabilitySet{};
+    if (const Status s = Expect(set, CapabilityType::kSound); s != Status::Ok) {
+        return s;
+    }
+    if (set.data.size() < 4) return Status::InvalidLength;
+    out.sound_flags = FieldU16(set, 0);
+    return Status::Ok;
+}
+
+CapabilitySet SoundCapabilitySet::encode() const {
+    ByteWriter b;
+    b.u16le(sound_flags);
+    b.u16le(0);  // pad2octetsA
+    return MakeSet(CapabilityType::kSound, b);
+}
+
 // ---- Default client set ---------------------------------------------------
 
 std::vector<CapabilitySet> BuildDefaultClientCapabilities(uint16_t desktop_width,
                                                           uint16_t desktop_height,
                                                           uint16_t color_depth,
-                                                          bool rail_mode) {
+                                                          bool rail_mode,
+                                                          bool audio_redirect) {
     std::vector<CapabilitySet> sets;
 
     GeneralCapabilitySet general;
@@ -715,14 +912,20 @@ std::vector<CapabilitySet> BuildDefaultClientCapabilities(uint16_t desktop_width
     sets.push_back(bitmap.encode());
 
     OrderCapabilitySet order;
-    // orderSupport is indexed by negotiation index, NOT by orderType
-    // ([MS-RDPBCGR] 2.2.7.1.3; see docs/spec/capabilities.md 9.4). Only the
-    // orders this client actually implements are claimed: 0x00 DstBlt,
-    // 0x01 PatBlt + OpaqueRect (one shared index), 0x02 ScrBlt. The rest are
-    // left 0 — claiming an unimplemented order (MemBlt/Mem3Blt/SaveBitmap)
-    // would make the server send orders the engine cannot decode, and the
-    // unused indices (0x05/0x06/0x0A/0x0C-0x0E/0x1C-0x1F) MUST stay 0.
-    const size_t indices[] = {0x00, 0x01, 0x02};
+    // orderSupport is indexed by NEGOTIATION index, NOT by orderType
+    // ([MS-RDPBCGR] 2.2.7.1.3 TS_NEG_*_INDEX). Only the orders this client
+    // actually implements are claimed:
+    //   0x00 TS_NEG_DSTBLT_INDEX      DstBlt
+    //   0x01 TS_NEG_PATBLT_INDEX      PatBlt + OpaqueRect (one shared index)
+    //   0x02 TS_NEG_SCRBLT_INDEX      ScrBlt
+    //   0x03 TS_NEG_MEMBLT_INDEX      MemBlt
+    //   0x04 TS_NEG_MEM3BLT_INDEX     Mem3Blt
+    // Indices 0x05..0x06, 0x0A, 0x0C..0x0E are UnusedIndex1/2/3/4/5/6 whose
+    // contents MUST be ignored, and 0x0D/0x0E are the MemBlt/Mem3Blt *orderType*
+    // values -- not negotiation indices. Claiming an unimplemented order would
+    // make the server send orders the engine cannot decode, and the unused
+    // indices MUST stay 0.
+    const size_t indices[] = {0x00, 0x01, 0x02, 0x03, 0x04};
     for (size_t idx : indices) {
         if (idx < order.order_support.size()) order.order_support[idx] = 1;
     }
@@ -730,6 +933,10 @@ std::vector<CapabilitySet> BuildDefaultClientCapabilities(uint16_t desktop_width
     // and a cached brush that is not BMF_1BPP yields kUnsupported without
     // aborting the order stream (see OrderEngine), so the flag would only
     // disable working functionality.
+    // ORDERFLAGS_EX_CACHE_BITMAP_REV3_SUPPORT: this client parses the Cache
+    // Bitmap - Revision 3 secondary drawing order, so the server may send it
+    // ([MS-RDPEGDI] 3.3.5.1.2.1.7 / [MS-RDPBCGR] 2.2.7.1.3).
+    order.order_support_ex_flags |= OrderCapabilitySet::kOrderFlagsExCacheBitmapRev3;
     sets.push_back(order.encode());
 
     PointerCapabilitySet pointer;
@@ -761,6 +968,15 @@ std::vector<CapabilitySet> BuildDefaultClientCapabilities(uint16_t desktop_width
         rail.rail_support_level = RailCapabilitySet::kLevelSupported |
                                   RailCapabilitySet::kLevelHandshakeExSupported;
         sets.push_back(rail.encode());
+        // [MS-RDPERP] 3.2.5.1.3: a RAIL client MUST also populate the Window
+        // List Capability Set, or the server never creates the RemoteApp window.
+        // The icon cache sizes are bounded by what the server advertised; this
+        // client keeps no icon cache, so it reports zero entries.
+        WindowListCapabilitySet windows;
+        windows.wnd_support_level = WindowListCapabilitySet::kLevelSupported;
+        windows.num_icon_caches = 0;
+        windows.num_icon_cache_entries = 0;
+        sets.push_back(windows.encode());
     }
 
     GlyphCacheCapabilitySet glyphs;
@@ -776,12 +992,52 @@ std::vector<CapabilitySet> BuildDefaultClientCapabilities(uint16_t desktop_width
     glyphs.glyph_support_level = 0;
     sets.push_back(glyphs.encode());
 
-    BitmapCacheRev2CapabilitySet rev2;
-    rev2.cache_flags = 0;
+BitmapCacheRev2CapabilitySet rev2;
+    // [MS-RDPBCGR] 2.2.7.1.4.2: PERSISTENT_KEYS_EXPECTED_FLAG tells the server we
+    // will send a Persistent Key List PDU during Connection Finalization, and
+    // ALLOW_CACHE_WAITING_LIST_FLAG enables the second-hit caching path (a
+    // bitmap is stored on its second reference rather than its first).
+    rev2.cache_flags = BitmapCacheRev2CapabilitySet::kPersistentKeysExpected |
+                       BitmapCacheRev2CapabilitySet::kAllowCacheWaitingList;
     rev2.cell_info = {0x00000064, 0x00000064, 0x00000064};
     sets.push_back(rev2.encode());
+
+    // Multifragment Update ([MS-RDPBCGR] 2.2.7.2.6): the client advertises a
+    // reassembly buffer so the server may fragment a large fast-path update
+    // across several PDUs instead of falling back to slow-path updates.
+    MultifragmentUpdateCapabilitySet multifrag;
+    multifrag.max_request_size = 65535;
+    sets.push_back(multifrag.encode());
+
+    // Bitmap Codecs ([MS-RDPBCGR] 2.2.7.2.10): advertising NSCodec is what makes
+    // the server send Set Surface Bits commands carrying NSCodec-encoded data.
+    // Without it the server falls back to plain bitmap updates.
+    sets.push_back(MakeNscodecCapabilitySet());
+
+    // Surface Commands ([MS-RDPBCGR] 2.2.9.2): the client parses the SURFCMDS
+    // fast-path update, so claim Set Surface Bits + Frame Marker. Without the
+    // capability set the server never sends them (it would use the older
+    // Update PDUs the NSCodec path already covers).
+    sets.push_back(SurfaceCommandsCapabilitySet().encode());
+
+    // Large Pointer ([MS-RDPBCGR] 2.2.7.2.9): the pipeline decodes
+    // TS_LARGEPOINTERATTRIBUTE and draws the cached pointer shape, so the set is
+    // claimed and the server may send a pointer larger than 32x32.
+    sets.push_back(LargePointerCapabilitySet().encode());
+
+    // Sound ([MS-RDPBCGR] 2.2.7.1.11): only when the rdpsnd static virtual channel
+    // was advertised. A client that does not claim the set gets no audio stream;
+    // a client that claims it without a working sink still receives the PDUs
+    // (the handler drops them at the sink boundary).
+    if (audio_redirect) {
+        SoundCapabilitySet sound;
+        sound.sound_flags = SoundCapabilitySet::kSoundBeepsFlag;
+        sets.push_back(sound.encode());
+    }
 
     return sets;
 }
 
 }  // namespace rtsc::proto
+
+

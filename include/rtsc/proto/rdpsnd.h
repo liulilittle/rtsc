@@ -100,6 +100,11 @@ struct SndAudioFormat {
     void write(ByteWriter& w) const;
 };
 
+// Byte length of one PCM sample frame (channels * bits_per_sample / 8), or 0
+// when the format is not PCM or a sample is not a whole number of bytes. A
+// Wave/Wave2 payload that is not a whole number of frames cannot be played.
+size_t SndPcmFrameBytes(const SndAudioFormat& format);
+
 // Server Audio Formats and Version PDU body ([MS-RDPEA] 2.2.2.1), 20 bytes of
 // fixed fields followed by wNumberOfFormats AUDIO_FORMAT structures.
 struct SndServerFormats {

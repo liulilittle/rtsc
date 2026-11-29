@@ -18,11 +18,14 @@ namespace rtsc::render {
 // ScrBlt snapshots the source rectangle first so overlapping self-copies do
 // not smear.
 void ApplyDstBlt(rtsc::ui::Surface& surface,
-                 const rtsc::proto::DstBltOrder& order);
+                 const rtsc::proto::DstBltOrder& order,
+                 int origin_x = 0, int origin_y = 0);
 void ApplyOpaqueRect(rtsc::ui::Surface& surface,
-                     const rtsc::proto::OpaqueRectOrder& order);
+                     const rtsc::proto::OpaqueRectOrder& order,
+                     int origin_x = 0, int origin_y = 0);
 void ApplyScrBlt(rtsc::ui::Surface& surface,
-                 const rtsc::proto::ScrBltOrder& order);
+                 const rtsc::proto::ScrBltOrder& order,
+                 int origin_x = 0, int origin_y = 0);
 
 // Result of applying a PatBlt.
 enum class PatBltResult {
@@ -53,7 +56,8 @@ class BrushCacheView {
 // style with no handler, or a handled style with out-of-range parameters (a
 // BS_HATCHED with BrushHatch above 0x05, for example).
 PatBltResult ApplyPatBlt(rtsc::ui::Surface& surface,
-                         const rtsc::proto::PatBltOrder& order);
+                         const rtsc::proto::PatBltOrder& order,
+                         int origin_x = 0, int origin_y = 0);
 
 // Applies a parsed PatBlt, resolving TS_CACHED_BRUSH (BrushStyle high bit set)
 // through `cache`: BrushHatch is the cache index and BrushStyle & 0x0F is the
@@ -68,6 +72,7 @@ PatBltResult ApplyPatBlt(rtsc::ui::Surface& surface,
 // rather than drawn wrong.
 PatBltResult ApplyPatBlt(rtsc::ui::Surface& surface,
                          const rtsc::proto::PatBltOrder& order,
-                         const BrushCacheView& cache);
+                         const BrushCacheView& cache,
+                         int origin_x = 0, int origin_y = 0);
 
 }  // namespace rtsc::render

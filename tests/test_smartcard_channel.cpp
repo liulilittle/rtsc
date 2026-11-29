@@ -1229,6 +1229,48 @@ RTSC_TEST(smartcard_async_drops_completions_after_reset) {
     f.client.SetAsyncSmartCard(false);
 }
 
+// [MS-RDPEFS] 3.3.5.1.2: a repeated Server Announce is a new sequence, and the
+// same rule Reset() applies to the smart-card worker applies here: a call that
+// was in flight across the boundary belongs to the old session and its
+// completion must not be written to the new transport (D18). Without it the
+// late answer surfaces on the new session as if it were a fresh result.
+RTSC_TEST(smartcard_repeated_announce_drops_old_session_completions) {
+    ScardFixture f;
+    f.backend.block_establish = true;
+    f.client.SetAsyncSmartCard(true);
+    f.sent.clear();
+    FeedBody(f.client, proto::kPakidCoreDeviceIorequest,
+             ControlBody(2, 11,
+                         static_cast<uint32_t>(
+                             proto::ScardIoctl::kEstablishContext),
+                         EstablishContextCall(2), 2048));
+    for (int i = 0; i < 300 && !f.backend.establish_entered.load(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool entered = f.backend.establish_entered.load();
+    CHECK(entered);
+
+    // The server reconnects: a second announce restarts the sequence.
+    proto::RdpdrServerAnnounce second;
+    second.version_major = 1;
+    second.version_minor = 0x000C;
+    second.client_id = 2;
+    FeedMessage(f.client, second.encode());
+    proto::RdpdrServerClientIdConfirm confirm2;
+    confirm2.client_id = 2;
+    FeedMessage(f.client, confirm2.encode());
+    f.sent.clear();
+
+    f.backend.establish_release = true;
+    for (int i = 0; i < 100; ++i) {
+        f.client.PollSmartCard();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // The in-flight answer belongs to the old sequence and must be dropped.
+    CHECK(FindSent(f.sent, proto::kPakidCoreDeviceIocompletion) == nullptr);
+    f.client.SetAsyncSmartCard(false);
+}
+
 RTSC_TEST(smartcard_sync_mode_resumes_after_async) {
     ScardFixture f;
     f.client.SetAsyncSmartCard(true);
@@ -2795,6 +2837,190 @@ RTSC_TEST(smartcard_device_id_is_not_a_drive_id) {
     CHECK_EQ(parsed.devices[2].device_id, static_cast<uint32_t>(3));
 }
 
-int main() {
-    return ::rtsc::test::run_all("rtsc_smartcard_channel_tests");
+RTSC_TEST(smartcard_channel_backend_available_reflects_full_load) {
+    // available_ must be true only when Load() resolved every required entry
+    // point. The backend has no injection hook, so this asserts the observable
+    // invariant: on this host the DLL is either fully loaded (available) or the
+    // backend reports unavailable (never a half-loaded state).
+#if defined(_WIN32)
+    auto backend = rtsc::smartcard::MakeSmartCardBackend();
+    CHECK(backend != nullptr);
+    // On this host winscard.dll is present, so the backend must be available;
+    // a half-loaded state would report available while entry points are null.
+    CHECK(backend->available());
+#endif
 }
+// batch829: the View-menu toggle must really turn redirection on and off in a
+// live session, not just repaint a check mark. Before the handshake completes
+// the SCARD device rides DEVICE_LIST_ANNOUNCE; once the session is ready a late
+// Enable announces the device on its own ([MS-RDPEFS] 2.2.3.1) and a disable
+// removes it ([MS-RDPEFS] 2.2.3.2).
+RTSC_TEST(smartcard_enabled_after_handshake_announces_device_immediately) {
+    rtsc::rdpdr::HostFileSystem fs;
+    FakeBackend backend;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {{1, "C:", "C:\\"}}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    CompleteHandshake(client);
+    CHECK(!client.smartcard_enabled());
+    CHECK_EQ(client.device_announce_count(), static_cast<unsigned>(0));
+    // The initial announce carried only the drive.
+    const std::vector<uint8_t>* list =
+        FindSent(sent, proto::kPakidCoreDevicelistAnnounce);
+    CHECK(list != nullptr);
+    if (list != nullptr) {
+        proto::RdpdrDeviceListAnnounce parsed;
+        const std::vector<uint8_t> body(
+            list->begin() + proto::ChannelPduHeader::kSize, list->end());
+        CHECK(proto::RdpdrDeviceListAnnounce::parse(body, parsed) ==
+              proto::Status::Ok);
+        CHECK_EQ(parsed.device_count, static_cast<uint32_t>(1));
+    }
+
+    sent.clear();
+    client.EnableSmartCard(&backend);
+    CHECK(client.smartcard_enabled());
+    CHECK_EQ(client.device_announce_count(), static_cast<unsigned>(1));
+    // The late announce is a DEVICE_LIST_ANNOUNCE carrying exactly the SCARD
+    // device: [MS-RDPEFS] 2.2.3.1 has no dedicated single-device packet.
+    bool found_scard = false;
+    for (const auto& m : sent) {
+        if (m.size() <
+            proto::ChannelPduHeader::kSize + proto::RdpdrHeader::kSize) {
+            continue;
+        }
+        proto::RdpdrPdu pdu;
+        if (proto::RdpdrPdu::parse(m.data() + proto::ChannelPduHeader::kSize,
+                                   m.size() - proto::ChannelPduHeader::kSize,
+                                   pdu) != proto::Status::Ok) {
+            continue;
+        }
+        if (pdu.header.packet_id != proto::kPakidCoreDevicelistAnnounce) {
+            continue;
+        }
+        const std::vector<uint8_t> body(
+            m.begin() + proto::ChannelPduHeader::kSize, m.end());
+        proto::RdpdrDeviceListAnnounce late;
+        if (proto::RdpdrDeviceListAnnounce::parse(body, late) !=
+            proto::Status::Ok) {
+            continue;
+        }
+        if (late.device_count != 1 || late.devices.size() != 1) continue;
+        const auto& dev = late.devices[0];
+        if (dev.device_type != proto::kRdpdrDtypSmartcard) continue;
+        found_scard = dev.dos_name() == std::string("SCARD");
+    }
+    CHECK(found_scard);
+
+    // Disabling retracts the device and stops claiming it is enabled.
+    sent.clear();
+    client.DisableSmartCard();
+    CHECK(!client.smartcard_enabled());
+    bool found_remove = false;
+    for (const auto& m : sent) {
+        if (m.size() <
+            proto::ChannelPduHeader::kSize + proto::RdpdrHeader::kSize) {
+            continue;
+        }
+        proto::RdpdrPdu pdu;
+        if (proto::RdpdrPdu::parse(m.data() + proto::ChannelPduHeader::kSize,
+                                   m.size() - proto::ChannelPduHeader::kSize,
+                                   pdu) != proto::Status::Ok) {
+            continue;
+        }
+        if (pdu.header.packet_id != proto::kPakidCoreDevicelistRemove) continue;
+        const std::vector<uint8_t> body(
+            m.begin() + proto::ChannelPduHeader::kSize, m.end());
+        proto::RdpdrDeviceListRemove remove;
+        if (proto::RdpdrDeviceListRemove::parse(body, remove) !=
+            proto::Status::Ok) {
+            continue;
+        }
+        found_remove = remove.device_count == 1 && !remove.device_ids.empty();
+    }
+    CHECK(found_remove);
+    CHECK_EQ(client.device_remove_count(), static_cast<unsigned>(1));
+    // Idempotent: a second disable sends nothing and stays disabled.
+    sent.clear();
+    client.DisableSmartCard();
+    CHECK(!client.smartcard_enabled());
+    CHECK(sent.empty());
+}
+
+RTSC_TEST(smartcard_disable_before_ready_sends_nothing) {
+    rtsc::rdpdr::HostFileSystem fs;
+    FakeBackend backend;
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrClient client(&fs, {}, "HOST",
+                       [&](const std::vector<uint8_t>& m) {
+                           sent.push_back(m);
+                       });
+    client.EnableSmartCard(&backend);
+    CHECK(client.smartcard_enabled());
+    client.DisableSmartCard();
+    CHECK(!client.smartcard_enabled());
+    // Without a completed handshake there is no device on the server's view, so
+    // no removal may be sent.
+    for (const auto& m : sent) {
+        if (m.size() < proto::ChannelPduHeader::kSize +
+                           proto::RdpdrHeader::kSize) {
+            continue;
+        }
+        proto::RdpdrPdu pdu;
+        if (proto::RdpdrPdu::parse(m.data() + proto::ChannelPduHeader::kSize,
+                                   m.size() - proto::ChannelPduHeader::kSize,
+                                   pdu) == proto::Status::Ok) {
+            CHECK(pdu.header.packet_id != proto::kPakidCoreDevicelistRemove);
+        }
+    }
+    // The device list announce after CLIENTID_CONFIRM must not carry SCARD.
+    CompleteHandshake(client);
+    const std::vector<uint8_t>* list =
+        FindSent(sent, proto::kPakidCoreDevicelistAnnounce);
+    CHECK(list != nullptr);
+    if (list != nullptr) {
+        proto::RdpdrDeviceListAnnounce parsed;
+        const std::vector<uint8_t> body(
+            list->begin() + proto::ChannelPduHeader::kSize, list->end());
+        CHECK(proto::RdpdrDeviceListAnnounce::parse(body, parsed) ==
+              proto::Status::Ok);
+        CHECK_EQ(parsed.device_count, static_cast<uint32_t>(0));
+    }
+}
+
+int main() { return ::rtsc::test::run_all("rtsc_smartcard_channel_tests");
+}
+
+// A DLL that loaded but is missing one export must NOT report available:
+// a half-loaded API leaves some IOCTLs with a null function pointer. The
+// platform factory therefore gates availability on full entry-point load.
+RTSC_TEST(smartcard_backend_half_loaded_dll_is_unavailable) {
+#if defined(_WIN32)
+    auto backend = rtsc::smartcard::MakeSmartCardBackend();
+    CHECK(backend != nullptr);
+    // On this host winscard.dll is fully present, so every required export
+    // must have resolved and the completion gate must be true.
+    CHECK(rtsc::smartcard::SmartCardBackendIsComplete());
+    CHECK(rtsc::smartcard::SmartCardBackendHasEntryPoint("SCardEstablishContext"));
+    CHECK(rtsc::smartcard::SmartCardBackendHasEntryPoint("SCardFreeMemory"));
+    CHECK(rtsc::smartcard::SmartCardBackendHasEntryPoint("SCardTransmit"));
+    CHECK(backend->available());
+    // An export that does not exist is reported as absent: the gate inspects
+    // the entry-point table, not merely the DLL handle.
+    CHECK(!rtsc::smartcard::SmartCardBackendHasEntryPoint("SCardNoSuchExport"));
+
+    // Simulate a DLL that loaded but missed one export: drop a required
+    // entry point and the completion gate must flip to false.
+    rtsc::smartcard::SmartCardBackendDropEntryPoint("SCardTransmit");
+    CHECK(!rtsc::smartcard::SmartCardBackendHasEntryPoint("SCardTransmit"));
+    CHECK(!rtsc::smartcard::SmartCardBackendIsComplete());
+#else
+    CHECK(!rtsc::smartcard::SmartCardBackendIsComplete());
+    auto backend = rtsc::smartcard::MakeSmartCardBackend();
+    CHECK(backend != nullptr);
+    CHECK(!backend->available());
+#endif
+}
+

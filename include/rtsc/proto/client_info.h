@@ -100,6 +100,12 @@ struct TsTimeZoneInformation {
 
     void write(ByteWriter& w) const;
     Status read(ByteReader& r);
+
+    // Fills this structure from the platform's current local time zone
+    // ([MS-RDPBCGR] 2.2.1.11.1.1.1). Returns false when the platform cannot
+    // report it; the caller then leaves the field unset (a zero bias would place
+    // the session on UTC, which is wrong for a local-timezone client).
+    bool PopulateFromLocal();
 };
 
 // ARC_CS_PRIVATE_PACKET ([MS-RDPBCGR] 2.2.1.11.1.1.1.1). 28 bytes, opaque here.
@@ -148,6 +154,9 @@ struct TsExtendedInfoPacket {
 
     // Decodes as many fields as the remaining bytes allow, enforcing the chain.
     Status read(ByteReader& r, bool unicode);
+
+    // True when every cb* field the packet would emit fits its u16 wire length.
+    bool lengths_fit(bool unicode) const;
 };
 
 // TS_INFO_PACKET ([MS-RDPBCGR] 2.2.1.11.1.1).
@@ -170,6 +179,10 @@ struct TsInfoPacket {
     TsExtendedInfoPacket extended_info;
 
     bool unicode() const { return (flags & info::kUnicode) != 0; }
+
+    // True when every string field fits its u16 wire length; ClientInfoPdu
+    // checks this before calling write().
+    bool lengths_fit() const;
 
     void write(ByteWriter& w) const;
     Status read(ByteReader& r);

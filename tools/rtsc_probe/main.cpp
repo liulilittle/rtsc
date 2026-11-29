@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -269,8 +270,21 @@ int main(int argc, char** argv) {
     }
     if (cmd == "--connect" && argc >= 3) {
         const std::string host = argv[2];
-        const uint16_t port =
-            argc >= 4 ? static_cast<uint16_t>(std::stoi(argv[3])) : 3389;
+        uint16_t port = 3389;
+        if (argc >= 4) {
+            // std::stoi throws std::out_of_range above INT_MAX and nothing
+            // here catches it, so a mistyped port would terminate the tool
+            // instead of printing usage. Parse with strtoul and range-check.
+            char* parse_end = nullptr;
+            const unsigned long parsed =
+                std::strtoul(argv[3], &parse_end, 10);
+            if (parse_end == argv[3] || *parse_end != '\0' || parsed < 1 ||
+                parsed > 65535) {
+                std::printf("invalid port: %s\n", argv[3]);
+                return 2;
+            }
+            port = static_cast<uint16_t>(parsed);
+        }
         const std::string cookie = argc >= 5 ? argv[4] : std::string();
         return connect_and_negotiate(host, port, cookie);
     }

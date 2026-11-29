@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -110,8 +111,79 @@ Status ParseCapabilitySets(const uint8_t* data, size_t size, uint16_t count,
 
 // Serialises a capability list. `combined_length` and the returned set count are
 // computed from the sets themselves.
-void WriteCapabilitySets(ByteWriter& w, const std::vector<CapabilitySet>& sets,
+bool WriteCapabilitySets(ByteWriter& w, const std::vector<CapabilitySet>& sets,
                          uint16_t& out_count, uint16_t& out_combined);
+
+// TS_BITMAPCODEC.codecGUID ([MS-RDPBCGR] 2.2.7.2.10.1.1.1). The NSCodec GUID
+// is the only codec this client implements; the RemoteFX GUIDs and
+// CODEC_GUID_IGNORE are not decoded.
+struct BitmapCodecGuid {
+    // The GUID is stored as four little-endian 32-bit words followed by eight
+    // bytes, matching the wire layout of a Windows GUID's first three fields.
+    uint32_t data1 = 0;
+    uint16_t data2 = 0;
+    uint16_t data3 = 0;
+    uint8_t data4[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+
+    bool operator==(const BitmapCodecGuid& other) const {
+        return data1 == other.data1 && data2 == other.data2 &&
+               data3 == other.data3 &&
+               std::memcmp(data4, other.data4, sizeof(data4)) == 0;
+    }
+    bool operator!=(const BitmapCodecGuid& other) const {
+        return !(*this == other);
+    }
+};
+
+// CODEC_GUID_NSCODEC {0xCA8D1BB9, 0x000F, 0x154F, 0x58, 0x9F, 0xAE, 0x2D,
+// 0x1A, 0x87, 0xE2, 0xD6}.
+constexpr BitmapCodecGuid kCodecGuidNscodec = {
+    0xCA8D1BB9, 0x000F, 0x154F,
+    {0x58, 0x9F, 0xAE, 0x2D, 0x1A, 0x87, 0xE2, 0xD6}};
+
+// TS_BITMAPCODEC ([MS-RDPBCGR] 2.2.7.2.10.1.1): codecGUID(16) + codecID(1) +
+// codecPropertiesLength(2) + codecProperties(variable).
+struct BitmapCodec {
+    BitmapCodecGuid guid;
+    uint8_t codec_id = 0;
+    std::vector<uint8_t> properties;
+
+    bool is_nscodec() const { return guid == kCodecGuidNscodec; }
+};
+
+// TS_BITMAPCODECS ([MS-RDPBCGR] 2.2.7.2.10.1): bitmapCodecCount(1) +
+// bitmapCodecArray (that many TS_BITMAPCODEC).
+struct BitmapCodecs {
+    std::vector<BitmapCodec> codecs;
+};
+
+// Parses a TS_BITMAPCODECS structure. Returns NeedMoreData for a short buffer
+// and InvalidLength when a codec entry is truncated or its declared
+// codecPropertiesLength exceeds the remaining bytes.
+Status ParseBitmapCodecs(const uint8_t* data, size_t size, BitmapCodecs& out);
+
+// Serialises a TS_BITMAPCODECS structure.
+std::vector<uint8_t> WriteBitmapCodecs(const BitmapCodecs& codecs);
+
+// Builds the NSCodec entry for the Bitmap Codecs capability set: the client
+// assigns codec ID 0x01 (the only ID the specification allows for NSCodec) and
+// the 3-byte TS_NSCODEC_CAPABILITYSET ([MS-RDPNSC] 2.2.1).
+CapabilitySet MakeNscodecCapabilitySet();
+
+// TS_MULTIFRAGMENTUPDATE_CAPABILITYSET ([MS-RDPBCGR] 2.2.7.2.6), 8 bytes total:
+// MaxRequestSize (4). The buffer size the receiver uses to reassemble the
+// fragments of a Fast-Path Update; it caps the largest update that may be
+// fragmented.
+struct MultifragmentUpdateCapabilitySet {
+    uint32_t max_request_size = 0;
+
+    static Status parse(const CapabilitySet& set,
+                        MultifragmentUpdateCapabilitySet& out);
+    CapabilitySet encode() const;
+};
+
+// TS_BITMAPCODECS_CAPABILITYSET ([MS-RDPBCGR] 2.2.7.2.10) is decoded by
+// ParseBitmapCodecs below.
 
 // ---- Demand Active / Confirm Active ---------------------------------------
 
@@ -199,6 +271,9 @@ struct OrderCapabilitySet {
     static constexpr size_t kOrderSupportSize = 32;
     static constexpr uint16_t kNegotiateOrderSupport = 0x0002;
     static constexpr uint16_t kZeroBoundsDeltaSupport = 0x0008;
+    // [MS-RDPBCGR] 2.2.7.1.3 orderSupportExFlags: the receiver supports the
+    // Cache Bitmap - Revision 3 secondary drawing order.
+    static constexpr uint16_t kOrderFlagsExCacheBitmapRev3 = 0x0002;
     // [MS-RDPBCGR] 2.2.7.1.3: the receiver can only handle solid and pattern
     // brushes (not cached brushes).
     //
@@ -253,6 +328,10 @@ struct InputCapabilitySet {
     static constexpr uint16_t kInputFlagFastPathInput2 = 0x0020;
     static constexpr uint16_t kInputFlagMouseHWheel = 0x0100;
     static constexpr uint16_t kInputFlagQoeTimestamps = 0x0200;
+    // INPUT_FLAG_MOUSE_RELATIVE (0x0080): the server accepts relative pointer
+    // deltas (TS_FP_RELPOINTER_EVENT / TS_POINTERX_EVENT). Without it those
+    // bodies would be read as absolute positions.
+    static constexpr uint16_t kInputFlagMouseRelative = 0x0080;
 
     // At a minimum INPUT_FLAG_SCANCODES MUST be set. INPUT_FLAG_MOUSE_HWHEEL is
     // advertised because the client can send PTRFLAGS_HWHEEL; [MS-RDPBCGR]
@@ -348,7 +427,12 @@ struct GlyphCacheCapabilitySet {
 // All five cell-info slots are always present; slots beyond NumCellCaches are
 // zero and each is "valid" only when NumCellCaches covers it.
 struct BitmapCacheRev2CapabilitySet {
-    static constexpr uint16_t kPersistentKeysExpected = 0x0002;
+    // [MS-RDPBCGR] 2.2.7.1.4.2 CacheFlags: PERSISTENT_KEYS_EXPECTED_FLAG is
+    // 0x0001 (the client will send a Persistent Key List PDU during Connection
+    // Finalization) and ALLOW_CACHE_WAITING_LIST_FLAG is 0x0002. FreeRDP's
+    // capabilities.h carries the same values.
+    static constexpr uint16_t kPersistentKeysExpected = 0x0001;
+    static constexpr uint16_t kAllowCacheWaitingList = 0x0002;
     // NumCellCaches maximum ([MS-RDPBCGR] 2.2.7.1.4.2): 5.
     static constexpr size_t kCellInfoSlots = 5;
 
@@ -384,6 +468,63 @@ struct RailCapabilitySet {
     CapabilitySet encode() const;
 };
 
+// TS_WINDOW_CAPABILITYSET ([MS-RDPERP] 2.2.1.1.2), 11 bytes total:
+// capabilitySetType(2) + lengthCapability(2) + wndSupportLevel(4) +
+// nIconCaches(1) + nIconCacheEntries(2). A RAIL client MUST send this in the
+// Confirm Active PDU together with TS_RAIL_CAPS; without it the server does not
+// create the RemoteApp window (observed: rail exec_results=0, no WindowMove).
+struct WindowListCapabilitySet {
+    static constexpr uint32_t kLevelNotSupported = 0x00000000;
+    static constexpr uint32_t kLevelSupported = 0x00000001;
+
+    uint32_t wnd_support_level = kLevelSupported;
+    uint8_t num_icon_caches = 0;
+    uint16_t num_icon_cache_entries = 0;
+
+    static Status parse(const CapabilitySet& set, WindowListCapabilitySet& out);
+    CapabilitySet encode() const;
+};
+
+// TS_SURFCMDS_CAPABILITYSET ([MS-RDPBCGR] 2.2.7.2.10), 12 bytes total:
+// cmdFlags(4) + reserved(4) + 4-byte header. The client claims the commands its
+// parser implements (Set Surface Bits and Frame Marker; Stream Surface Bits is
+// decoded but not yet claimed because its payload is not fully rendered).
+struct SurfaceCommandsCapabilitySet {
+    static constexpr uint32_t kCmdFlagSetSurfaceBits = 0x00000001;
+    static constexpr uint32_t kCmdFlagFrameMarker = 0x00000004;
+
+    uint32_t cmd_flags = kCmdFlagSetSurfaceBits | kCmdFlagFrameMarker;
+
+    static Status parse(const CapabilitySet& set, SurfaceCommandsCapabilitySet& out);
+    CapabilitySet encode() const;
+};
+
+// TS_LARGE_POINTER_CAPABILITYSET ([MS-RDPBCGR] 2.2.7.2.9), 8 bytes total:
+// largePointerSupportFlags(2) + pad(2). Claimed by this client: the graphics
+// pipeline decodes TS_LARGEPOINTERATTRIBUTE and draws the cached pointer shape.
+struct LargePointerCapabilitySet {
+    static constexpr uint16_t kFlagLargePointer = 0x0001;
+
+    uint16_t support_flags = kFlagLargePointer;
+
+    static Status parse(const CapabilitySet& set, LargePointerCapabilitySet& out);
+    CapabilitySet encode() const;
+};
+
+// TS_SOUND_CAPABILITYSET ([MS-RDPBCGR] 2.2.7.1.11), 8 bytes total:
+// soundFlags(2) + pad2octetsA(2). The client MUST send this set when the rdpsnd
+// static virtual channel is advertised; without it the Windows server treats the
+// session as audio-less and never streams SNDC_FORMATS / Wave2 PDUs on rdpsnd.
+struct SoundCapabilitySet {
+    // SOUND_BEEPS_FLAG: the client can play beeps (legacy slow-path sound).
+    static constexpr uint16_t kSoundBeepsFlag = 0x0001;
+
+    uint16_t sound_flags = 0;
+
+    static Status parse(const CapabilitySet& set, SoundCapabilitySet& out);
+    CapabilitySet encode() const;
+};
+
 // Builds the default client capability set used by this project: the sets that
 // a working client must send, with conservative values.
 //
@@ -394,9 +535,14 @@ struct RailCapabilitySet {
 // session may claim TS_RAIL_CAPS. A desktop session that claims it makes the
 // Windows server prepare a RemoteApp session whose desktop is never
 // composited (the client sees a black screen).
+//
+// `audio_redirect` claims the Sound capability set when true (the rdpsnd static
+// virtual channel was advertised). Without it the server streams no audio.
 std::vector<CapabilitySet> BuildDefaultClientCapabilities(uint16_t desktop_width,
                                                            uint16_t desktop_height,
                                                            uint16_t color_depth,
-                                                           bool rail_mode = false);
+                                                           bool rail_mode = false,
+                                                           bool audio_redirect = false);
 
 }  // namespace rtsc::proto
+

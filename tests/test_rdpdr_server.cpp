@@ -102,6 +102,34 @@ std::vector<uint8_t> ClientCapabilityPdu() {
     return caps.encode();
 }
 
+// Builds one general capability set with explicit field values.
+proto::RdpdrCapabilitySet MakeGeneralSet(uint32_t version, uint16_t major,
+                                         uint16_t minor, uint32_t io_code1,
+                                         uint32_t io_code2, uint32_t extended,
+                                         uint32_t extra1, uint32_t extra2) {
+    proto::RdpdrGeneralCapsSet body;
+    body.protocol_major_version = major;
+    body.protocol_minor_version = minor;
+    body.io_code1 = io_code1;
+    body.io_code2 = io_code2;
+    body.extended_pdu = extended;
+    body.extra_flags1 = extra1;
+    body.extra_flags2 = extra2;
+    proto::RdpdrCapabilitySet set;
+    set.header.capability_type = proto::kCapGeneralType;
+    set.header.version = version;
+    set.data = body.encode(version);
+    set.header.capability_length = static_cast<uint16_t>(
+        proto::RdpdrCapabilityHeader::kSize + set.data.size());
+    return set;
+}
+
+// Wraps capability sets into a Client Core Capability Response.
+std::vector<uint8_t> CapsPdu(std::vector<proto::RdpdrCapabilitySet> sets) {
+    proto::RdpdrCoreCapability caps;
+    caps.capabilities = std::move(sets);
+    return caps.encode();
+}
 // Builds the client's announce reply (driven by the server's announce).
 std::vector<uint8_t> ClientAnnounceReply(const RdpdrServer& server) {
     proto::RdpdrClientAnnounceReply reply;
@@ -202,7 +230,12 @@ RTSC_TEST(rdpdr_server_client_announce_brings_server_response_batch) {
         proto::RdpdrGeneralCapsSet general;
         CHECK(proto::RdpdrGeneralCapsSet::parse(set.data, set.header.version,
                                                  general) == proto::Status::Ok);
-        CHECK_EQ(general.io_code1, static_cast<uint32_t>(0));
+        // Advertises exactly the IRP_MJ_* requests the server issues.
+        const uint32_t kExpectedIoCode1 =
+            (1u << proto::kIrpMjCreate) | (1u << proto::kIrpMjClose) |
+            (1u << proto::kIrpMjRead) | (1u << proto::kIrpMjWrite) |
+            (1u << proto::kIrpMjDirectoryControl);
+        CHECK_EQ(general.io_code1, kExpectedIoCode1);
         CHECK_EQ(general.protocol_major_version, static_cast<uint16_t>(1));
         CHECK_EQ(general.protocol_minor_version, static_cast<uint16_t>(0x000C));
         CHECK_EQ(general.extended_pdu, static_cast<uint32_t>(proto::kRdpdrUserLoggedonPdu));
@@ -237,6 +270,8 @@ RTSC_TEST(rdpdr_server_records_client_name_between_announce_messages) {
     std::vector<std::vector<uint8_t>> sent;
     RdpdrServer server = MakeServer(sent);
     server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+    const size_t after_exchange = sent.size();  // announce + 3 replies
 
     proto::RdpdrClientNameRequest name;
     name.unicode_flag = 1;
@@ -246,10 +281,8 @@ RTSC_TEST(rdpdr_server_records_client_name_between_announce_messages) {
     FeedMessage(server, name.encode());
     CHECK_EQ(server.client_name_count(), static_cast<unsigned>(1));
     CHECK(server.client_computer_name() == "HOST1");
-
-    FeedMessage(server, ClientAnnounceReply(server));
-    CHECK_EQ(server.client_name_count(), static_cast<unsigned>(1));
-    CHECK_EQ(sent.size(), static_cast<size_t>(4));  // announce + 3 replies
+    // The name is recorded, not answered: nothing new goes out.
+    CHECK_EQ(sent.size(), after_exchange);
 }
 
 // S3: the client capability that follows the confirm completes the exchange:
@@ -269,6 +302,145 @@ RTSC_TEST(rdpdr_server_client_capability_completes_handshake) {
     CHECK_EQ(sent.size(), after_announce);
 }
 
+// S3b: capability content is validated ([MS-RDPEFS] 2.2.1.2.1 / 2.2.2.7.1).
+RTSC_TEST(rdpdr_server_client_capability_content_validated) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+    const size_t after_exchange = sent.size();
+
+    // Unknown capability type.
+    {
+        proto::RdpdrCapabilitySet unknown;
+        unknown.header.capability_type = 0x99;
+        unknown.header.version = 1;
+        unknown.header.capability_length = proto::RdpdrCapabilityHeader::kSize;
+        FeedMessage(server, CapsPdu({unknown}));
+    }
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server.client_capability_count(), static_cast<unsigned>(0));
+
+    // Unknown general version.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(0, 1, 0x000C, 0x3FFF, 0, 0x7, 0, 0)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(2));
+
+    // protocolMajorVersion != 1.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 2, 0x000C, 0x3FFF, 0, 0x7, 0, 0)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(3));
+
+    // protocolMinorVersion not our own.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 1, 0x0008, 0x3FFF, 0, 0x7, 0, 0)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(4));
+
+    // ioCode2 reserved, must be 0.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 1, 0x000C, 0x3FFF, 1, 0x7, 0, 0)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(5));
+
+    // extendedPDU unknown bit.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 1, 0x000C, 0x3FFF, 0, 0xF, 0, 0)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(6));
+
+    // extraFlags2 reserved, must be 0.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 1, 0x000C, 0x3FFF, 0, 0x7, 0, 1)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(7));
+
+    // ioCode1 unknown bit.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 1, 0x000C, 0x1FFFF, 0, 0x7, 0, 0)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(8));
+
+    // extraFlags1 unknown bit.
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 1, 0x000C, 0x3FFF, 0, 0x7, 2, 0)}));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(9));
+
+    // Nothing was accepted and nothing new was emitted.
+    CHECK_EQ(server.client_capability_count(), static_cast<unsigned>(0));
+    CHECK_EQ(sent.size(), after_exchange);
+}
+
+// S3c: a valid general set is accepted; a capability PDU with zero sets is
+// legal too (capability messages are optional, [MS-RDPEFS] 2.2.1.2.1).
+RTSC_TEST(rdpdr_server_client_capability_valid_and_empty) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+
+    FeedMessage(server, CapsPdu({MakeGeneralSet(2, 1, 0x000C, 0x3FFF, 0, 0x7, 0, 0)}));
+    CHECK_EQ(server.client_capability_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(0));
+
+    // Version 1 general set (no SpecialTypeDeviceCap).
+    FeedMessage(server, CapsPdu({MakeGeneralSet(1, 1, 0x000C, 0x3FFF, 0, 0x7, 0, 0)}));
+    CHECK_EQ(server.client_capability_count(), static_cast<unsigned>(2));
+
+    // Zero capability sets: legal, recorded.
+    FeedMessage(server, CapsPdu({}));
+    CHECK_EQ(server.client_capability_count(), static_cast<unsigned>(3));
+}
+// S3d: the client name is decoded per UnicodeFlag's least significant bit; an
+// ASCII name is kept verbatim and a non-zero CodePage is malformed
+// ([MS-RDPEFS] 2.2.2.4).
+RTSC_TEST(rdpdr_server_client_name_ascii_and_codepage) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+
+    proto::RdpdrClientNameRequest ascii;
+    ascii.unicode_flag = 0;
+    ascii.code_page = 0;
+    ascii.computer_name = {'H', 'O', 'S', 'T', '1', 0};
+    ascii.computer_name_len = static_cast<uint32_t>(ascii.computer_name.size());
+    FeedMessage(server, ascii.encode());
+    CHECK_EQ(server.client_name_count(), static_cast<unsigned>(1));
+    CHECK(server.client_computer_name() == "HOST1");
+
+    // Upper bits of UnicodeFlag are ignored: 0x2 is ASCII.
+    proto::RdpdrClientNameRequest upper_bits;
+    upper_bits.unicode_flag = 0x2;
+    upper_bits.code_page = 0;
+    upper_bits.computer_name = {'A', 'B', 0};
+    upper_bits.computer_name_len =
+        static_cast<uint32_t>(upper_bits.computer_name.size());
+    FeedMessage(server, upper_bits.encode());
+    CHECK_EQ(server.client_name_count(), static_cast<unsigned>(2));
+    CHECK(server.client_computer_name() == "AB");
+
+    // CodePage MUST be 0.
+    proto::RdpdrClientNameRequest bad_page;
+    bad_page.unicode_flag = 0;
+    bad_page.code_page = 1252;
+    bad_page.computer_name = {'C', 0};
+    bad_page.computer_name_len = 2;
+    FeedMessage(server, bad_page.encode());
+    CHECK_EQ(server.client_name_count(), static_cast<unsigned>(2));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(1));
+}
+// D5: a device list whose DeviceCount does not account for every byte is
+// malformed: no reply is fabricated for the declared devices.
+RTSC_TEST(rdpdr_server_device_list_trailing_bytes_rejected) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+
+    proto::RdpdrDeviceListAnnounce list;
+    proto::RdpdrDeviceAnnounce device;
+    device.device_type = 2;
+    device.device_id = 7;
+    device.device_data_length = 0;
+    list.devices.push_back(device);
+    list.device_count = 1;
+    std::vector<uint8_t> encoded = list.encode();
+    encoded.push_back(0);  // trailing byte
+    FeedMessage(server, encoded);
+
+    CHECK_EQ(server.device_list_announce_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server.device_reply_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK(!server.device_announced(7));
+}
 // S4: out-of-order and malformed input is ignored and counted, never answered.
 RTSC_TEST(rdpdr_server_ignores_out_of_order_and_malformed) {
     std::vector<std::vector<uint8_t>> sent;
@@ -316,6 +488,52 @@ RTSC_TEST(rdpdr_server_ignores_out_of_order_and_malformed) {
     CHECK_EQ(sent.size(), after_exchange);
 }
 
+// S4b: capability / device list / client name before the client announce reply
+// are out of order: the handshake has not reached READY.
+RTSC_TEST(rdpdr_server_pre_announce_messages_are_out_of_order) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+
+    FeedMessage(server, ClientCapabilityPdu());
+    proto::RdpdrDeviceListAnnounce list;  // empty
+    FeedMessage(server, list.encode());
+    proto::RdpdrClientNameRequest name;
+    name.unicode_flag = 1;
+    name.code_page = 0;
+    name.computer_name = proto::RdpdrEncodeUtf16("HOST1");
+    name.computer_name_len = static_cast<uint32_t>(name.computer_name.size());
+    FeedMessage(server, name.encode());
+
+    CHECK_EQ(server.out_of_order_count(), static_cast<unsigned>(3));
+    CHECK_EQ(server.client_capability_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server.device_list_announce_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server.client_name_count(), static_cast<unsigned>(0));
+    CHECK(server.phase() == RdpdrServer::Phase::kAwaitClientAnnounce);
+    CHECK_EQ(sent.size(), static_cast<size_t>(1));  // only the server announce
+}
+
+// S4c: an announce reply carrying a foreign client id is rejected; the correct
+// id still completes the handshake.
+RTSC_TEST(rdpdr_server_rejects_foreign_client_id) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+
+    proto::RdpdrClientAnnounceReply foreign;
+    foreign.version_major = 1;
+    foreign.version_minor = 0x000C;
+    foreign.client_id = server.client_id() + 1;
+    FeedMessage(server, foreign.encode());
+    CHECK_EQ(server.client_announce_count(), static_cast<unsigned>(0));
+    CHECK_EQ(server.out_of_order_count(), static_cast<unsigned>(1));
+    CHECK_EQ(sent.size(), static_cast<size_t>(1));
+    CHECK(server.phase() == RdpdrServer::Phase::kAwaitClientAnnounce);
+
+    FeedMessage(server, ClientAnnounceReply(server));
+    CHECK_EQ(server.client_announce_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server.out_of_order_count(), static_cast<unsigned>(1));
+}
 // S5: v1 advertises an empty device list: the server never sends a device
 // announce or reply, and the client's own (empty) device list is only counted.
 RTSC_TEST(rdpdr_server_never_sends_devices) {
@@ -366,6 +584,49 @@ RTSC_TEST(rdpdr_server_answers_one_announced_device) {
     CHECK_EQ(reply.result_code, static_cast<uint32_t>(0));  // SUCCESS
 }
 
+// D3: SubmitIrp rejects a device the client never announced (and device id 0,
+// which is reserved), sending nothing.
+RTSC_TEST(rdpdr_server_submit_irp_rejects_unannounced_device) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+    const size_t before = sent.size();
+
+    CHECK_EQ(server.CreateFile(99, "C:\\a", 0, 0, nullptr),
+             static_cast<uint32_t>(0));
+    CHECK_EQ(server.CreateFile(0, "C:\\a", 0, 0, nullptr),
+             static_cast<uint32_t>(0));
+    CHECK_EQ(sent.size(), before);
+    CHECK(!server.device_announced(99));
+}
+
+// D4: SubmitIrp accepts a device from the client's announce list and emits the
+// IOREQUEST PDU.
+RTSC_TEST(rdpdr_server_submit_irp_accepts_announced_device) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+
+    proto::RdpdrDeviceListAnnounce list;
+    proto::RdpdrDeviceAnnounce device;
+    device.device_type = 2;  // RDPDR_DTYP_FILESYSTEM
+    device.device_id = 7;
+    device.device_data_length = 0;
+    list.devices.push_back(device);
+    list.device_count = static_cast<uint32_t>(list.devices.size());
+    FeedMessage(server, list.encode());
+    CHECK(server.device_announced(7));
+
+    const size_t before = sent.size();
+    const uint32_t completion_id =
+        server.CreateFile(7, "C:\\a", 0, 0, nullptr);
+    CHECK(completion_id != 0);
+    CHECK_EQ(sent.size(), before + 1);
+    const proto::RdpdrPdu pdu = DecodeSent(sent.back());
+    CHECK(pdu.header.packet_id == proto::kPakidCoreDeviceIorequest);
+}
 // D2: two announced devices get two replies, each carrying its own id.
 RTSC_TEST(rdpdr_server_answers_each_announced_device) {
     std::vector<std::vector<uint8_t>> sent;
@@ -450,4 +711,110 @@ RTSC_TEST(rdpdr_server_stray_device_io_request_ignored_and_counted) {
     CHECK(!HasSent(sent, proto::kPakidCoreDeviceIocompletion));
 }
 
+// S7: a STATUS_SUCCESS completion whose typed payload is truncated is
+// malformed, not a fake success: the callback must not fire and the
+// outstanding entry must be dropped.
+RTSC_TEST(rdpdr_server_truncated_success_completion_is_malformed) {
+    std::vector<std::vector<uint8_t>> sent;
+    RdpdrServer server = MakeServer(sent);
+    server.Start();
+    FeedMessage(server, ClientAnnounceReply(server));
+
+    // The device must be announced before the server will issue I/O for it.
+    proto::RdpdrDeviceListAnnounce announce;
+    proto::RdpdrDeviceAnnounce dev;
+    dev.device_type = 2;
+    dev.device_id = 7;
+    dev.device_data_length = 0;
+    announce.devices.push_back(dev);
+    announce.device_count = 1;
+    FeedMessage(server, announce.encode());
+
+    bool read_called = false;
+    uint32_t read_status = 0xFFFFFFFF;
+    const uint32_t read_cid = server.ReadFile(
+        7, 1, 0, 4, [&](uint32_t st, const std::vector<uint8_t>&) {
+            read_called = true;
+            read_status = st;
+        });
+    CHECK(read_cid != 0);
+
+    uint32_t completion_id = 0;
+    for (const auto& chunk : sent) {
+        const std::vector<uint8_t> body = StrictBody(chunk);
+        proto::RdpdrPdu pdu;
+        if (proto::RdpdrPdu::parse(body.data(), body.size(), pdu) !=
+            proto::Status::Ok) {
+            continue;
+        }
+        if (pdu.header.packet_id != proto::kPakidCoreDeviceIorequest) continue;
+        proto::RdpdrDeviceIoRequest request;
+        if (proto::RdpdrDeviceIoRequest::parse(pdu.data, request) ==
+            proto::Status::Ok) {
+            completion_id = request.completion_id;
+        }
+    }
+    CHECK(completion_id != 0);
+
+    // Length declares 4 bytes but none follow.
+    proto::RdpdrDeviceIoCompletion completion;
+    completion.device_id = 7;
+    completion.completion_id = completion_id;
+    completion.io_status = proto::kStatusSuccess;
+    const std::vector<uint8_t> completion_bytes = completion.encode();
+    proto::ByteWriter w;
+    w.bytes(completion_bytes.data(), completion_bytes.size());
+    w.u32le(4);
+    FeedPdu(server, proto::kPakidCoreDeviceIocompletion, w.take());
+    CHECK(!read_called);
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(1));
+    CHECK_EQ(server.outstanding_count(), static_cast<unsigned>(0));
+
+    // A complete payload dispatches normally.
+    proto::ByteWriter good;
+    good.bytes(completion_bytes.data(), completion_bytes.size());
+    good.u32le(4);
+    good.u32le(0x01020304u);
+    FeedPdu(server, proto::kPakidCoreDeviceIocompletion, good.take());
+    // The previous (truncated) completion already consumed the id; a replay is
+    // unknown and must be discarded without touching the callback.
+    CHECK(!read_called);
+    CHECK_EQ(server.unknown_completion_count(), static_cast<unsigned>(1));
+
+    // Create with a bare 12-byte success (no FileId/Information) is malformed.
+    bool create_called = false;
+    const uint32_t create_cid = server.CreateFile(
+        7, "\\tsclient\\C\\x", 0xC0000000u, 0x00000003,
+        [&](uint32_t st, const std::vector<uint8_t>&) {
+            create_called = true;
+            (void)st;
+        });
+    CHECK(create_cid != 0);
+    uint32_t create_completion_id = 0;
+    for (const auto& chunk : sent) {
+        const std::vector<uint8_t> body = StrictBody(chunk);
+        proto::RdpdrPdu pdu;
+        if (proto::RdpdrPdu::parse(body.data(), body.size(), pdu) !=
+            proto::Status::Ok) {
+            continue;
+        }
+        if (pdu.header.packet_id != proto::kPakidCoreDeviceIorequest) continue;
+        proto::RdpdrDeviceIoRequest request;
+        if (proto::RdpdrDeviceIoRequest::parse(pdu.data, request) ==
+            proto::Status::Ok) {
+            create_completion_id = request.completion_id;
+        }
+    }
+    CHECK(create_completion_id != 0);
+
+    proto::RdpdrDeviceIoCompletion bare;
+    bare.device_id = 7;
+    bare.completion_id = create_completion_id;
+    bare.io_status = proto::kStatusSuccess;
+    const std::vector<uint8_t> bare_bytes = bare.encode();
+    FeedPdu(server, proto::kPakidCoreDeviceIocompletion, bare_bytes);
+    CHECK(!create_called);
+    CHECK_EQ(server.malformed_pdu_count(), static_cast<unsigned>(2));
+    CHECK_EQ(server.outstanding_count(), static_cast<unsigned>(0));
+}
 int main() { return rtsc::test::run_all("rtsc_rdpdr_server_tests"); }

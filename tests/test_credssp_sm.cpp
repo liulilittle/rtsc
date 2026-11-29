@@ -1137,4 +1137,83 @@ RTSC_TEST(sealed_field_unknown_version_is_rejected) {
     CHECK(d.complete());
 }
 
+RTSC_TEST(step3_target_info_ends_with_eol_and_z4) {
+    // [MS-NLMP] 2.2.2.7 / 3.3.2: the NTLMv2_CLIENT_CHALLENGE AvPairs are
+    // terminated by MsvAvEOL, and temp ends with ServerName || Z(4).
+    CredsspClient c(TestCreds(), 6);
+    c.SetNonceForTest(FixedNonce());
+    c.SetServerPublicKeyForTest(FromHex("3006020101020101"));
+    Bytes out;
+    CHECK(c.Start(out).ok());
+    TsRequest challenge;
+    challenge.version = 6;
+    challenge.nego_token = ServerChallengeMessage();
+    Bytes wire;
+    CHECK(challenge.Encode(wire).ok());
+    Bytes step3;
+    CHECK(c.OnServerResponse(wire.data(), wire.size(), step3).ok());
+    TsRequest req;
+    CHECK(req.Decode(step3.data(), step3.size()).ok());
+    AuthenticateMessage m;
+    CHECK(m.Decode(req.nego_token.data(), req.nego_token.size()).ok());
+    const Bytes& nt = m.nt_response;
+    CHECK(nt.size() >= size_t{8});
+    CHECK_EQ(nt[nt.size() - 1], static_cast<uint8_t>(0));
+    CHECK_EQ(nt[nt.size() - 2], static_cast<uint8_t>(0));
+    CHECK_EQ(nt[nt.size() - 3], static_cast<uint8_t>(0));
+    CHECK_EQ(nt[nt.size() - 4], static_cast<uint8_t>(0));
+    const size_t eol = nt.size() - 8;
+    CHECK_EQ(nt[eol + 0], static_cast<uint8_t>(0x00));
+    CHECK_EQ(nt[eol + 1], static_cast<uint8_t>(0x00));
+    CHECK_EQ(nt[eol + 2], static_cast<uint8_t>(0x00));
+    CHECK_EQ(nt[eol + 3], static_cast<uint8_t>(0x00));
+}
+
+RTSC_TEST(step3_existing_msv_av_flags_are_updated_in_place) {
+    // [MS-NLMP] 3.1.1.5: when the CHALLENGE already carries MsvAvFlags, the
+    // client sets the MIC bit on that pair; appending a second 0x0006 pair makes
+    // a first-match parser see the MIC bit as unset.
+    ChallengeMessage m;
+    m.flags = ntlm_flag::kUnicode | ntlm_flag::kRequestTarget | ntlm_flag::kSign |
+              ntlm_flag::kSeal | ntlm_flag::kNtlm | ntlm_flag::kAlwaysSign |
+              ntlm_flag::kExtendedSessionSecurity | ntlm_flag::kTargetInfo |
+              ntlm_flag::kVersion | ntlm_flag::k128 | ntlm_flag::kKeyExch |
+              ntlm_flag::k56 | ntlm_flag::kTargetTypeServer;
+    m.server_challenge = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef};
+    m.target_name = "Server";
+    AvPair flags;
+    flags.id = AvId::kFlags;
+    flags.value = {0x00, 0x00, 0x00, 0x00};
+    AvPair ts;
+    ts.id = AvId::kTimestamp;
+    ts.value = FromHex("0000000000000000");
+    m.av_pairs = {flags, ts};
+    Bytes challenge_msg;
+    m.Encode(challenge_msg);
+
+    CredsspClient c(TestCreds(), 6);
+    c.SetNonceForTest(FixedNonce());
+    c.SetServerPublicKeyForTest(FromHex("3006020101020101"));
+    Bytes out;
+    CHECK(c.Start(out).ok());
+    TsRequest challenge;
+    challenge.version = 6;
+    challenge.nego_token = challenge_msg;
+    Bytes wire;
+    CHECK(challenge.Encode(wire).ok());
+    Bytes step3;
+    CHECK(c.OnServerResponse(wire.data(), wire.size(), step3).ok());
+    TsRequest req;
+    CHECK(req.Decode(step3.data(), step3.size()).ok());
+    const auto pairs = TargetInfoAvPairs(req.nego_token);
+    size_t flags_count = 0;
+    bool mic_set = false;
+    for (const auto& p : pairs) {
+        if (p.id != 0x0006) continue;
+        ++flags_count;
+        if (p.value.size() == 4 && (p.value[0] & 0x02) != 0) mic_set = true;
+    }
+    CHECK_EQ(flags_count, static_cast<size_t>(1));
+    CHECK(mic_set);
+}
 int main() { return rtsc::test::run_all("rtsc_credssp_sm_tests"); }

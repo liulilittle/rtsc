@@ -322,4 +322,161 @@ RTSC_TEST(snd_parse_training_confirm_body_echo) {
     CHECK(ParseTrainingConfirmBody({0xEF, 0xBE, 0x00}, t) == Status::NeedMoreData);
 }
 
+// wNumberOfFormats is authoritative: bytes past the last declared format (or
+// payload with a zero count) are a framing error, not padding
+// ([MS-RDPEA] 2.2.2.1).
+RTSC_TEST(snd_server_formats_rejects_count_payload_mismatch) {
+    ByteWriter w;
+    w.u32le(1);
+    w.u32le(0xFFFFFFFF);
+    w.u32le(0);
+    w.u16le(0);
+    w.u16le(2);
+    w.u8(0);
+    w.u16le(8);
+    w.u8(0);
+    for (int i = 0; i < 2; ++i) {
+        w.u16le(1); w.u16le(2); w.u32le(44100); w.u32le(176400); w.u16le(4);
+        w.u16le(16); w.u16le(0);
+    }
+    const auto body = w.take();
+    SndServerFormats sf;
+    CHECK(SndServerFormats::parse(body, sf) == Status::Ok);
+
+    std::vector<uint8_t> fewer = body;
+    fewer[14] = 1;  // declare one format, leave the second as trailing bytes
+    CHECK(SndServerFormats::parse(fewer, sf) == Status::InvalidLength);
+
+    std::vector<uint8_t> none = body;
+    none[14] = 0;
+    none[15] = 0;
+    CHECK(SndServerFormats::parse(none, sf) == Status::InvalidLength);
+}
+
+// The header's cbSize must equal the codec-extra payload length; otherwise the
+// encoded PDU would lie about its own layout.
+RTSC_TEST(snd_client_formats_rejects_cb_size_mismatch) {
+    SndAudioFormat f;
+    f.format_tag = 1;
+    f.channels = 2;
+    f.samples_per_sec = 44100;
+    f.avg_bytes_per_sec = 176400;
+    f.block_align = 4;
+    f.bits_per_sample = 16;
+
+    f.cb_size = 2;
+    f.data = {0x11};
+    CHECK(BuildClientFormatsBody(0, 0xFFFFFFFF, 0, 0, 8, {f}).empty());
+
+    f.cb_size = 0;
+    f.data = {0x11, 0x22};
+    CHECK(BuildClientFormatsBody(0, 0xFFFFFFFF, 0, 0, 8, {f}).empty());
+
+    f.cb_size = 2;
+    const auto good = BuildClientFormatsBody(0, 0xFFFFFFFF, 0, 0, 8, {f});
+    CHECK(!good.empty());
+    SndAudioFormat parsed;
+    CHECK(SndAudioFormat::parse(good.data() + 20, good.size() - 20, parsed) ==
+          Status::Ok);
+    CHECK_EQ(parsed.cb_size, static_cast<uint16_t>(2));
+    CHECK_EQ(parsed.data.size(), static_cast<size_t>(2));
+}
+
+// wNumberOfFormats is 16-bit: a larger list cannot be encoded.
+RTSC_TEST(snd_client_formats_rejects_too_many_formats) {
+    const std::vector<SndAudioFormat> formats(65536);
+    CHECK(BuildClientFormatsBody(0, 0xFFFFFFFF, 0, 0, 8, formats).empty());
+}
+
+// PCM sample frames are channels * bits/8 bytes; a format whose blockAlign
+// contradicts that is self-inconsistent and cannot be decoded.
+RTSC_TEST(snd_pcm_frame_bytes_matches_format_geometry) {
+    SndAudioFormat f;
+    f.format_tag = SndAudioFormat::kFormatPcm;
+    f.channels = 2;
+    f.bits_per_sample = 16;
+    CHECK_EQ(SndPcmFrameBytes(f), static_cast<size_t>(4));
+
+    f.channels = 1;
+    CHECK_EQ(SndPcmFrameBytes(f), static_cast<size_t>(2));
+
+    f.bits_per_sample = 8;
+    CHECK_EQ(SndPcmFrameBytes(f), static_cast<size_t>(1));
+
+    f.channels = 0;
+    CHECK_EQ(SndPcmFrameBytes(f), static_cast<size_t>(0));
+
+    f.channels = 2;
+    f.bits_per_sample = 12;  // not a whole number of bytes per sample
+    CHECK_EQ(SndPcmFrameBytes(f), static_cast<size_t>(0));
+
+    f.bits_per_sample = 16;
+    f.format_tag = 0x0002;  // not PCM: codec-specific framing
+    CHECK_EQ(SndPcmFrameBytes(f), static_cast<size_t>(0));
+}
+
+// Wave Confirm carries exactly wTimeStamp + cConfirmedBlockNo + bPad; the
+// block number must be the one just received, the timestamp may be adjusted by
+// the client's elapsed time ([MS-RDPEA] 2.2.3.8, 3.2.5.2.1.6).
+RTSC_TEST(snd_wave_confirm_body_is_fixed_size) {
+    SndWaveConfirm c;
+    CHECK(ParseWaveConfirmBody({0x34, 0x12, 0x07, 0x00}, c) == Status::Ok);
+    CHECK_EQ(c.time_stamp, static_cast<uint16_t>(0x1234));
+    CHECK_EQ(c.block_no, static_cast<uint8_t>(7));
+    CHECK(ParseWaveConfirmBody({0x34, 0x12, 0x07}, c) == Status::NeedMoreData);
+    CHECK(ParseWaveConfirmBody({0x34, 0x12, 0x07, 0x00, 0x00}, c) ==
+          Status::InvalidLength);
+}
+
+// The Training Confirm body is exactly wTimeStamp + wPackSize and both fields
+// MUST echo the server's Training PDU ([MS-RDPEA] 2.2.3.2, 3.3.5.1.1.5).
+RTSC_TEST(snd_training_confirm_body_is_fixed_size) {
+    SndTraining t;
+    CHECK(ParseTrainingConfirmBody({0xDA, 0x89, 0x00, 0x04}, t) == Status::Ok);
+    CHECK_EQ(t.time_stamp, static_cast<uint16_t>(0x89DA));
+    CHECK_EQ(t.pack_size, static_cast<uint16_t>(0x0400));
+    CHECK(t.data.empty());
+    CHECK(ParseTrainingConfirmBody({0xDA, 0x89, 0x00}, t) ==
+          Status::NeedMoreData);
+    CHECK(ParseTrainingConfirmBody({0xDA, 0x89, 0x00, 0x04, 0x00}, t) ==
+          Status::InvalidLength);
+}
+// The Quality Mode body is exactly wQualityMode + reserved ([MS-RDPEA]
+// 2.2.2.3); trailing bytes are a framing error.
+RTSC_TEST(snd_quality_mode_body_is_fixed_size) {
+    SndQualityModeBody q;
+    CHECK(ParseQualityModeBody({0x01, 0x00, 0x00, 0x00}, q) == Status::Ok);
+    CHECK_EQ(q.quality_mode, static_cast<uint16_t>(1));
+    CHECK(ParseQualityModeBody({0x01, 0x00, 0x00}, q) == Status::NeedMoreData);
+    CHECK(ParseQualityModeBody({0x01, 0x00, 0x00, 0x00, 0x00}, q) ==
+          Status::InvalidLength);
+}
 int main() { return ::rtsc::test::run_all("rtsc_rdpsnd_tests"); }
+
+// SndProlog carries BodySize in 16 bits ([MS-RDPEA] 2.2.3.1), and this
+// parser trusts it: SndPdu::parse takes exactly body_size bytes after the
+// prolog (rdpsnd.cpp:44-48). BuildSndPdu therefore must not accept a body that
+// does not fit, or the wire carries a truncated BodySize and the receiver
+// decodes a short body while treating the remaining bytes as the next PDU --
+// silent protocol desync rather than an error.
+RTSC_TEST(rdpsnd_build_pdu_rejects_a_body_that_does_not_fit_body_size) {
+    const size_t limit = 0xFFFF;  // BodySize is uint16
+    const std::vector<uint8_t> too_big(limit + 1, 0x5A);
+    const auto pdu = BuildSndPdu(SndMsgType::kWave2, too_big);
+    if (!pdu.empty()) {
+        std::printf("  built a PDU for a %zu-byte body (%zu bytes on the wire)\n",
+                    too_big.size(), pdu.size());
+    }
+    CHECK(pdu.empty());
+}
+
+// A body of exactly 65,535 bytes still fits BodySize and must be encoded.
+RTSC_TEST(rdpsnd_build_pdu_accepts_the_largest_body) {
+    const std::vector<uint8_t> at_limit(0xFFFF, 0x5A);
+    const auto pdu = BuildSndPdu(SndMsgType::kWave2, at_limit);
+    CHECK(!pdu.empty());
+    SndPdu parsed;
+    CHECK(SndPdu::parse(pdu.data(), pdu.size(), parsed) == Status::Ok);
+    CHECK_EQ(parsed.prolog.body_size, static_cast<uint16_t>(0xFFFF));
+    CHECK_EQ(parsed.body.size(), at_limit.size());
+}

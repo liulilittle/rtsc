@@ -99,6 +99,13 @@ class RdpUsbClient : public IDrdynvcListener {
     unsigned retract_device_count() const { return retract_device_count_; }
     uint16_t version() const { return version_; }
 
+    // Hot-plug support: the GUI reconciles the enumerator's snapshot against
+    // these each frame, announcing newly inserted devices and removing ones
+    // that were physically unplugged.
+    bool IsDeviceTracked(const std::string& instance_id) const;
+    std::vector<std::string> TrackedInstanceIds() const;
+    uint32_t FindDeviceByInstanceId(const std::string& instance_id) const;
+
  private:
     enum class State { kIdle, kCapabilityExchange, kReady };
 

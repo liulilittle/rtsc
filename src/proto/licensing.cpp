@@ -1,4 +1,4 @@
-﻿#include "rtsc/proto/licensing.h"
+#include "rtsc/proto/licensing.h"
 
 #include <cstring>
 
@@ -649,6 +649,10 @@ std::vector<uint8_t> LicensingPdu::Encode(LicenseMessageType type,
                                      (extended_error
                                           ? LicensePreamble::kExtendedErrorSupported
                                           : 0));
+    // wMsgSize is a u16 ([MS-RDPBCGR] 2.2.1.12.1.1) and LicensingPdu::Parse
+    // requires it to equal the frame size (licensing.cpp, Parse). Narrowing
+    // without a bound would wrap it while the whole body is still written.
+    if (body.size() > 0xFFFF - LicensePreamble::kSize) return {};
     pre.message_size =
         static_cast<uint16_t>(LicensePreamble::kSize + body.size());
     ByteWriter w;

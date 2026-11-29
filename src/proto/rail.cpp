@@ -109,6 +109,11 @@ Status ReadRailPduHeader(ByteReader& r, uint16_t expected_type, size_t& body_siz
 
 std::vector<uint8_t> BuildRailPdu(uint16_t order_type,
                                   const std::vector<uint8_t>& body) {
+    // orderLength is a u16 and ReadRailPduHeader derives the body size from it
+    // (rail.cpp, ReadRailPduHeader), so a wrapped length makes the peer read a
+    // truncated order even though the whole body is still written. Every RAIL
+    // encoder funnels through here, so this is the single guard point.
+    if (body.size() > 0xFFFF - RailPduHeader::kSize) return {};
     std::vector<uint8_t> out;
     out.reserve(RailPduHeader::kSize + body.size());
     ByteWriter w;

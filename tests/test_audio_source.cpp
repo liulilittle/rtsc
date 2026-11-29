@@ -5,6 +5,9 @@
 #include "rtsc/audio/audio_source.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <vector>
 
 #include "test_framework.h"
@@ -89,6 +92,79 @@ RTSC_TEST(sine_source_deterministic_and_continuous) {
     CHECK_EQ(block_a2.size(), block_a1.size());
     CHECK(block_a2 != block_a1);
     CHECK(MaxAbsSample(block_a2) >= 8000);
+}
+
+// batch797: the WASAPI capture backend must stay invisible to the Linux build.
+// The gate asserts that `windows.h` never appears in its log, so the file has
+// to be entirely self-guarded; a stray include outside the #if would break it.
+RTSC_TEST(wasapi_loopback_source_is_fully_platform_guarded) {
+#ifdef RTSC_SOURCE_DIR
+    const std::filesystem::path path =
+        std::filesystem::path(RTSC_SOURCE_DIR) / "src" / "audio" /
+        "wasapi_loopback.cpp";
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        std::printf("  SKIP wasapi_loopback_source_is_fully_platform_guarded: "
+                    "cannot open %s\n", path.string().c_str());
+        return;
+    }
+    std::string text;
+    std::string line;
+    while (std::getline(in, line)) {
+        text += line;
+        text.push_back('\n');
+    }
+    // The first non-comment, non-blank, non-include line must be the guard.
+    const size_t guard = text.find("#if defined(_WIN32)");
+    CHECK(guard != std::string::npos);
+    const size_t windows_include = text.find("<Windows.h>");
+    const size_t audioclient = text.find("<audioclient.h>");
+    CHECK(windows_include == std::string::npos ||
+          windows_include > guard);
+    CHECK(audioclient == std::string::npos || audioclient > guard);
+    CHECK(text.find("#endif  // _WIN32") != std::string::npos);
+#else
+    std::printf("  FAIL: RTSC_SOURCE_DIR not defined; cannot locate source\n");
+    CHECK(false);
+#endif
+}
+
+// `--audio wasapi` must be wired on Windows only, and the host must probe the
+// factory before installing it -- silently installing an unavailable source is
+// what made the first run look like a missing endpoint.
+RTSC_TEST(server_host_offers_the_wasapi_capture_mode) {
+#ifdef RTSC_SOURCE_DIR
+    const std::filesystem::path path =
+        std::filesystem::path(RTSC_SOURCE_DIR) / "tools" / "rtsc_server" /
+        "main.cpp";
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        std::printf("  SKIP server_host_offers_the_wasapi_capture_mode\n");
+        return;
+    }
+    std::string text;
+    std::string line;
+    while (std::getline(in, line)) {
+        text += line;
+        text.push_back('\n');
+    }
+#ifdef _WIN32
+    CHECK(text.find("\"wasapi\"") != std::string::npos);
+    CHECK(text.find("CreateWasapiLoopbackSource()") != std::string::npos);
+    // The probe-then-install pattern: availability is checked before the
+    // factory is stored, and unavailability is reported rather than ignored.
+    const size_t probe = text.find("available");
+    CHECK(probe != std::string::npos);
+    const size_t report = text.find("wasapi-loopback UNAVAILABLE");
+    CHECK(report != std::string::npos);
+#else
+    // Off Windows the option must not exist at all.
+    CHECK(text.find("\"wasapi\"") == std::string::npos);
+#endif
+#else
+    std::printf("  FAIL: RTSC_SOURCE_DIR not defined; cannot locate source\n");
+    CHECK(false);
+#endif
 }
 
 int main() { return rtsc::test::run_all("rtsc_audio_source_tests"); }

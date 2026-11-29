@@ -48,7 +48,13 @@
 //   --audio MODE      server-side audio capture for the rdpsnd virtual
 //                     channel: "off" (default; no capture) or "sine" (a
 //                     deterministic 440 Hz test tone through the same source
-//                     seam a WASAPI loopback backend will use later)
+//                     seam a WASAPI loopback backend uses)
+#ifdef _WIN32
+//                     , or "wasapi": loopback-capture this computer's own
+//                     playback ([MS-Learn] Loopback Recording). Requires an
+//                     available render endpoint; refused with a log line
+//                     otherwise. Privacy: opt-in like --allow-input.
+#endif
 //   --allow-input     hand the local interactive desktop to the remote client:
 //                     inbound keyboard and pointer events are injected with
 //                     SendInput (default off). DANGEROUS: the peer can operate
@@ -88,7 +94,9 @@
 #include "rtsc/net/tls.h"
 #include "rtsc/server/desktop_input.h"
 #include "rtsc/server/server.h"
+#include "diag_format.h"
 #include "rtsc/util/crash_guard.h"
+#include "rtsc/util/timer_resolution.h"
 
 namespace {
 
@@ -103,6 +111,11 @@ struct Options {
     bool any_user = false;
     bool allow_any_credentials = false;
     bool test_pattern = false;
+    // Stream the desktop through the RDPGFX Graphics dynamic channel once the
+    // client completes its capability exchange ([MS-RDPEGFX] 2.2). Off by
+    // default: a client that advertises SUPPORT_DYNVC_GFX_PROTOCOL but never
+    // confirms the exchange would otherwise receive no graphics at all.
+    bool rdpgfx = false;
     int monitor = -1;
     uint16_t width = 1280;
     uint16_t height = 1024;
@@ -113,7 +126,7 @@ struct Options {
     std::string tls_cert_path;
     std::string tls_key_path;
     // Server-side audio capture for the rdpsnd virtual channel.
-    enum class AudioSource { kOff, kSine };
+    enum class AudioSource { kOff, kSine, kWasapi };
     AudioSource audio = AudioSource::kOff;  // default: no capture (privacy)
     // Desktop input injection: off by default; the peer can operate the local
     // desktop (a stronger grant than screen viewing).
@@ -131,9 +144,13 @@ void usage() {
         "%s\n"
         "usage: rtsc_server_host [--port N] [--enhanced|--no-enhanced] [--user U]\n"
         "                       [--domain D] [--password P] [--any-user]\n"
-        "                       [--allow-any-credentials] [--test-pattern]\n"
+        "                       [--allow-any-credentials] [--test-pattern] [--rdpgfx]\n"
         "                       [--monitor N] [--width W] [--height H]\n"
-        "                       [--once] [--seconds N] [--audio off|sine]\n"
+        "                       [--once] [--seconds N] [--audio off|sine"
+#ifdef _WIN32
+        "|wasapi"
+#endif
+        "]\n"
         "                       [--allow-input] [--allow-input-unverified]\n"
         "                       [--max-input-sessions N]\n"
         "                       [--tls-cert FILE] [--tls-key FILE]\n"
@@ -229,7 +246,31 @@ bool ParseOptions(int argc, char** argv, Options& opt) {
         if (arg == "--port") {
             std::string v;
             if (!need(v)) return false;
-            opt.port = static_cast<uint16_t>(std::atoi(v.c_str()));
+            // Port 0 means "let the OS pick one" and is a documented value,
+            // so parse the whole range here instead of reusing ParseDimension
+            // (which refuses 0). A typo must still be rejected: atoi would
+            // turn "abc" into 0 and silently bind an ephemeral port.
+            if (v.empty()) {
+                std::printf("invalid --port: empty value (expected 0..65535)\n");
+                return false;
+            }
+            long port_value = 0;
+            for (const char c : v) {
+                if (c < '0' || c > '9') {
+                    std::printf(
+                        "invalid --port: '%s' is not a decimal number in "
+                        "0..65535\n",
+                        v.c_str());
+                    return false;
+                }
+                port_value = port_value * 10 + (c - '0');
+                if (port_value > 65535) {
+                    std::printf("invalid --port: '%s' is outside 0..65535\n",
+                                v.c_str());
+                    return false;
+                }
+            }
+            opt.port = static_cast<uint16_t>(port_value);
         } else if (arg == "--enhanced") {
             opt.enhanced = true;
         } else if (arg == "--no-enhanced") {
@@ -246,10 +287,26 @@ bool ParseOptions(int argc, char** argv, Options& opt) {
             opt.allow_any_credentials = true;
         } else if (arg == "--test-pattern") {
             opt.test_pattern = true;
+        } else if (arg == "--rdpgfx") {
+            opt.rdpgfx = true;
         } else if (arg == "--monitor") {
             std::string v;
             if (!need(v)) return false;
-            opt.monitor = std::atoi(v.c_str());
+            // -1 selects the virtual screen; anything else is a zero-based
+            // index. atoi would accept "abc" as 0 and silently capture the
+            // first monitor instead of the requested one.
+            if (v == "-1") {
+                opt.monitor = -1;
+            } else {
+                size_t index = 0;
+                if (!ParseCount(v, "--monitor", &index)) return false;
+                if (index > 0x7FFFFFFF) {
+                    std::printf("invalid --monitor: %s is too large\n",
+                                v.c_str());
+                    return false;
+                }
+                opt.monitor = static_cast<int>(index);
+            }
         } else if (arg == "--width") {
             std::string v;
             if (!need(v)) return false;
@@ -267,9 +324,22 @@ bool ParseOptions(int argc, char** argv, Options& opt) {
                 opt.audio = Options::AudioSource::kOff;
             } else if (v == "sine") {
                 opt.audio = Options::AudioSource::kSine;
+#ifdef _WIN32
+            } else if (v == "wasapi") {
+                // System-audio loopback capture. The operator opts in
+                // explicitly: capturing what this machine plays is a privacy
+                // grant on par with --allow-input.
+                opt.audio = Options::AudioSource::kWasapi;
+#endif
             } else {
-                std::printf("invalid --audio: '%s' (expected off or sine)\n",
-                            v.c_str());
+                std::printf("invalid --audio: '%s' (expected off or sine%s)\n",
+                            v.c_str(),
+#ifdef _WIN32
+                            " or wasapi"
+#else
+                            ""
+#endif
+                        );
                 return false;
             }
         } else if (arg == "--allow-input") {
@@ -346,6 +416,12 @@ class SessionLog {
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     rtsc::util::InstallCrashGuard("rtsc_server_host");
+    // batch548: each session's ActiveLoop waits on transport_->Read(), whose
+    // bounded timeout is quantized to the Windows timer tick (15.6 ms). The
+    // desktop refresh and channel pumps are serviced on that same cadence, so
+    // a tick-quantized read also delays packet handling by up to a tick. The
+    // GUI raises the resolution for the same reason (batch547).
+    rtsc::util::ScopedHighResolutionTimer high_resolution_timer(1);
 
     Options opt;
     if (argc > 1 && (std::strcmp(argv[1], "-h") == 0 ||
@@ -394,6 +470,9 @@ int main(int argc, char** argv) {
     // only widens it when --allow-any-credentials is passed (which is
     // announced below and in the help).
     cfg.accept_any_credentials = opt.allow_any_credentials;
+    // Off unless asked for: an RDPGFX-capable client that never completes the
+    // exchange would otherwise get no graphics at all.
+    cfg.enable_rdpgfx = opt.rdpgfx;
     cfg.enable_enhanced_security = opt.enhanced;
     // The server only consults an installed sink when this is true; the flag
     // mirrors --allow-input so the default configuration never injects.
@@ -443,6 +522,7 @@ int main(int argc, char** argv) {
             return rtsc::audio::CreateSineSource();
         };
     }
+#ifdef _WIN32
 
     // Clipboard redirection (CLIPRDR): every session serves one shared host
     // clipboard. On platforms without a backend CreatePlatformClipboard()
@@ -470,6 +550,27 @@ int main(int argc, char** argv) {
     }
 
     SessionLog log(opt.log_path);
+    // `--audio wasapi` captures the host's rendered audio through the same seam.
+    // The factory must report failure rather than silently degrade: when no
+    // loopback stream can be opened the operator is told and capture stays off.
+    if (opt.audio == Options::AudioSource::kWasapi) {
+        // Probe once so the operator learns immediately whether loopback is
+        // possible on this machine; the factory then creates one fresh source
+        // per session (the seam's contract: each RdpsndServer owns its source).
+        const bool available = rtsc::audio::CreateWasapiLoopbackSource() != nullptr;
+        if (available) {
+            cfg.audio_source_factory = [] {
+                return rtsc::audio::CreateWasapiLoopbackSource();
+            };
+            log.line("audio: wasapi-loopback enabled (capturing this "
+                     "computer's playback)");
+        } else {
+            log.line("audio: wasapi-loopback UNAVAILABLE (no shared-mode "
+                     "loopback render endpoint); capture stays off");
+        }
+    }
+#endif
+
     log.line(std::string(kVersion) + " starting");
     log.line("port=" + std::to_string(cfg.port) +
              " enhanced=" + (opt.enhanced ? "true" : "false") +
@@ -482,8 +583,9 @@ int main(int argc, char** argv) {
              std::string(clipboard_unavailable ? "unavailable (null backend)"
                                                : "enabled") +
              " audio=" +
-             std::string(opt.audio == Options::AudioSource::kSine ? "sine"
-                                                                   : "off") +
+             std::string(opt.audio == Options::AudioSource::kSine    ? "sine"
+                         : opt.audio == Options::AudioSource::kWasapi ? "wasapi"
+                                                                     : "off") +
              " input=" + (opt.allow_input ? "on" : "off") +
              " input_max_sessions=" +
              std::to_string(opt.max_input_sessions));
@@ -610,6 +712,16 @@ int main(int argc, char** argv) {
         printed_input = stats;
         printed_input_valid = true;
     };
+    // batch533: the protocol-level counters live on Server (the PDU decoder),
+    // not on the sink. Log them next to the sink line so an operator sees a
+    // malformed/unknown-event condition instead of a silent decode drop.
+    auto log_protocol_counters = [&]() {
+        log.line(rtsc::server::FormatServerInputCounters(
+            server.malformed_input_pdu_count(),
+            server.unknown_input_event_count(),
+            server.input_release_failure_count(),
+            server.input_lease_denied_count()));
+    };
     // One sample: the first one always prints (there is no baseline yet), later
     // ones only when a counter moved. Both the decision and the text live in
     // PeriodicInputStatsLine, so the "no change -> no line" requirement is unit
@@ -637,6 +749,7 @@ int main(int argc, char** argv) {
         log.line("serving one connection");
         const bool served = server.ServeOne();
         log_input_stats("final");
+        log_protocol_counters();
         log.line(served ? "session served; exiting" : "no connection accepted");
         server.Stop();
         return served ? 0 : 1;
@@ -658,6 +771,20 @@ int main(int argc, char** argv) {
     // a busy peer cannot flood the log.
     constexpr auto kInputStatsInterval = std::chrono::seconds(5);
     constexpr auto kLeaseSummaryInterval = std::chrono::seconds(1);
+    // batch545: per-session channel counters, sampled on the same cadence as
+    // the injection stats and printed only when a session's line changed.
+    std::vector<std::string> printed_session_lines;
+    auto log_session_diag_if_changed = [&]() {
+        const auto samples = server.SnapshotSessions();
+        std::vector<std::string> lines;
+        lines.reserve(samples.size());
+        for (const auto& sample : samples) {
+            lines.push_back(rtsc::server::diag::FormatSessionDiagLine(sample));
+        }
+        if (lines == printed_session_lines) return;
+        printed_session_lines = lines;
+        for (const auto& line : lines) log.line(line);
+    };
     auto next_input_stats =
         std::chrono::steady_clock::now() + kInputStatsInterval;
     auto next_lease_summary =
@@ -708,6 +835,7 @@ int main(int argc, char** argv) {
         if (now >= next_input_stats) {
             next_input_stats = now + kInputStatsInterval;
             log_input_stats_if_changed();
+            log_session_diag_if_changed();
         }
         if (bounded && now >= deadline) {
             log.line("run window elapsed; stopping");
@@ -718,5 +846,6 @@ int main(int argc, char** argv) {
     server.Stop();
     runner.join();
     log_input_stats("final");
+    log_protocol_counters();
     return 0;
 }

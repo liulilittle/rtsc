@@ -163,6 +163,11 @@ Status DecodeRdp6Plane(const uint8_t* data, size_t size, bool rle,
 Status DecodeRdp6Bitmap(const uint8_t* data, size_t size, uint16_t width,
                         uint16_t height, DecodedBitmap& out) {
     if (data == nullptr || width == 0 || height == 0) return Status::InvalidField;
+    // Reject before the four plane buffers: the planes are sized from
+    // width*height even when the (compressed) stream is tiny.
+    if (static_cast<uint64_t>(width) * height > kMaxBitmapPixels) {
+        return Status::InvalidField;
+    }
     if (size < 1) return Status::NeedMoreData;
 
     Rdp6FormatHeader h;

@@ -25,6 +25,22 @@ class AudioCaptureSource {
  public:
     virtual ~AudioCaptureSource() = default;
 
+    // Cumulative health counters, read by the server that owns the source.
+    // Monotonic, accumulated by the implementation; the struct exists so a
+    // silent capture can be told apart from a refused / lost one on the
+    // session diagnostic line (batch797).
+    struct Stats {
+        // Start() was called and failed (the source stayed unavailable).
+        unsigned start_failed = 0;
+        // The capture device was invalidated or its service stopped while
+        // running; the source reports ok() == false afterwards.
+        unsigned device_lost = 0;
+        // Packets/buffers that were dropped as malformed, out of order or
+        // unreadable (never silently discarded).
+        unsigned rejected = 0;
+    };
+    virtual Stats stats() const { return {}; }
+
     // Starts capture. Returns false when the backend could not start; a
     // non-running source reports ok() == false and Poll yields nothing.
     virtual bool Start() = 0;
@@ -48,5 +64,12 @@ class AudioCaptureSource {
 // phase-continuous across calls, so the server tests and the e2e loopback get
 // a bounded, reproducible PCM stream on any host (including headless CI).
 std::unique_ptr<AudioCaptureSource> CreateSineSource();
+
+// WASAPI loopback capture: records what the host is rendering, so the server
+// can redirect "play on this computer" ([MS-Learn] Loopback Recording). Windows
+// only; returns nullptr whenever no shared-mode loopback stream with a playable
+// 16-bit PCM / 32-bit float engine format can be opened. The caller must treat
+// nullptr as "no capture" and keep the default silence.
+std::unique_ptr<AudioCaptureSource> CreateWasapiLoopbackSource();
 
 }  // namespace rtsc::audio

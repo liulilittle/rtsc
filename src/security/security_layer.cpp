@@ -105,6 +105,14 @@ StepResult SecurityLayer::Step(const uint8_t* in, size_t in_size) {
         pending_cipher_.insert(pending_cipher_.end(), in, in + in_size);
     }
 
+    // A partially-consumed write is resumed before any new work: the caller
+    // drains it after the socket accepts the previous flight.
+    if (!pending_write_.empty()) {
+        StepResult r = EncryptPendingWrite();
+        if (r.want == Want::kFailed) return r;
+        if (r.want == Want::kWrite) return r;
+    }
+
     // Pump across phase boundaries: when a phase completes without producing
     // output (e.g. the TLS handshake finished), the next phase may be able to
     // make progress without any new input. Looping here means the caller never
@@ -369,12 +377,57 @@ StepResult SecurityLayer::EncryptAndWrite(const credssp::Bytes& plaintext) {
         r.want = Want::kRead;
         return r;
     }
+    // Resume a partially-consumed write first: the backend may have reported
+    // kOk with consumed < size on an earlier call (WANT_READ/WANT_WRITE).
+    if (!pending_write_.empty()) {
+        StepResult retry = EncryptPendingWrite();
+        if (retry.want == Want::kFailed) return retry;
+        if (retry.want == Want::kWrite) return retry;
+        // Fully flushed: fall through to the new plaintext.
+    }
     size_t consumed = 0;
     std::vector<uint8_t> tls_out;
     const tls::Error err =
         tls_->Send(plaintext.data(), plaintext.size(), consumed, tls_out);
     if (!err.ok()) {
         return Fail("TLS Send failed: " + err.message);
+    }
+    if (consumed > plaintext.size()) {
+        return Fail("TLS Send consumed more bytes than given");
+    }
+    if (consumed < plaintext.size()) {
+        pending_write_.assign(
+            plaintext.begin() + static_cast<std::ptrdiff_t>(consumed),
+            plaintext.end());
+    }
+    StepResult r;
+    if (!tls_out.empty()) {
+        r.want = Want::kWrite;
+        r.to_wire = std::move(tls_out);
+    } else {
+        r.want = Want::kRead;
+    }
+    return r;
+}
+
+StepResult SecurityLayer::EncryptPendingWrite() {
+    size_t consumed = 0;
+    std::vector<uint8_t> tls_out;
+    const tls::Error err =
+        tls_->Send(pending_write_.data(), pending_write_.size(), consumed,
+                   tls_out);
+    if (!err.ok()) {
+        pending_write_.clear();
+        return Fail("TLS Send failed: " + err.message);
+    }
+    if (consumed > pending_write_.size()) {
+        pending_write_.clear();
+        return Fail("TLS Send consumed more bytes than given");
+    }
+    if (consumed > 0) {
+        pending_write_.erase(
+            pending_write_.begin(),
+            pending_write_.begin() + static_cast<std::ptrdiff_t>(consumed));
     }
     StepResult r;
     if (!tls_out.empty()) {

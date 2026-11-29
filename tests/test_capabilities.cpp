@@ -1,4 +1,4 @@
-﻿#include <cstdint>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -473,7 +473,7 @@ RTSC_TEST(bitmap_cache_rev2_is_fixed_40_bytes) {
     // Byte layout: CacheFlags | Pad2 | NumCellCaches | BitmapCache0CellInfo ...
     const auto& d = set.data;
     CHECK_EQ(d.size(), static_cast<size_t>(36));
-    CHECK_EQ(d[0], static_cast<uint8_t>(0x02));  // CacheFlags low
+    CHECK_EQ(d[0], static_cast<uint8_t>(0x01));  // CacheFlags low (PERSISTENT_KEYS_EXPECTED)
     CHECK_EQ(d[1], static_cast<uint8_t>(0x00));  // CacheFlags high
     CHECK_EQ(d[2], static_cast<uint8_t>(0x00));  // Pad2
     CHECK_EQ(d[3], static_cast<uint8_t>(0x03));  // NumCellCaches
@@ -490,7 +490,7 @@ RTSC_TEST(bitmap_cache_rev2_is_fixed_40_bytes) {
     const Status st = BitmapCacheRev2CapabilitySet::parse(set, back);
     CHECK(st == Status::Ok);
     if (st == Status::Ok) {
-        CHECK_EQ(back.cache_flags, static_cast<uint16_t>(2));
+        CHECK_EQ(back.cache_flags, static_cast<uint16_t>(0x0001));  // PERSISTENT_KEYS_EXPECTED_FLAG
         CHECK_EQ(back.num_cell_caches, static_cast<uint8_t>(3));
         CHECK_EQ(back.cell_info.size(), static_cast<size_t>(3));
         CHECK_EQ(back.cell_info[0], static_cast<uint32_t>(0x64));
@@ -703,6 +703,69 @@ RTSC_TEST(confirm_active_rejects_wrong_type) {
 
 // ---- Default client set ---------------------------------------------------
 
+// [MS-RDPEGDI] 2.2.1.2 / 2.2.1.3: the DrawNineGrid and DrawGDI+ cache
+// capability sets have fixed sizes of 12 and 40 bytes respectively. A wrong
+// expected length would mask a real encoding/parse bug in either set.
+RTSC_TEST(expected_lengths_cover_cache_capability_sets) {
+    // TS_DRAW_NINEGRIDCACHE_CAPABILITYSET: header(4) + supportLevel(4) +
+    // cacheSize(2) + cacheEntries(2) = 12 ([MS-RDPEGDI] 2.2.1.2).
+    CHECK_EQ(ExpectedCapabilityLength(0x0015), static_cast<uint16_t>(12));
+    // TS_DRAW_GDIPLUS_CAPABILITYSET: header(4) + 3 x u32(12) +
+    // GdipCacheEntries(10) + GdipCacheChunkSize(8) +
+    // GdipImageCacheProperties(6) = 40 ([MS-RDPEGDI] 2.2.1.3).
+    CHECK_EQ(ExpectedCapabilityLength(0x0016), static_cast<uint16_t>(40));
+}
+
+// [MS-RDPERP] 3.2.5.1.3: a RAIL client MUST populate the Confirm Active PDU
+// with BOTH the Remote Programs Capability Set and the Window List Capability
+// Set. Without TS_WINDOW_CAPABILITYSET the Windows server never creates the
+// RemoteApp window (observed: exec sent, exec_results=0, no WindowMove).
+RTSC_TEST(rail_client_advertises_window_list_capability_set) {
+    const auto sets = BuildDefaultClientCapabilities(1280, 1024, 24,
+                                                    /*rail_mode=*/true);
+    bool saw_rail = false;
+    bool saw_window = false;
+    for (const auto& set : sets) {
+        if (set.type == CapabilityType::kRail) {
+            saw_rail = true;
+            RailCapabilitySet rail;
+            CHECK(RailCapabilitySet::parse(set, rail) == Status::Ok);
+        }
+        if (set.type == CapabilityType::kWindow) {
+            saw_window = true;
+            WindowListCapabilitySet w;
+            CHECK(WindowListCapabilitySet::parse(set, w) == Status::Ok);
+            CHECK_EQ(w.wnd_support_level,
+                     WindowListCapabilitySet::kLevelSupported);
+            // The declared length MUST match [MS-RDPERP] 2.2.1.1.2 (11 bytes).
+            CHECK_EQ(set.wire_size(), static_cast<size_t>(11));
+        }
+    }
+    CHECK(saw_rail);
+    CHECK(saw_window);
+
+    // A desktop session must NOT claim it.
+    const auto desktop =
+        BuildDefaultClientCapabilities(1280, 1024, 24, /*rail_mode=*/false);
+    for (const auto& set : desktop) {
+        CHECK(set.type != CapabilityType::kWindow);
+    }
+}
+
+RTSC_TEST(window_list_capability_set_round_trips) {
+    WindowListCapabilitySet w;
+    w.wnd_support_level = WindowListCapabilitySet::kLevelSupported;
+    w.num_icon_caches = 3;
+    w.num_icon_cache_entries = 64;
+    const CapabilitySet set = w.encode();
+    CHECK_EQ(set.wire_size(), static_cast<size_t>(11));
+    WindowListCapabilitySet back;
+    CHECK(WindowListCapabilitySet::parse(set, back) == Status::Ok);
+    CHECK_EQ(back.wnd_support_level, w.wnd_support_level);
+    CHECK_EQ(back.num_icon_caches, w.num_icon_caches);
+    CHECK_EQ(back.num_icon_cache_entries, w.num_icon_cache_entries);
+}
+
 RTSC_TEST(default_client_capabilities_are_well_formed) {
     const auto sets = BuildDefaultClientCapabilities(1280, 1024, 24);
     CHECK(sets.size() >= 9);
@@ -801,8 +864,9 @@ RTSC_TEST(default_client_capabilities_omit_server_only_sets) {
 }
 
 // The default order capability set must claim exactly the orders the client
-// implements: negotiation indices 0x00 (DstBlt), 0x01 (PatBlt + OpaqueRect) and
-// 0x02 (ScrBlt), and nothing else ([MS-RDPBCGR] 2.2.7.1.3).
+// implements, by NEGOTIATION index ([MS-RDPBCGR] 2.2.7.1.3): 0x00 DstBlt,
+// 0x01 PatBlt + OpaqueRect, 0x02 ScrBlt, 0x03 MemBlt, 0x04 Mem3Blt -- and
+// nothing else.
 RTSC_TEST(order_support_bits_exact) {
     const auto sets = BuildDefaultClientCapabilities(1280, 1024, 24);
     ByteWriter w;
@@ -818,13 +882,35 @@ RTSC_TEST(order_support_bits_exact) {
     OrderCapabilitySet o;
     CHECK(OrderCapabilitySet::parse(*ord, o) == Status::Ok);
     CHECK_EQ(o.order_support.size(), static_cast<size_t>(32));
-    CHECK_EQ(o.order_support[0x00], static_cast<uint8_t>(1));
-    CHECK_EQ(o.order_support[0x01], static_cast<uint8_t>(1));
-    CHECK_EQ(o.order_support[0x02], static_cast<uint8_t>(1));
+    CHECK_EQ(o.order_support[0x00], static_cast<uint8_t>(1));  // TS_NEG_DSTBLT
+    CHECK_EQ(o.order_support[0x01], static_cast<uint8_t>(1));  // TS_NEG_PATBLT
+    CHECK_EQ(o.order_support[0x02], static_cast<uint8_t>(1));  // TS_NEG_SCRBLT
+    CHECK_EQ(o.order_support[0x03], static_cast<uint8_t>(1));  // TS_NEG_MEMBLT
+    CHECK_EQ(o.order_support[0x04], static_cast<uint8_t>(1));  // TS_NEG_MEM3BLT
     for (size_t i = 0; i < o.order_support.size(); ++i) {
-        if (i == 0x00 || i == 0x01 || i == 0x02) continue;
+        if (i == 0x00 || i == 0x01 || i == 0x02 || i == 0x03 || i == 0x04) {
+            continue;
+        }
         CHECK_EQ(o.order_support[i], static_cast<uint8_t>(0));
     }
+}
+
+RTSC_TEST(order_flags_ex_advertises_cache_bitmap_rev3) {
+    const auto sets = BuildDefaultClientCapabilities(1280, 1024, 24);
+    ByteWriter w;
+    uint16_t count = 0;
+    uint16_t combined = 0;
+    WriteCapabilitySets(w, sets, count, combined);
+    CapabilitySetList list;
+    CHECK(ParseCapabilitySets(w.data().data(), w.data().size(), count, combined,
+                              list) == Status::Ok);
+    const CapabilitySet* ord = list.find(CapabilityType::kOrder);
+    CHECK(ord != nullptr);
+    if (ord == nullptr) return;
+    OrderCapabilitySet o;
+    CHECK(OrderCapabilitySet::parse(*ord, o) == Status::Ok);
+    CHECK((o.order_support_ex_flags &
+          OrderCapabilitySet::kOrderFlagsExCacheBitmapRev3) != 0);
 }
 
 RTSC_TEST(order_support_does_not_claim_unimplemented) {
@@ -841,12 +927,17 @@ RTSC_TEST(order_support_does_not_claim_unimplemented) {
     if (ord == nullptr) return;
     OrderCapabilitySet o;
     CHECK(OrderCapabilitySet::parse(*ord, o) == Status::Ok);
-    // MemBlt / Mem3Blt / SaveBitmap are not implemented, and 0x0A is an unused
-    // index: claiming any of them would be a false declaration.
-    CHECK_EQ(o.order_support[0x03], static_cast<uint8_t>(0));
-    CHECK_EQ(o.order_support[0x04], static_cast<uint8_t>(0));
+    // The unused indices (0x05..0x06, 0x0A, 0x0C..0x0E) and the unimplemented
+    // orders (SaveBitmap 0x0B, GlyphIndex 0x1B) MUST stay clear: claiming any of
+    // them would be a false declaration.
+    CHECK_EQ(o.order_support[0x05], static_cast<uint8_t>(0));
+    CHECK_EQ(o.order_support[0x06], static_cast<uint8_t>(0));
     CHECK_EQ(o.order_support[0x0A], static_cast<uint8_t>(0));
     CHECK_EQ(o.order_support[0x0B], static_cast<uint8_t>(0));
+    CHECK_EQ(o.order_support[0x0C], static_cast<uint8_t>(0));
+    CHECK_EQ(o.order_support[0x0D], static_cast<uint8_t>(0));
+    CHECK_EQ(o.order_support[0x0E], static_cast<uint8_t>(0));
+    CHECK_EQ(o.order_support[0x1B], static_cast<uint8_t>(0));
     CHECK_EQ(o.order_support[0x1C], static_cast<uint8_t>(0));
 }
 
@@ -872,4 +963,243 @@ RTSC_TEST(order_flags_does_not_set_solidpatternbrushonly) {
     CHECK((o.order_flags & OrderCapabilitySet::kSolidPatternBrushOnly) == 0);
 }
 
+// ---- Multifragment Update -------------------------------------------------
+
+RTSC_TEST(multifragment_update_set_is_8_bytes) {
+    MultifragmentUpdateCapabilitySet m;
+    m.max_request_size = 65535;
+    const auto set = m.encode();
+    CHECK_EQ(set.wire_size(), static_cast<size_t>(8));
+    CHECK_EQ(ExpectedCapabilityLength(0x001A), static_cast<uint16_t>(8));
+
+    MultifragmentUpdateCapabilitySet back;
+    CHECK(MultifragmentUpdateCapabilitySet::parse(set, back) == Status::Ok);
+    CHECK_EQ(back.max_request_size, static_cast<uint32_t>(65535));
+}
+
+RTSC_TEST(multifragment_update_set_rejects_short) {
+    CapabilitySet set;
+    set.type = CapabilityType::kMultifragmentUpdate;
+    set.data = {0x01, 0x02, 0x03};  // 3 bytes, one short
+    MultifragmentUpdateCapabilitySet out;
+    CHECK(MultifragmentUpdateCapabilitySet::parse(set, out) ==
+          Status::InvalidLength);
+}
+
+RTSC_TEST(default_client_capabilities_advertise_multifragment) {
+    const auto sets = BuildDefaultClientCapabilities(1280, 1024, 24);
+    bool found = false;
+    for (const auto& set : sets) {
+        if (set.type != CapabilityType::kMultifragmentUpdate) continue;
+        MultifragmentUpdateCapabilitySet m;
+        CHECK(MultifragmentUpdateCapabilitySet::parse(set, m) == Status::Ok);
+        CHECK(m.max_request_size >= 4096);
+        found = true;
+    }
+    CHECK(found);
+}
+
+RTSC_TEST(bitmap_codecs_roundtrip_nscodec) {
+    const auto set = MakeNscodecCapabilitySet();
+    CHECK(set.type == CapabilityType::kBitmapCodecs);
+    // bitmapCodecCount(1) + codecGUID(16) + codecID(1) + propLen(2) + props(3).
+    CHECK_EQ(set.data.size(), static_cast<size_t>(1 + 16 + 1 + 2 + 3));
+
+    BitmapCodecs codecs;
+    CHECK(ParseBitmapCodecs(set.data.data(), set.data.size(), codecs) ==
+          Status::Ok);
+    CHECK_EQ(codecs.codecs.size(), static_cast<size_t>(1));
+    CHECK(codecs.codecs[0].is_nscodec());
+    // [MS-RDPBCGR] 2.2.7.2.10.1.1: NSCodec MUST use codecID 0x01.
+    CHECK_EQ(codecs.codecs[0].codec_id, static_cast<uint8_t>(0x01));
+    CHECK(codecs.codecs[0].properties ==
+          std::vector<uint8_t>({0x01, 0x01, 0x07}));
+}
+
+RTSC_TEST(bitmap_codecs_rejects_truncated) {
+    const auto set = MakeNscodecCapabilitySet();
+    BitmapCodecs codecs;
+    // Truncating inside the 16-byte GUID: NeedMoreData.
+    CHECK(ParseBitmapCodecs(set.data.data(), 1 + 15, codecs) ==
+          Status::NeedMoreData);
+    // A codecPropertiesLength that exceeds the buffer is InvalidLength, not a
+    // silent truncation.
+    std::vector<uint8_t> bad = set.data;
+    bad[1 + 16 + 1] = 0xFF;  // codecPropertiesLength high byte
+    bad[1 + 16 + 2] = 0xFF;
+    CHECK(ParseBitmapCodecs(bad.data(), bad.size(), codecs) ==
+          Status::InvalidLength);
+}
+
+RTSC_TEST(default_client_capabilities_advertise_nscodec) {
+    const auto sets = BuildDefaultClientCapabilities(1280, 1024, 24);
+bool found = false;
+    for (const auto& set : sets) {
+        if (set.type != CapabilityType::kBitmapCodecs) continue;
+        BitmapCodecs codecs;
+        CHECK(ParseBitmapCodecs(set.data.data(), set.data.size(), codecs) ==
+              Status::Ok);
+        CHECK_EQ(codecs.codecs.size(), static_cast<size_t>(1));
+        CHECK(codecs.codecs[0].is_nscodec());
+        CHECK_EQ(codecs.codecs[0].codec_id, static_cast<uint8_t>(0x01));
+        found = true;
+    }
+    CHECK(found);
+}
+
+// [MS-RDPBCGR] 2.2.9.2: the client parses the SURFCMDS fast-path update, so it
+// must claim Set Surface Bits + Frame Marker. Without the capability set the
+// server never sends them.
+RTSC_TEST(default_client_set_advertises_surface_commands) {
+    const auto sets = BuildDefaultClientCapabilities(1280, 1024, 32, false);
+    bool found = false;
+    for (const auto& set : sets) {
+        if (set.type != CapabilityType::kSurfaceCommands) continue;
+        SurfaceCommandsCapabilitySet sc;
+        CHECK(SurfaceCommandsCapabilitySet::parse(set, sc) == Status::Ok);
+        CHECK((sc.cmd_flags & SurfaceCommandsCapabilitySet::kCmdFlagSetSurfaceBits) != 0);
+        CHECK((sc.cmd_flags & SurfaceCommandsCapabilitySet::kCmdFlagFrameMarker) != 0);
+        found = true;
+    }
+    CHECK(found);
+}
+
+// The encoded set is a fixed 12 bytes (4 header + cmdFlags + reserved).
+RTSC_TEST(surface_commands_encode_is_12_bytes) {
+    SurfaceCommandsCapabilitySet sc;
+    const CapabilitySet set = sc.encode();
+    CHECK_EQ(set.data.size(), static_cast<size_t>(8));
+    ByteReader r(set.data.data(), set.data.size());
+    uint32_t flags = 0;
+    CHECK(r.u32le(flags));
+    CHECK((flags & SurfaceCommandsCapabilitySet::kCmdFlagSetSurfaceBits) != 0);
+    CHECK(r.skip(4));  // reserved
+    CHECK(r.empty());
+}
+
+// The Sound capability set must be claimed exactly when audio redirection is on:
+// the Windows server streams no rdpsnd PDUs to a client that omits it, and a
+// client that claims it without the channel would advertise an unusable sink.
+RTSC_TEST(sound_capability_set_follows_audio_redirect) {
+    // Audio off: no Sound set.
+    const auto no_audio =
+        BuildDefaultClientCapabilities(1280, 1024, 24, false, false);
+    bool found_off = false;
+    for (const auto& set : no_audio) {
+        if (set.type == CapabilityType::kSound) found_off = true;
+    }
+    CHECK(!found_off);
+
+    // Audio on: Sound set with SOUND_BEEPS_FLAG, fixed 8-byte total length.
+    const auto with_audio =
+        BuildDefaultClientCapabilities(1280, 1024, 24, false, true);
+    const CapabilitySet* sound = nullptr;
+    for (const auto& set : with_audio) {
+        if (set.type == CapabilityType::kSound) sound = &set;
+    }
+    CHECK(sound != nullptr);
+    if (sound != nullptr) {
+        CHECK_EQ(sound->wire_size(), static_cast<size_t>(8));
+        SoundCapabilitySet s;
+        CHECK(SoundCapabilitySet::parse(*sound, s) == Status::Ok);
+        CHECK((s.sound_flags & SoundCapabilitySet::kSoundBeepsFlag) != 0);
+    }
+
+    // The rest of the list must not change between the two builds.
+    CHECK_EQ(with_audio.size(), no_audio.size() + 1);
+}
+
+// [MS-RDPBCGR] 2.2.7.2.9: a client that implements the Large Pointer update
+// must claim the Large Pointer capability set, or the server never sends a
+// pointer larger than 32x32 (the color pointer cache only carries small ones).
+RTSC_TEST(large_pointer_capability_set_claimed) {
+    const auto sets = BuildDefaultClientCapabilities(1280, 1024, 24);
+    const CapabilitySet* large = nullptr;
+    for (const auto& set : sets) {
+        if (set.type == CapabilityType::kLargePointer) large = &set;
+    }
+    CHECK(large != nullptr);
+    if (large != nullptr) {
+        CHECK_EQ(large->wire_size(), static_cast<size_t>(8));
+        LargePointerCapabilitySet lp;
+        CHECK(LargePointerCapabilitySet::parse(*large, lp) == Status::Ok);
+        CHECK((lp.support_flags &
+               LargePointerCapabilitySet::kFlagLargePointer) != 0);
+    }
+}
+
+// A CONFIRM_ACTIVE PDU describes its own size three times: totalLength (u16),
+// lengthSourceDescriptor (u16) and lengthCombinedCapabilities (u16). Narrowing
+// any of them without a bound makes the receiver read a short PDU and treat
+// the remainder as new input.
+RTSC_TEST(confirm_active_encode_rejects_an_oversized_capability_set) {
+    std::vector<CapabilitySet> sets;
+    CapabilitySet big;
+    big.type = CapabilityType::kBitmap;
+    big.data.assign(0x10000, 0xAB);  // wire_size = 65540 > 0xFFFF
+    sets.push_back(big);
+    CHECK(ConfirmActivePdu::encode(1007, 1, 0x03EA, "MSTSC", sets).empty());
+}
+
+RTSC_TEST(confirm_active_encode_rejects_an_oversized_descriptor) {
+    std::vector<CapabilitySet> sets;
+    CapabilitySet small;
+    small.type = CapabilityType::kGeneral;
+    small.data.assign(4, 0);
+    sets.push_back(small);
+    const std::string huge(0x10000, 'D');
+    CHECK(ConfirmActivePdu::encode(1007, 1, 0x03EA, huge, sets).empty());
+}
+
+RTSC_TEST(confirm_active_encode_accepts_the_largest_fitting_payload) {
+    std::vector<CapabilitySet> sets;
+    CapabilitySet small;
+    small.type = CapabilityType::kGeneral;
+    small.data.assign(4, 0);
+    sets.push_back(small);
+    // 6+4+2+2+2+4+8(small set)+2+2 = 32; keep the descriptor at 4 to stay tiny.
+    const auto bytes = ConfirmActivePdu::encode(1, 2, 3, "ABCD", sets);
+    CHECK(!bytes.empty());
+    CHECK_EQ(bytes[0] | (bytes[1] << 8), static_cast<uint16_t>(bytes.size()));
+}
+
 int main() { return rtsc::test::run_all("rtsc_capabilities_tests"); }
+
+// the number of codecs in TS_BITMAP_CODECS is a u8 ([MS-RDPBCGR]
+// 2.2.7.2.10.1.1), and ParseBitmapCodecs reads exactly that many entries
+// (capabilities.cpp:728-730). WriteBitmapCodecs narrows codecs.codecs.size()
+// to uint8 without a bound, so a set of 256 codecs is written with count 0:
+// the peer parses an empty list and every codec silently disappears.
+RTSC_TEST(capabilities_bitmap_codecs_rejects_a_count_that_does_not_fit_u8) {
+    BitmapCodecs codecs;
+    for (int i = 0; i < 256; ++i) {
+        BitmapCodec c;
+        c.guid = kCodecGuidNscodec;
+        c.codec_id = static_cast<uint8_t>(i);
+        codecs.codecs.push_back(c);
+    }
+    const std::vector<uint8_t> wire = WriteBitmapCodecs(codecs);
+    uint8_t count = 0xFF;
+    if (!wire.empty()) count = wire[0];
+    if (!wire.empty() && count != 256) {
+        std::printf("  encoded %zu codecs with a count byte of %u\n",
+                    codecs.codecs.size(), static_cast<unsigned>(count));
+    }
+    CHECK(wire.empty());
+}
+
+// 255 codecs still fit the u8 count and must round-trip.
+RTSC_TEST(capabilities_bitmap_codecs_accepts_the_u8_limit) {
+    BitmapCodecs codecs;
+    for (int i = 0; i < 255; ++i) {
+        BitmapCodec c;
+        c.guid = kCodecGuidNscodec;
+        c.codec_id = static_cast<uint8_t>(i);
+        codecs.codecs.push_back(c);
+    }
+    const std::vector<uint8_t> wire = WriteBitmapCodecs(codecs);
+    CHECK(!wire.empty());
+    BitmapCodecs parsed;
+    CHECK(ParseBitmapCodecs(wire.data(), wire.size(), parsed) == Status::Ok);
+    CHECK_EQ(parsed.codecs.size(), codecs.codecs.size());
+}

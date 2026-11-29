@@ -128,6 +128,28 @@ bool InputStatsChanged(const InputStats& prev, const InputStats& cur);
 std::string PeriodicInputStatsLine(const InputStats* printed,
                                    const InputStats& current);
 
+// batch533: the PROTOCOL-level input counters. These live on Server (the PDU
+// decoder), not on DesktopInputSink::Stats, so FormatInputStats above cannot
+// carry them; before this formatter existed they appeared in no log line at all.
+//
+//   malformed_pdu   a PDU whose pduType2 is undefined or whose framing is bad;
+//                   it cannot be resynchronised and only its decode is dropped.
+//   unknown_event   a decoded event code this server does not implement; the
+//                   event is counted so a capture can name the client version
+//                   without losing the session.
+//   release_failure ReleaseInput could not hand the release to the sink.
+//   lease_denied    a session asked for the input lease while every slot was
+//                   taken; it drops that event and retries on its next one, so
+//                   this is the operator-visible sign of an over-subscribed
+//                   input budget (ServerConfig::max_input_sessions).
+//
+// Kept pure for the same reason as FormatInputStats: the host's log text must be
+// assertable rather than greppable.
+std::string FormatServerInputCounters(size_t malformed_pdu,
+                                      size_t unknown_event,
+                                      size_t release_failure,
+                                      size_t lease_denied);
+
 // The stable log token for one InputEvent::Kind (e.g. "relative-move").
 //
 // The host used to format this inline in a switch inside its input callback,

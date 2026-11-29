@@ -20,15 +20,18 @@ uint16_t ReadU16Le(const uint8_t* p) {
                                  (static_cast<uint16_t>(p[1]) << 8));
 }
 
-// Reads `cch` UTF-16 code units, dropping trailing null terminators.
+// Reads `cch` UTF-16 code units, dropping trailing null terminators. cch
+// counts the terminator ([MS-RDPEUSB] 2.2.4.2), so an empty or unterminated
+// field is malformed.
 bool ReadUtf16(ByteReader& r, uint32_t cch, std::u16string& out) {
     out.clear();
-    if (cch > r.remaining() / 2) return false;
+    if (cch == 0 || cch > r.remaining() / 2) return false;
     for (uint32_t i = 0; i < cch; ++i) {
         uint16_t ch = 0;
         if (!r.u16le(ch)) return false;
         out.push_back(static_cast<char16_t>(ch));
     }
+    if (out.back() != u'\0') return false;
     while (!out.empty() && out.back() == u'\0') out.pop_back();
     return true;
 }
@@ -225,6 +228,10 @@ Status RdpUsbTsUrb::parse(const uint8_t* data, size_t size, RdpUsbTsUrb& out) {
 }
 
 std::vector<uint8_t> RdpUsbTsUrb::encode() const {
+    // Size is a u16 covering the header plus the body ([MS-RDPEUSB] 2.2.9.1.1)
+    // and RdpUsbTsUrb::parse uses it as the frame length, so a bigger body
+    // would wrap the field and the peer would read a truncated URB.
+    if (body.size() > 0xFFFF - RdpUsbTsUrbHeader::kSize) return {};
     ByteWriter w;
     RdpUsbTsUrbHeader h = header;
     h.size = static_cast<uint16_t>(RdpUsbTsUrbHeader::kSize + body.size());
@@ -263,6 +270,11 @@ Status RdpUsbTsUsbdInterfaceInformation::parse(
     out.number_of_pipes = ReadU32Le(data + 8);
     if (out.length < 12) return Status::InvalidField;
     if (size < out.length) return Status::NeedMoreData;
+    // Length covers the fixed header plus one 12-byte record per pipe; a pipe
+    // count that does not fit is malformed even if the PDU has spare bytes.
+    if (out.number_of_pipes > static_cast<uint32_t>((out.length - 12) / 12)) {
+        return Status::InvalidLength;
+    }
     const uint8_t* p = data + 12;
     size_t consumed = 12;
     for (uint32_t i = 0; i < out.number_of_pipes; ++i) {
@@ -278,6 +290,10 @@ Status RdpUsbTsUsbdInterfaceInformation::parse(
 }
 
 std::vector<uint8_t> RdpUsbTsUsbdInterfaceInformation::encode() const {
+    // Length and NumberOfPipesExpected are u16 and Length must cover one
+    // 12-byte record per pipe (rdpusb.cpp, parse). A wrapped length makes the
+    // peer stop early even though every record is still written.
+    if (pipes.size() > (0xFFFF - 12) / 12) return {};
     ByteWriter w;
     const uint16_t encoded_length =
         static_cast<uint16_t>(12 + pipes.size() * 12);
@@ -298,15 +314,23 @@ Status RdpUsbTsUrbSelectConfiguration::parse(
     if (data == nullptr || size < 8) return Status::NeedMoreData;
     out.configuration_descriptor_is_valid = data[0] != 0;
     out.num_interfaces = ReadU32Le(data + 4);
-    const uint8_t* p = data + 8;
+    // Each interface is bounded by the bytes still available; a declared
+    // Length may include padding but must not run past the PDU, otherwise the
+    // descriptor blob and the next interface would be read out of bounds.
+    size_t consumed = 8;
     for (uint32_t i = 0; i < out.num_interfaces; ++i) {
+        if (consumed > size || size - consumed < 12) {
+            return Status::NeedMoreData;
+        }
         RdpUsbTsUsbdInterfaceInformation iface;
-        const Status s = RdpUsbTsUsbdInterfaceInformation::parse(p, size - 8, iface);
+        const Status s = RdpUsbTsUsbdInterfaceInformation::parse(
+            data + consumed, size - consumed, iface);
         if (s != Status::Ok) return s;
         out.interfaces.push_back(iface);
-        p += iface.length;
+        consumed += iface.length;
     }
-    out.configuration_descriptor.assign(p, data + size);
+    if (consumed > size) return Status::InvalidLength;
+    out.configuration_descriptor.assign(data + consumed, data + size);
     return Status::Ok;
 }
 
@@ -319,6 +343,9 @@ std::vector<uint8_t> RdpUsbTsUrbSelectConfiguration::encode() const {
     w.u32le(num_interfaces);
     for (const RdpUsbTsUsbdInterfaceInformation& i : interfaces) {
         const std::vector<uint8_t> b = i.encode();
+        // An interface that refuses to encode would leave a hole while the
+        // count still claims it is present, so fail the whole message.
+        if (b.empty()) return {};
         w.bytes(b.data(), b.size());
     }
     w.bytes(configuration_descriptor.data(), configuration_descriptor.size());
@@ -338,6 +365,7 @@ std::vector<uint8_t> RdpUsbTsUrbSelectInterface::encode() const {
     ByteWriter w;
     w.u32le(configuration_handle);
     const std::vector<uint8_t> b = interface.encode();
+    if (b.empty()) return {};
     w.bytes(b.data(), b.size());
     return w.take();
 }
@@ -620,7 +648,7 @@ Status RdpUsbTransferInRequest::parse(const uint8_t* data, size_t size,
     ByteReader r(data + RdpUsbHeader::kSize, size - RdpUsbHeader::kSize);
     uint32_t cb = 0;
     if (!r.u32le(cb)) return Status::NeedMoreData;
-    if (r.remaining() < cb + 4) return Status::NeedMoreData;
+    if (r.remaining() < cb || r.remaining() - cb < 4) return Status::NeedMoreData;
     if (RdpUsbTsUrb::parse(r.cursor(), cb, out.ts_urb) != Status::Ok) {
         return Status::InvalidField;
     }
@@ -650,7 +678,7 @@ Status RdpUsbTransferOutRequest::parse(const uint8_t* data, size_t size,
     ByteReader r(data + RdpUsbHeader::kSize, size - RdpUsbHeader::kSize);
     uint32_t cb = 0;
     if (!r.u32le(cb)) return Status::NeedMoreData;
-    if (r.remaining() < cb + 4) return Status::NeedMoreData;
+    if (r.remaining() < cb || r.remaining() - cb < 4) return Status::NeedMoreData;
     if (RdpUsbTsUrb::parse(r.cursor(), cb, out.ts_urb) != Status::Ok) {
         return Status::InvalidField;
     }
@@ -668,7 +696,9 @@ std::vector<uint8_t> RdpUsbTransferOutRequest::encode() const {
     const std::vector<uint8_t> urb = ts_urb.encode();
     w.u32le(static_cast<uint32_t>(urb.size()));
     w.bytes(urb.data(), urb.size());
-    w.u32le(output_buffer_size);
+    // output_buffer_size is the authoritative payload length (the parser reads
+    // exactly this many bytes), so derive it from the buffer itself.
+    w.u32le(static_cast<uint32_t>(output_buffer.size()));
     w.bytes(output_buffer.data(), output_buffer.size());
     return w.take();
 }
@@ -831,6 +861,11 @@ Status RdpUsbTsUsbdInterfaceInformationResult::parse(
     out.number_of_pipes = ReadU32Le(data + 12);
     if (out.length < 16) return Status::InvalidField;
     if (size < out.length) return Status::NeedMoreData;
+    // Same rule as the request-side interface: Length must cover the 20-byte
+    // pipe records it claims.
+    if (out.number_of_pipes > static_cast<uint32_t>((out.length - 16) / 20)) {
+        return Status::InvalidLength;
+    }
     const uint8_t* p = data + 16;
     size_t consumed = 16;
     for (uint32_t i = 0; i < out.number_of_pipes; ++i) {
@@ -846,6 +881,8 @@ Status RdpUsbTsUsbdInterfaceInformationResult::parse(
 }
 
 std::vector<uint8_t> RdpUsbTsUsbdInterfaceInformationResult::encode() const {
+    // Length is a u16 and must cover one 20-byte record per pipe.
+    if (pipes.size() > (0xFFFF - 16) / 20) return {};
     ByteWriter w;
     const uint16_t encoded_length = static_cast<uint16_t>(16 + pipes.size() * 20);
     w.u16le(encoded_length);
@@ -868,24 +905,40 @@ Status RdpUsbTsUrbSelectConfigurationResult::parse(
     if (data == nullptr || size < 8) return Status::NeedMoreData;
     out.configuration_handle = ReadU32Le(data);
     const uint32_t num = ReadU32Le(data + 4);
-    const uint8_t* p = data + 8;
+    // Each interface is bounded by the bytes still available after the
+    // previous one (the request-side SelectConfiguration rule).
+    size_t consumed = 8;
     for (uint32_t i = 0; i < num; ++i) {
+        if (consumed > size || size - consumed < 16) {
+            return Status::NeedMoreData;
+        }
         RdpUsbTsUsbdInterfaceInformationResult iface;
         const Status s = RdpUsbTsUsbdInterfaceInformationResult::parse(
-            p, size - 8, iface);
+            data + consumed, size - consumed, iface);
         if (s != Status::Ok) return s;
         out.interfaces.push_back(iface);
-        p += iface.length;
+        consumed += iface.length;
     }
+    if (consumed > size) return Status::InvalidLength;
     return Status::Ok;
 }
 
 std::vector<uint8_t> RdpUsbTsUrbSelectConfigurationResult::encode() const {
+    // Each interface record carries its own u16 Length, and the result body is
+    // prefixed with an 8-byte header by the caller, so an interface that
+    // refuses to encode must fail the whole message: skipping it would write a
+    // count that does not match the body it describes.
     ByteWriter w;
     w.u32le(configuration_handle);
     w.u32le(static_cast<uint32_t>(interfaces.size()));
+    size_t wire = 8;  // configuration_handle + NumberOfInterfaces
     for (const RdpUsbTsUsbdInterfaceInformationResult& i : interfaces) {
         const std::vector<uint8_t> b = i.encode();
+        if (b.empty()) return {};
+        wire += b.size();
+        // The caller prefixes this body with an 8-byte result header and stores
+        // 8 + size in a u16, so the whole message must stay inside 0xFFFF.
+        if (wire > 0xFFFF - 8) return {};
         w.bytes(b.data(), b.size());
     }
     return w.take();

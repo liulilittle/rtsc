@@ -89,6 +89,8 @@ std::vector<uint8_t> CliprdrFormatList::encode() const {
 Status CliprdrFormatDataRequest::parse(const std::vector<uint8_t>& data,
                                        CliprdrFormatDataRequest& out) {
     if (data.size() < 4) return Status::NeedMoreData;
+    // The body is exactly one formatId ([MS-RDPECLIP] 2.2.5.4).
+    if (data.size() != 4) return Status::InvalidLength;
     ByteReader r(data.data(), data.size());
     r.u32le(out.format_id);
     return Status::Ok;
@@ -141,6 +143,7 @@ Status CliprdrFileContentsResponse::parse(
     const std::vector<uint8_t>& body, bool ok, CliprdrFileContentsResponse& out) {
     out.data.clear();
     if (body.size() < 4) return Status::InvalidLength;
+
     ByteReader r(body.data(), body.size());
     if (!r.u32le(out.stream_id)) return Status::NeedMoreData;
     if (ok && !r.empty()) {
@@ -226,14 +229,18 @@ Status CliprdrFileList::parse(const std::vector<uint8_t>& data,
         r.remaining()) {
         return Status::InvalidLength;
     }
-    out.files.reserve(count);
+    // Parse into a local vector: a failure midway must not leave a partially
+    // decoded list visible to the caller ("validate + commit").
+    std::vector<CliprdrFileDescriptor> files;
+    files.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         CliprdrFileDescriptor descriptor;
         if (CliprdrFileDescriptor::parse(r, descriptor) != Status::Ok) {
             return Status::InvalidLength;
         }
-        out.files.push_back(std::move(descriptor));
+        files.push_back(std::move(descriptor));
     }
+    out.files = std::move(files);
     return Status::Ok;
 }
 
@@ -249,6 +256,32 @@ std::vector<uint8_t> CliprdrFileList::encode() const {
         if (!descriptor.write(w)) return {};
     }
     return w.take();
+}
+
+bool ParseTempDirectoryBody(const uint8_t* data, size_t size,
+                            std::u16string& out) {
+    out.clear();
+    if (data == nullptr || size < 2 || (size % 2) != 0 ||
+        size > kTempDirectoryFieldSize) {
+        return false;
+    }
+    // The field is a fixed-size NUL-terminated string: bytes after the first
+    // terminator MUST be NUL padding ([MS-RDPECLIP] 2.2.2.3).
+    size_t i = 0;
+    while (i + 2 <= size) {
+        const uint16_t ch = static_cast<uint16_t>(data[i]) |
+                            (static_cast<uint16_t>(data[i + 1]) << 8);
+        if (ch == 0) {
+            for (size_t j = i + 2; j < size; ++j) {
+                if (data[j] != 0) return false;
+            }
+            return true;
+        }
+        out.push_back(static_cast<char16_t>(ch));
+        i += 2;
+    }
+    out.clear();
+    return false;
 }
 
 }  // namespace rtsc::proto

@@ -1,8 +1,9 @@
-﻿#include <cstdint>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 #include "rtsc/proto/byte_order.h"
+#include "rtsc/proto/finalization.h"
 #include "rtsc/proto/share.h"
 #include "test_framework.h"
 #include "test_main.h"
@@ -520,4 +521,66 @@ RTSC_TEST(set_error_info_text_is_readable) {
           std::string("unknown error"));
 }
 
+// batch669: [MS-RDPBCGR] 2.2.8.1.1.1.1 totalLength == 0x8000 names a T.128
+// FlowPDU, which MUST be ignored -- it is not a length error. Every caller in
+// this stack checks `total_length != size` and would therefore reject the
+// message, so the parser must expose the marker instead of letting each
+// site guess. rdesktop skips the message (g_next_packet += 8).
+RTSC_TEST(share_control_header_marks_flow_pdu) {
+    auto bytes = FromHex("00 80 07 00 eb 03");  // totalLength 0x8000
+    ShareControlHeader h;
+    CHECK(ShareControlHeader::parse(bytes.data(), bytes.size(), h) == Status::Ok);
+    CHECK(h.is_flow_pdu());
+    // A real PDU keeps the flag clear.
+    auto plain = FromHex("16 00 17 00 eb 03");
+    ShareControlHeader p;
+    CHECK(ShareControlHeader::parse(plain.data(), plain.size(), p) == Status::Ok);
+    CHECK(!p.is_flow_pdu());
+}
+
 int main() { return rtsc::test::run_all("rtsc_share_tests"); }
+// ---- 批612: TS_SHAREDATAHEADER.totalLength must not wrap -------------------
+//
+// BuildSlowPathDataPdu (finalization.cpp:246-247) stores
+// ShareDataHeader::kSize + payload.size() in a uint16 totalLength while still
+// writing the whole payload. ShareDataHeader::parse treats totalLength as the
+// authoritative PDU size (share.cpp:88) and MonitorLayoutPdu::parse compares it
+// to the frame size, so a wrapping totalLength desynchronises the receiver.
+RTSC_TEST(share_build_slow_path_rejects_a_payload_that_does_not_fit_totallength) {
+    const std::vector<uint8_t> payload(0xFFFF - ShareDataHeader::kSize + 1, 0x5A);
+    CHECK(BuildSlowPathDataPdu(1, 1, 0, ShareDataPduType::kUpdate, payload).empty());
+}
+
+RTSC_TEST(share_build_slow_path_accepts_the_largest_payload_that_fits) {
+    // 0xFFFF - kSize == 65517, so totalLength is exactly 0xFFFF.
+    const std::vector<uint8_t> payload(0xFFFF - ShareDataHeader::kSize, 0x5A);
+    const auto bytes =
+        BuildSlowPathDataPdu(1, 1, 0, ShareDataPduType::kUpdate, payload);
+    CHECK(!bytes.empty());
+    ShareDataHeader h;
+    CHECK(ShareDataHeader::parse(bytes.data(), bytes.size(), h) == Status::Ok);
+    CHECK_EQ(h.control.total_length, bytes.size());
+}
+// ---- 批616: numberOfAreas must not wrap ------------------------------------
+//
+// RefreshRectPdu::encode writes numberOfAreas as a u8 (share.cpp) but then
+// iterates the whole vector, while RefreshRectPdu::parse reads exactly that many
+// 8-byte rects. 256 areas therefore encode as count 0 and every rectangle is
+// dropped without either side reporting an error.
+RTSC_TEST(share_refresh_rect_rejects_a_count_that_does_not_fit_u8) {
+    RefreshRectPdu pdu;
+    pdu.rectangles.resize(256);
+    CHECK(pdu.encode().empty());
+}
+
+RTSC_TEST(share_refresh_rect_round_trips_at_the_u8_limit) {
+    RefreshRectPdu pdu;
+    pdu.rectangles.resize(255);
+    const std::vector<uint8_t> bytes = pdu.encode();
+    CHECK(!bytes.empty());
+    CHECK_EQ(bytes.size(), static_cast<size_t>(4 + 8 * 255));
+    CHECK_EQ(bytes[0], static_cast<uint8_t>(255));
+    RefreshRectPdu back;
+    CHECK(RefreshRectPdu::parse(bytes.data(), bytes.size(), back) == Status::Ok);
+    CHECK_EQ(back.rectangles.size(), pdu.rectangles.size());
+}

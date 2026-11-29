@@ -26,6 +26,17 @@ std::string FormatInputStats(const char* reason, const InputStats& stats) {
            std::to_string(stats.dropped_unmapped);
 }
 
+std::string FormatServerInputCounters(size_t malformed_pdu,
+                                      size_t unknown_event,
+                                      size_t release_failure,
+                                      size_t lease_denied) {
+    return std::string("server_input: malformed_pdu=") +
+           std::to_string(malformed_pdu) + " unknown_event=" +
+           std::to_string(unknown_event) + " release_failure=" +
+           std::to_string(release_failure) + " lease_denied=" +
+           std::to_string(lease_denied);
+}
+
 bool InputStatsChanged(const InputStats& prev, const InputStats& cur) {
     return prev.injected != cur.injected ||
            prev.dropped_queue_full != cur.dropped_queue_full ||
