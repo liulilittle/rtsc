@@ -471,4 +471,9 @@
 - Audited drives, serial, printers, USB enumeration/reconcile, audio sink, and shared resources warning at tools/rtsc_gui/main.cpp:2157-2249, 2722-2739, 2955-3000, 3535-3569.
 - Requested-but-unavailable resources set explicit missing flags, print details, and show the unified Windows resources-unavailable MessageBox; USB skipped counts are carried to the diagnostics summary.
 - No product defect found. Full Release/Debug builds and ctest 116/116 x2 remain green.
-- Unverified: physical hot-plug and absent-device MessageBox display on a live machine.
+- Unverified: physical hot-plug and absent-device MessageBox display on a live machine.## Batch939: worktree scope audit
+- `git status --short --untracked-files=all` reports 221 entries across historical evidence, scripts, recordings, generated probes, and prior source work. These are not attributable to the current batch with sufficient certainty and were not deleted or reverted.
+- The only current-batch untracked audit artifact is `docs/spec/desktop-input-send-failure-audit.md`; it is retained for evidence and will be included with the W8 update.
+- `tests/test_drdynvc.cpp` has no content hash difference from HEAD after the temporary test experiment; no source change is retained.
+- No product change in this hygiene batch. Full Release/Debug ctest remains 116/116 x2.
+- Scope rule: never use checkout/reset/restore or delete unclassified worktree artifacts.
