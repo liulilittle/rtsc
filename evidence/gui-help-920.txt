@@ -1,0 +1,74 @@
+rtsc_gui 0.1.0
+usage: rtsc_gui <host> [port] [domain] [user] [password] [width] [height] [backend] [zoom] [fit] [viewport_w] [viewport_h] [multimon] [--rdp] [--frames N] [--seconds N] [--input-probe]
+  --rdp-file <path>: read connection defaults from an mstsc .rdp
+  file (full address, username, domain, desktop size, multimon,
+  smart sizing, screen mode); explicit arguments still win.
+  --save-rdp <path>: write the effective settings as an .rdp file
+  --redirect-com / --no-redirect-com: share every local serial port
+  with the session; --no-redirect-com keeps it off even when the
+  environment or the .rdp file asks for it.
+  --redirect-printers / --no-redirect-printers: share every local
+  printer with the session; --no-redirect-printers is the opt-out.
+  --save-credential: store user/password in the Windows Credential
+  Manager under TERMSRV/<host> and exit; --use-credential fills a
+  missing user/password from there.
+  --rdp  request PROTOCOL_RDP (Standard RDP Security, RC4 data plane)
+  --input-probe: queue one key and one mouse event after activation
+  (automation only; headless loopback input check).
+  port defaults to 3389; width/height: 200-8192, defaulting to the
+  desktop size the server grants (1280x1024), so the default view is
+  1:1 lossless. Values outside 200-8192 are rejected: they cannot be
+  expressed in a DISPLAYCONTROL monitor layout.
+  backend: headless | win32 | x11 | wayland (default: platform).
+  zoom: 1.0 = 1:1. fit: 1 = fit to window (the default: aspect-
+  preserving smart sizing); fit=0 selects the exact 1:1 view.
+  viewport_w/h: force the window surface size (drives auto-resize).
+  --bpp=N: request 4/8/15/16/24/32-bit session color depth (default 32).
+  --disp: enable dynamic display resize (Display Control dynamic
+  virtual channel); a local window resize asks the server to adopt
+  the new size.
+  --microphone[=true|false]: redirect the local microphone into the
+  session (RDPEAI audio input over the drdynvc dynamic channel).
+  Off by default; requires a capture backend, otherwise the session
+  is told no device is available and nothing is streamed.
+  --camera[=true|false]: redirect the local camera into the session
+  (USB video class device redirection over URBDRC, the RDP path for a
+  webcam). Off by default; only UVC-class devices are shared.
+  --record-microphone: also write the redirected microphone capture to
+  a WAV file (rtsc-recording-<UTC>.wav in the working directory), so
+  what was sent can be audited. Off by default.
+  mstsc-compatible: /v:host[:port] (or [ipv6]:port), /w:N, /h:N,
+  /f (fullscreen), /span, /multimon, /admin (console session).
+  Slash options override the positional equivalents; /public,
+  /edit and /migrate are rejected as unsupported.
+  --shell <cmd>: start a program instead of the full desktop (an
+  alternate shell, as the .rdp 'alternate shell' would).
+  --shell-wd <dir>: working directory for --shell.
+  --bitmap-cache-dir=<dir>: keep the persistent bitmap cache
+  (Cache*.bin, RDP8bmp) in <dir> across sessions; default off.
+  --rail: RemoteApp mode (RAIL channel plus INFO_RAIL); only for a
+  published app, a desktop session must not claim it.
+  --drives=<spec> / --no-drives: share local drives (spec like
+  'c', 'c,d', or '*'); --no-drives clears the request.
+  --usb-spec=<spec> / --no-usb: share local USB devices (spec like
+  'ALL' or 'VID:PID,VID:PID'); --no-usb clears the request. A
+  malformed token rejects the whole spec instead of widening it.
+  --relay=host:port: tunnel through an rtsc relay server instead of a
+  direct connection.
+  --ui-debug-port=N: serve the loopback debug JSON port on N.
+  --clipboard[=true|false] / --no-clipboard: share the clipboard.
+  --audio[=true|false] / --no-audio: redirect remote audio to the
+  local device.
+  multimon: 1 = one window per monitor when the server reports a
+  multi-monitor layout; 0 (default) = one span window for the union.
+  --gateway=host:port (or RTSC_GATEWAY): tunnel through an RD Gateway
+  (RDGSP, dual IN/OUT connections) instead of a direct TCP connection.
+  TLS: BOTH layers default to strict validation. Deregulate only with
+  explicit switches: --tls-insecure (inner RDP TLS/CredSSP), and for
+  the gateway TLS --gateway-insecure or --gateway-trust=<64-hex SPKI>.
+  --frames N / --seconds N: bound the run (automation only). The default
+  is unlimited, so a real session renders until the window is closed.
+  In-session: a plain wheel scrolls the remote desktop; Ctrl+wheel
+  zooms (fine steps), Ctrl+1..7 select 100/125/150/200/300/400/500%,
+  Ctrl+0 fits;
+  the View menu offers the same.
