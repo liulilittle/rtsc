@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 
 #include "test_framework.h"
@@ -187,7 +188,10 @@ RTSC_TEST(win32_present_path_routes_through_the_d2d_presenter) {
     CHECK(Contains(present, "InvalidateRect(hwnd_, &r, FALSE);"));
 
     const std::string paint = FunctionBody(src, "case WM_PAINT:", "default:");
-    CHECK(Contains(paint, "presenter_->Repaint(surface_)"));
+    // batch942-V4: the arm stages the picture (RepaintStaged) and presents
+    // once at the end; Repaint would present, paying a second refresh wait.
+    CHECK(Contains(paint, "presenter_->RepaintStaged(surface_)"));
+    CHECK(!Contains(paint, "presenter_->Repaint(surface_)"));
     CHECK(Contains(paint, "PaintConnectionBar(dc)"));
     CHECK(Contains(paint, "BitBlt(dc"));
 
@@ -212,7 +216,15 @@ RTSC_TEST(win32_d2d_presenter_uses_r8g8b8a8_and_dirty_uploads) {
     CHECK(Contains(src, "kSurfaceFormat = DXGI_FORMAT_R8G8B8A8_UNORM;"));
     CHECK(!Contains(src, "kSurfaceFormat = DXGI_FORMAT_B8G8R8A8_UNORM"));
     CHECK(Contains(src, "kOverlayFormat = DXGI_FORMAT_B8G8R8A8_UNORM;"));
-    CHECK(Contains(src, "D2D1_PRESENT_OPTIONS_IMMEDIATELY"));
+    // batch942-V1: a HwndRenderTarget presents on EndDraw. With
+    // D2D1_PRESENT_OPTIONS_IMMEDIATELY it does NOT wait for the display
+    // refresh (Microsoft Learn: "does not wait until the display refreshes to
+    // present"), which tears exactly like a game without vertical sync while a
+    // remote window is dragged. The target must use the default (wait for the
+    // refresh) instead, so removal of the flag is the fix and its presence is
+    // the defect.
+    CHECK(!Contains(src, "D2D1_PRESENT_OPTIONS_IMMEDIATELY"));
+    CHECK(!Contains(src, "D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS"));
     // A GDI-compatible target refuses R8G8B8A8, so the flag must not appear in
     // the target properties (the comment above the code names it as the reason).
     CHECK(!Contains(src, "D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE)"));
@@ -221,17 +233,50 @@ RTSC_TEST(win32_d2d_presenter_uses_r8g8b8a8_and_dirty_uploads) {
 
     // The persistent Surface bitmap is created once per target, never per
     // frame: Present may only upload into it. DrawFrame owns the only
-    // CreateBitmap-free draw loop.
+    // CreateBitmap-free draw loop and is reached once per frame through Draw().
     const std::string present = FunctionBody(src, "bool D2dPresenter::Present(",
                                              "bool D2dPresenter::Repaint(");
     CHECK(!present.empty());
     CHECK(Contains(present, "Upload(surface, dirty)"));
-    CHECK(Contains(present, "DrawFrame()"));
     CHECK(!Contains(present, "CreateBitmap("));
+    // batch942-V2: Present stages the upload only; the frame is presented once
+    // in Draw(), because every EndDraw now waits for the display refresh.
+    CHECK(!Contains(present, "DrawFrame"));
 
     // A full upload must also happen when the first update is partial, so the
     // untracked remainder of the bitmap is never displayed.
     CHECK(Contains(src, "needs_full_upload_"));
+}
+
+// batch942-V2: with PRESENT_OPTIONS_NONE every EndDraw waits for the display
+// refresh (that wait is the tearing fix). PresentRect is called once per dirty
+// region (up to kMaxDirtyRegions = 8), so a per-region EndDraw would block the
+// render loop for up to eight refreshes in one frame -- an 8-frame stall the
+// user would see as a stutter, and the wait would be paid eight times for one
+// visible frame. The presenter must therefore present at most once per frame:
+// Upload only accumulates, and the single present happens in Draw().
+RTSC_TEST(win32_d2d_presents_once_per_frame_not_once_per_dirty_region) {
+    const std::string src = ReadSource("src/ui/window_win32_d2d.cpp");
+    CHECK(!src.empty());
+    if (src.empty()) return;
+
+    const std::string present = FunctionBody(src, "bool D2dPresenter::Present(",
+                                             "bool D2dPresenter::Repaint(");
+    CHECK(!present.empty());
+    if (present.empty()) return;
+    // Upload must be the only action: no DrawFrame (and therefore no EndDraw)
+    // inside the dirty-region upload path.
+    CHECK(Contains(present, "Upload(surface, dirty)"));
+    CHECK(!Contains(present, "DrawFrame"));
+
+    // The single present per frame lives in Draw(), which the window backend
+    // calls once after all PresentRect uploads. Draw is a one-line forwarder,
+    // so match the definition rather than a body slice.
+    const size_t draw = src.find("bool D2dPresenter::Draw()");
+    CHECK(draw != std::string::npos);
+    if (draw != std::string::npos) {
+        CHECK(src.find("DrawFrame", draw) != std::string::npos);
+    }
 }
 
 // The build must compile the D2D translation unit into rtsc_ui only on Windows
@@ -253,82 +298,158 @@ RTSC_TEST(d2d_build_registration_is_wired_without_displacing_existing_tests) {
 #if defined(_WIN32)
 namespace {
 
-// Paints the whole surface with one RGBA colour through the window's own
-// presenter, pumps the message queue (the GDI path paints on WM_PAINT), and
-// reads the centre pixel back from the window DC.
-bool PaintAndReadCentre(const char* renderer, uint8_t r, uint8_t g, uint8_t b,
-                        uint8_t* got_r, uint8_t* got_g, uint8_t* got_b,
-                        std::string& why) {
-    _putenv_s("RTSC_RENDER", renderer);
-    auto w = CreateWindow(200, 160, "win32", why);
-    if (!w) return false;
-    w->surface().Fill(r, g, b, 255);
-    w->Present();
-    InputEvent ev;
-    for (int i = 0; i < 8; ++i) {
-        w->PollEvent(ev);  // pumps WM_PAINT for the GDI path
-        Sleep(10);
+// Owns one real window and reads its centre pixel back. Both probes paint the
+// SAME window twice: a second window created at the cascading CW_USEDEFAULT
+// position would land on a different screen area, and two samples from two
+// different places cannot tell a colour bug apart from whatever happens to be
+// drawn there.
+class ReadbackWindow {
+ public:
+    bool Open(const char* renderer, std::string& why) {
+        _putenv_s("RTSC_RENDER", renderer);
+        w_ = CreateWindow(200, 160, "win32", why);
+        if (!w_) return false;
+        hwnd_ = static_cast<HWND>(w_->native_handle());
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd_);
+        Pump();
+        return true;
     }
-    HDC dc = GetDC(static_cast<HWND>(w->native_handle()));
-    if (dc == nullptr) {
-        w->Close();
-        why = "GetDC failed";
-        return false;
+
+    void Close() {
+        if (w_) w_->Close();
+        w_.reset();
+        hwnd_ = nullptr;
     }
-    const COLORREF px = GetPixel(dc, 100, 80);
-    ReleaseDC(static_cast<HWND>(w->native_handle()), dc);
-    w->Close();
-    if (px == CLR_INVALID) {
+
+    // Fills the whole surface and lets the presenter paint it.
+    void Paint(uint8_t r, uint8_t g, uint8_t b) {
+        if (!w_) return;
+        w_->surface().Fill(r, g, b, 255);
+        w_->Present();
+        Pump();
+    }
+
+    // Reads the centre pixel. False means no pixel could be read at all.
+    bool Read(uint8_t* r, uint8_t* g, uint8_t* b) const {
+        if (hwnd_ == nullptr) return false;
+        HDC dc = GetDC(hwnd_);
+        if (dc == nullptr) return false;
+        const COLORREF px = GetPixel(dc, 100, 80);
+        ReleaseDC(hwnd_, dc);
+        if (px == CLR_INVALID) return false;
+        *r = GetRValue(px);
+        *g = GetGValue(px);
+        *b = GetBValue(px);
+        return true;
+    }
+
+ private:
+    void Pump() {
+        InputEvent ev;
+        for (int i = 0; i < 8; ++i) {
+            w_->PollEvent(ev);  // pumps WM_PAINT for the GDI path
+            Sleep(10);
+        }
+    }
+
+    std::unique_ptr<Window> w_;
+    HWND hwnd_ = nullptr;
+};
+
+// Paints `renderer` twice with two different colours and reports how the
+// window DC responded:
+//   kUnavailable : no pixel could be read back at all.
+//   kStale       : the readback did not change between the two paints, so the
+//                  DC is not showing this window's frames (occluded, minimised,
+//                  a swap chain GetPixel cannot see) and a wrong colour cannot
+//                  be distinguished from an unreadable surface.
+//   kLive        : the readback tracked the second paint, so its colour is
+//                  trustworthy and must be judged.
+enum class Readback { kUnavailable, kStale, kLive };
+
+Readback ProbeReadback(const char* renderer, const uint8_t want[3],
+                       uint8_t got[3], std::string& why) {
+    ReadbackWindow win;
+    if (!win.Open(renderer, why)) return Readback::kUnavailable;
+    win.Paint(want[0], want[1], want[2]);
+    uint8_t first[3] = {0, 0, 0};
+    if (!win.Read(&first[0], &first[1], &first[2])) {
+        win.Close();
         why = "GetPixel failed";
-        return false;
+        return Readback::kUnavailable;
     }
-    *got_r = GetRValue(px);
-    *got_g = GetGValue(px);
-    *got_b = GetBValue(px);
-    return true;
+    win.Paint(200, 90, 40);
+    uint8_t second[3] = {0, 0, 0};
+    if (!win.Read(&second[0], &second[1], &second[2])) {
+        win.Close();
+        why = "GetPixel failed";
+        return Readback::kUnavailable;
+    }
+    win.Close();
+    if (first[0] == second[0] && first[1] == second[1] &&
+        first[2] == second[2]) {
+        std::printf("  stale readback: (%u,%u,%u) for both paints\n", first[0],
+                    first[1], first[2]);
+        return Readback::kStale;
+    }
+    got[0] = first[0];
+    got[1] = first[1];
+    got[2] = first[2];
+    return Readback::kLive;
 }
 
 }  // namespace
 
-// GDI is the reference: if the machine cannot read the window's pixels back at
-// all, neither presenter can be judged, so the test is skipped visibly.
-//
-// GetPixel reads the window's own DC. That works for the GDI presenter (it
-// paints into the DIB that WM_PAINT blits) but not for a Direct2D target:
-// the frame lives in a DXGI swap chain, so the DC returns whatever is behind
-// the window. A D2D mismatch therefore cannot distinguish "the presenter
-// swapped channels" from "the read-back cannot see the swap chain", and the
-// colour-order guarantee is instead pinned by the structural checks above
-// (kSurfaceFormat is R8G8B8A8, the overlay is B8G8R8A8, the upload copies the
-// surface bytes). This test only asserts the GDI reference path still paints
-// the surface in RGBA order; the D2D half is reported, never asserted.
+// A-6 (batch942): a wrong colour must FAIL the test. The old version turned a
+// mismatch into SKIP (GDI half) or a NOTE (D2D half), so a channel swap passed
+// the suite (probe: a6-red-swap.txt). SKIP is now limited to a readback that
+// genuinely cannot see the window's frames: no pixel at all, or a DC whose
+// content does not change between two different paints. A live readback with
+// the wrong colour is a real defect and is asserted.
 RTSC_TEST(win32_presenters_paint_the_surface_colours_in_the_same_order) {
-    uint8_t r = 0, g = 0, b = 0;
+    const uint8_t want[3] = {10, 20, 30};
+    uint8_t got[3] = {0, 0, 0};
     std::string why;
-    if (!PaintAndReadCentre("gdi", 10, 20, 30, &r, &g, &b, why)) {
-        std::printf("  SKIP: GDI readback unavailable: %s\n", why.c_str());
+    const Readback gdi = ProbeReadback("gdi", want, got, why);
+    if (gdi != Readback::kLive) {
+        std::printf("  SKIP: GDI readback unavailable (%s): %s\n",
+                    gdi == Readback::kUnavailable ? "no pixels" : "stale DC",
+                    why.empty() ? "content unchanged" : why.c_str());
         return;
     }
-    if (r != 10 || g != 20 || b != 30) {
-        std::printf("  SKIP: GDI readback returned (%u,%u,%u); the window is "
-                    "occluded or off-screen\n", r, g, b);
-        return;
+    if (got[0] != want[0] || got[1] != want[1] || got[2] != want[2]) {
+        std::printf(
+            "  GDI readback is live but wrong: expected (%u,%u,%u), got "
+            "(%u,%u,%u)\n",
+            want[0], want[1], want[2], got[0], got[1], got[2]);
     }
-    CHECK_EQ(r, 10);
-    CHECK_EQ(g, 20);
-    CHECK_EQ(b, 30);
+    CHECK_EQ(got[0], want[0]);
+    CHECK_EQ(got[1], want[1]);
+    CHECK_EQ(got[2], want[2]);
 
-    uint8_t dr = 0, dg = 0, db = 0;
-    if (!PaintAndReadCentre("d2d", 10, 20, 30, &dr, &dg, &db, why)) {
-        std::printf("  SKIP: d2d readback unavailable: %s\n", why.c_str());
+    uint8_t dgot[3] = {0, 0, 0};
+    const Readback d2d = ProbeReadback("d2d", want, dgot, why);
+    if (d2d != Readback::kLive) {
+        // The D2D frame lives in a DXGI swap chain; on hosts/sessions where the
+        // window DC cannot see it, the readback does not track a paint and
+        // cannot judge anything. The colour order itself stays pinned by the
+        // structural checks above (kSurfaceFormat R8G8B8A8, native-order
+        // overlay, CopyFromMemory upload).
+        std::printf("  SKIP: d2d readback unavailable (%s): %s\n",
+                    d2d == Readback::kUnavailable ? "no pixels" : "stale DC",
+                    why.empty() ? "content unchanged" : why.c_str());
         return;
     }
-    if (dr != 10 || dg != 20 || db != 30) {
-        std::printf("  NOTE: d2d readback (%u,%u,%u) is not the window DC's "
-                    "content (a DXGI swap chain is not visible through "
-                    "GetPixel); the colour order is pinned structurally\n",
-                    dr, dg, db);
+    if (dgot[0] != want[0] || dgot[1] != want[1] || dgot[2] != want[2]) {
+        std::printf(
+            "  d2d readback is live but wrong: expected (%u,%u,%u), got "
+            "(%u,%u,%u)\n",
+            want[0], want[1], want[2], dgot[0], dgot[1], dgot[2]);
     }
+    CHECK_EQ(dgot[0], want[0]);
+    CHECK_EQ(dgot[1], want[1]);
+    CHECK_EQ(dgot[2], want[2]);
 }
 #endif  // _WIN32
 

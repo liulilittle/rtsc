@@ -353,6 +353,15 @@ class Window {
         Present();
     }
 
+    // Flushes a frame that was staged through one or more PresentRect calls.
+    // A backend whose presentation itself waits for the display refresh (the
+    // Direct2D target) must not present per rectangle: that would pay one
+    // refresh wait per region. Such a backend stages uploads in PresentRect and
+    // presents once here, after the caller has staged every rectangle of the
+    // frame. The default is a no-op because every other backend already
+    // presented inside PresentRect.
+    virtual void EndFrame() {}
+
     // Dequeues one pending input event. Returns false when the queue is empty.
     virtual bool PollEvent(InputEvent& out) = 0;
 

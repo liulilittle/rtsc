@@ -1,10 +1,10 @@
 // Win32 window backend for rtsc::ui::Window.
 //
-// Compiled only on Windows. It owns a top-level window and two 32-bit DIB
-// sections that mirror the RGBA Surface: Present() converts RGBA to the BGRA
-// the DIBs want into the back one, swaps front and back, and WM_PAINT BitBlt's
-// the front. Native messages are translated into the normalised InputEvent
-// shape so the protocol layer never sees a Win32 type.
+// Compiled only on Windows. It owns a top-level window and one 32-bit DIB
+// section that mirrors the RGBA Surface: Present() converts RGBA into the BGRA
+// the DIB wants and WM_PAINT BitBlt's it. Native messages are translated into
+// the normalised InputEvent shape so the protocol layer never sees a Win32
+// type.
 //
 // The window carries the mstsc-style view menu (13 zoom presets, fullscreen,
 // smart sizing, connection information, smart card redirection). The same
@@ -264,12 +264,23 @@ class Win32Window final : public Window {
             why = "CreateCompatibleDC failed";
             return false;
         }
+        // Batch942-R16: the connection bar's brushes are created once and
+        // deleted in Destroy(). They used to be created and deleted on every
+        // paint, i.e. two GDI objects per frame for the session's lifetime.
+        bar_background_ = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
+        bar_button_fill_ = CreateSolidBrush(RGB(0x2A, 0x2A, 0x2A));
+        if (bar_background_ == nullptr || bar_button_fill_ == nullptr) {
+            why = "CreateSolidBrush failed";
+            return false;
+        }
+        CreateBarFont();
         RecreateBitmap();
-        if (front_bitmap_ == nullptr || back_bitmap_ == nullptr ||
-            front_bits_ == nullptr || back_bits_ == nullptr) {
+        if (front_bitmap_ == nullptr || front_bits_ == nullptr) {
             why = "CreateDIBSection failed";
             return false;
         }
+        // The DIB starts zeroed, exactly like the surface it mirrors.
+        dib_is_current_ = true;
         // RTSC_RENDER selects the presenter: "d2d" opts into the Direct2D
         // presenter, everything else keeps the GDI DIB. A presenter that
         // cannot start leaves the GDI path in place.
@@ -279,6 +290,9 @@ class Win32Window final : public Window {
             if (presenter->Initialize(hwnd_, surface_.width(),
                                       surface_.height())) {
                 presenter_ = std::move(presenter);
+                // From now on the presenter owns the pixels; the GDI DIB goes
+                // stale until a conversion re-establishes it (batch942-A-3).
+                dib_is_current_ = false;
             } else {
                 renderer_ = win32::Renderer::kGdi;
             }
@@ -305,6 +319,10 @@ class Win32Window final : public Window {
         if (presenter_ != nullptr) {
             presenter_->Resize(width, height);
             CreateConnectionBarDib();
+        } else {
+            // RecreateBitmap carried the published frame into the new DIB, so
+            // the GDI DIB is still the current session frame.
+            dib_is_current_ = true;
         }
     }
 
@@ -403,15 +421,39 @@ class Win32Window final : public Window {
 
     void Present() override {
         PresentRect(0, 0, surface_.width(), surface_.height());
+        EndFrame();
+    }
+
+    // batch942-V2: the Direct2D target waits for the display refresh inside
+    // EndDraw, and the render loop stages one PresentRect per dirty region (up
+    // to eight). Presenting per region would wait eight refreshes for a single
+    // frame, so the D2D upload is staged in PresentRect and the one present of
+    // the frame happens here. The GDI path already presented inside
+    // PresentRect (it only invalidates), so it has nothing to flush.
+    void EndFrame() override {
+        if (presenter_ == nullptr) return;
+        if (presenter_->Draw()) return;
+        // A failed present drops the presenter; this frame is finished on the
+        // GDI DIB, which must be rebuilt first because it was not maintained
+        // while the presenter owned the pixels.
+        presenter_.reset();
+        ConvertWholeSurfaceToDib();
+        RECT full{};
+        full.left = 0;
+        full.top = 0;
+        full.right = static_cast<LONG>(dib_width_);
+        full.bottom = static_cast<LONG>(dib_height_);
+        SelectObject(mem_dc_, front_bitmap_);
+        InvalidateRect(hwnd_, &full, FALSE);
     }
 
     void PresentRect(int x, int y, int w, int h) override {
-        if (hwnd_ == nullptr || back_bits_ == nullptr) return;
+        if (hwnd_ == nullptr || front_bits_ == nullptr) return;
         // Clip to the DIB, not to the surface. RecreateBitmap() can fail
         // (huge size, allocation failure) and returns without publishing a new
         // bitmap, while Resize() has already assigned the larger surface_.
         // Clipping against surface_ would then write past the end of the old,
-        // smaller back buffer.
+        // smaller published buffer.
         const int dib_w = static_cast<int>(dib_width_);
         const int dib_h = static_cast<int>(dib_height_);
         const int x0 = x > 0 ? x : 0;
@@ -422,14 +464,28 @@ class Win32Window final : public Window {
 
         if (presenter_ != nullptr) {
             // The Direct2D presenter uploads the dirty span into its persistent
-            // bitmap and presents immediately. A failure (including an
-            // unrecoverable device loss) drops the presenter for the rest of
-            // the session; this frame is then finished by the GDI DIB below.
+            // bitmap; the frame is presented once in EndFrame. A failure
+            // (including an unrecoverable device loss) drops the presenter for
+            // the rest of the session; this frame is then finished by the GDI
+            // DIB below.
             if (presenter_->Present(surface_, x0, y0, x1 - x0, y1 - y0)) {
-                ++present_count_;
                 return;
             }
             presenter_.reset();
+            // The GDI DIB was not maintained while the presenter owned the
+            // pixels, so the fallback rebuilds the WHOLE surface, not just this
+            // frame's dirty span; otherwise the window shows the bytes
+            // RecreateBitmap() left there (typically black).
+            ConvertWholeSurfaceToDib();
+            RECT full{};
+            full.left = 0;
+            full.top = 0;
+            full.right = dib_w;
+            full.bottom = dib_h;
+            SelectObject(mem_dc_, front_bitmap_);
+            InvalidateRect(hwnd_, &full, FALSE);
+            ++present_count_;
+            return;
         }
 
         // Surface is RGBA; the DIB wants BGRA. RgbaToBgra swaps bytes 0 and 2
@@ -437,33 +493,31 @@ class Win32Window final : public Window {
         // mask-and-shift pair otherwise) so a full-screen 1280x1024 conversion
         // measures ~0.13-0.15 ms on the SSSE3 path and ~0.35 ms on the
         // fallback, against ~0.9-1.2 ms for the old per-byte loop.
-        // Convert into the back buffer only the changed rows: the DIB is
-        // top-down, so row `y` starts at y * width. A full-screen frame
-        // converts the whole surface (x0 == 0 and y0 == 0 with the full
-        // extent). The front buffer is never touched here; publishing happens
-        // through the swap below.
+        // Batch942-A-1: convert straight into the DIB WM_PAINT blits. Only the
+        // dirty rows are converted (the DIB is top-down, so row `y` starts at
+        // y * width), but every previously published row is already in this
+        // same buffer, so a WM_PAINT covering an older region always reads a
+        // complete frame. There is no front/back swap: with the old swap the
+        // buffer WM_PAINT read alternated between two generations and any
+        // repaint wider than the last dirty span rolled earlier frames back to
+        // the background (probe P2/P3/P5). PresentRect never pumps messages, so
+        // no paint can observe a half-converted row.
         const size_t row_bytes = static_cast<size_t>(dib_w) * 4;
         for (int row = y0; row < y1; ++row) {
             const size_t offset = static_cast<size_t>(row) * row_bytes;
-            RgbaToBgra(static_cast<uint8_t*>(back_bits_) + offset +
+            RgbaToBgra(static_cast<uint8_t*>(front_bits_) + offset +
                            static_cast<size_t>(x0) * 4,
                        surface_.data() + offset + static_cast<size_t>(x0) * 4,
                        static_cast<size_t>(x1 - x0));
         }
-        // Publish the freshly converted frame: what was just written becomes the
-        // front buffer that WM_PAINT blits, and the previous front becomes the
-        // next back buffer (its content survives for the following partial
-        // update). Swapping the bits pointers with the handles keeps every
-        // allocation paired with its own pointer.
-        std::swap(front_bitmap_, back_bitmap_);
-        std::swap(front_bits_, back_bits_);
+        dib_is_current_ = true;
         RECT r{};
         r.left = x0;
         r.top = y0;
         r.right = x1;
         r.bottom = y1;
-        // The DC must hold the freshly published front bitmap before the paint
-        // it is about to request reads it.
+        // The DC must hold the published bitmap before the paint it is about
+        // to request reads it.
         SelectObject(mem_dc_, front_bitmap_);
         InvalidateRect(hwnd_, &r, FALSE);
         // No UpdateWindow here: it sends WM_PAINT synchronously and waits for
@@ -545,6 +599,9 @@ class Win32Window final : public Window {
                 const bool was_fullscreen = fullscreen_;
                 const bool was_pinned = bar_.pinned();
                 bar_ = ConnectionBar(DpiScaledBarConfig(new_dpi));
+                // Batch942-U6: the glyph font follows the same DPI-scaled bar
+                // geometry, so a monitor change must rebuild it too.
+                CreateBarFont();
                 // Reassemble the state the new object lost: the DPI change must
                 // not drop the pin preference or leave the bar unaware that the
                 // window is still fullscreen (else the top-edge reveal never
@@ -951,22 +1008,32 @@ class Win32Window final : public Window {
             case WM_PAINT: {
                 PAINTSTRUCT ps;
                 HDC dc = BeginPaint(hwnd_, &ps);
+                // Batch942-A-4: a failing Repaint must not leave this message
+                // unpainted. The presenter is dropped and the same WM_PAINT
+                // finishes on the GDI DIB instead of waiting for the next one
+                // (the old `else if` never ran after a failure).
+                bool painted = false;
                 if (presenter_ != nullptr) {
-                    // The presenter owns the client area: it redraws the whole
-                    // surface from its persistent bitmap, then composites the
-                    // connection bar it was handed by the bar's repaint. A
-                    // failure drops it so the GDI DIB takes the next frame.
-                    if (!presenter_->Repaint(surface_)) {
-                        presenter_.reset();
-                    }
-                } else if (mem_dc_ != nullptr) {
+                    // batch942-V4: stage the picture only. Repaint() would
+                    // present, and this arm presents once at the end (after the
+                    // bar overlay is staged), so using it here waited twice for
+                    // the display refresh per WM_PAINT.
+                    painted = presenter_->RepaintStaged(surface_);
+                    if (!painted) presenter_.reset();
+                }
+                if (!painted && mem_dc_ != nullptr) {
+                    // The DIB is only maintained by the GDI path. If the
+                    // presenter owned the pixels, rebuild the complete frame
+                    // first so this fallback shows the current session, not
+                    // the bytes left at creation time.
+                    if (!dib_is_current_) ConvertWholeSurfaceToDib();
                     // Paint only the update region Windows computed for this
-                    // message. The front DIB is a complete frame that no
-                    // conversion is writing into, so a partial invalidation can
-                    // be answered with a matching sub-rectangle of it; blitting
-                    // all of it for a caret-sized update was the remaining
-                    // flicker source. An empty update region (some messages
-                    // carry one) falls back to the whole surface.
+                    // message. The DIB is a complete frame, so a partial
+                    // invalidation can be answered with a matching
+                    // sub-rectangle of it; blitting all of it for a
+                    // caret-sized update was the remaining flicker source.
+                    // An empty update region (some messages carry one) falls
+                    // back to the whole surface.
                     RECT rc = ps.rcPaint;
                     if (rc.right <= rc.left || rc.bottom <= rc.top) {
                         rc.left = 0;
@@ -974,15 +1041,34 @@ class Win32Window final : public Window {
                         rc.right = surface_.width();
                         rc.bottom = surface_.height();
                     }
-                    // The DC may still hold whichever bitmap the last swap left
-                    // out; re-select the live front buffer before reading it.
+                    // Re-select the published bitmap before reading it (the
+                    // DC may hold whatever RecreateBitmap last left there).
                     SelectObject(mem_dc_, front_bitmap_);
                     BitBlt(dc, rc.left, rc.top, rc.right - rc.left,
                            rc.bottom - rc.top, mem_dc_, rc.left, rc.top,
                            SRCCOPY);
                 }
                 if (presenter_ != nullptr) {
+                    // batch942-V3: stage the bar overlay into the same frame,
+                    // then present exactly once for this WM_PAINT. Repaint()
+                    // above staged the picture into the persistent bitmap; the
+                    // bar only stages the overlay. Presenting once here is what
+                    // keeps a bar animation from paying one refresh wait for
+                    // the picture and another for the strip.
+                    const bool repaint_ok = painted;
                     PaintConnectionBarToDib();
+                    if (!presenter_->Draw()) {
+                        presenter_.reset();
+                        ConvertWholeSurfaceToDib();
+                        RECT full{};
+                        full.left = 0;
+                        full.top = 0;
+                        full.right = static_cast<LONG>(dib_width_);
+                        full.bottom = static_cast<LONG>(dib_height_);
+                        SelectObject(mem_dc_, front_bitmap_);
+                        InvalidateRect(hwnd_, &full, FALSE);
+                    }
+                    (void)repaint_ok;
                 } else {
                     PaintConnectionBar(dc);
                 }
@@ -1278,11 +1364,6 @@ class Win32Window final : public Window {
             front_bitmap_ = nullptr;
             front_bits_ = nullptr;
         }
-        if (back_bitmap_ != nullptr) {
-            DeleteObject(back_bitmap_);
-            back_bitmap_ = nullptr;
-            back_bits_ = nullptr;
-        }
         if (mem_dc_ != nullptr) {
             DeleteDC(mem_dc_);
             mem_dc_ = nullptr;
@@ -1300,6 +1381,40 @@ class Win32Window final : public Window {
             DeleteObject(menu_background_);
             menu_background_ = nullptr;
         }
+        // Batch942-R16: the bar brushes live for the window's lifetime.
+        if (bar_background_ != nullptr) {
+            DeleteObject(bar_background_);
+            bar_background_ = nullptr;
+        }
+        if (bar_button_fill_ != nullptr) {
+            DeleteObject(bar_button_fill_);
+            bar_button_fill_ = nullptr;
+        }
+        // Batch942-U6: the glyph font follows the window's lifetime.
+        if (bar_font_ != nullptr) {
+            DeleteObject(bar_font_);
+            bar_font_ = nullptr;
+        }
+    }
+
+    // Batch942-U6: the bar glyphs must scale with the same DPI-scaled geometry
+    // as the strip and buttons. The font is created once per DPI (Start and
+    // WM_DPICHANGED) and deleted in Destroy: a per-paint CreateFontW would
+    // reintroduce the per-frame GDI churn R16 removed.
+    void CreateBarFont() {
+        if (bar_font_ != nullptr) {
+            DeleteObject(bar_font_);
+            bar_font_ = nullptr;
+        }
+        // Height follows the button edge (never a literal), so the glyphs fill
+        // the DPI-scaled buttons instead of floating in oversized boxes.
+        const int glyph_height = bar_.button_size() * 3 / 5;
+        if (glyph_height <= 0) return;
+        bar_font_ = CreateFontW(-glyph_height, 0, 0, 0, FW_NORMAL, FALSE, FALSE,
+                                FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                DEFAULT_PITCH | FF_DONTCARE,
+                                L"Microsoft YaHei UI");
     }
 
     // Repaints the fullscreen connection bar strip (or the surface rows it
@@ -1321,12 +1436,22 @@ class Win32Window final : public Window {
         const int w = surface_.width();
         const int h = bar_.height();
         if (w <= 0 || h <= 0) return;
+        if (bar_background_ == nullptr || bar_button_fill_ == nullptr) return;
         // RGB(0x1E, 0x1F, 0x24) is the dialog's kRgbBackground (0x1E1F24 as
-        // 0xRRGGBB, so the components are r=0x1E, g=0x1F, b=0x24).
-        HBRUSH background = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
+        // 0xRRGGBB, so the components are r=0x1E, g=0x1F, b=0x24). The brush
+        // is a persistent member: creating and deleting one per paint cost two
+        // GDI objects on every frame (batch942-R16).
         RECT strip{0, 0, w, h};
-        FillRect(dc, &strip, background);
-        DeleteObject(background);
+        FillRect(dc, &strip, bar_background_);
+
+        // Batch942-U6: the glyphs used the system default font while the strip,
+        // buttons and margins were all DPI-scaled, so on a 150%/200% display the
+        // buttons grew and the glyphs stayed small and blurry. The font is a
+        // persistent DPI-scaled member (created in Start, replaced on
+        // WM_DPICHANGED, deleted in Destroy) because selecting a font per paint
+        // would reintroduce the per-frame GDI churn R16 removed.
+        HGDIOBJ previous_font = nullptr;
+        if (bar_font_ != nullptr) previous_font = SelectObject(dc, bar_font_);
 
         const auto paint_button = [&](ConnectionBarButton button,
                                       const wchar_t* glyph) {
@@ -1335,9 +1460,7 @@ class Win32Window final : public Window {
             if (r.w <= 0 || r.h <= 0) return;
             RECT br{r.x, r.y, r.x + r.w, r.y + r.h};
             // The dialog's kRgbField (0x2A2A2A), the control fill tone.
-            HBRUSH fill = CreateSolidBrush(RGB(0x2A, 0x2A, 0x2A));
-            FillRect(dc, &br, fill);
-            DeleteObject(fill);
+            FillRect(dc, &br, bar_button_fill_);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, RGB(235, 235, 235));
             DrawTextW(dc, glyph, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1348,16 +1471,18 @@ class Win32Window final : public Window {
         paint_button(ConnectionBarButton::kRestore, L"\u21F1");
         paint_button(ConnectionBarButton::kMinimize, L"\u2013");
         paint_button(ConnectionBarButton::kClose, L"\u2715");
+
+        if (previous_font != nullptr) SelectObject(dc, previous_font);
     }
 
-    // Recreates the two 32-bit top-down DIB sections (front and back) at the
-    // current surface size. Called at startup and on every Resize so both DIBs
-    // always match the client area.
+    // Recreates the 32-bit top-down DIB at the current surface size. Called at
+    // startup and on every Resize so the published buffer always matches the
+    // client area.
     //
-    // The old front frame is carried into both new buffers, so a resize never
-    // publishes an uninitialised frame. Order matters: the old geometry is
-    // captured first, the new DIBs are allocated while the old ones are still
-    // alive, and only then are the old handles deleted and the bytes copied.
+    // The old frame is carried into the new buffer, so a resize never publishes
+    // an uninitialised frame. Order matters: the old geometry is captured
+    // first, the new DIB is allocated while the old one is still alive, the
+    // bytes are copied, and only then is the old handle released.
     void RecreateBitmap() {
         const bool had_front = front_bitmap_ != nullptr && front_bits_ != nullptr;
         const int old_width = static_cast<int>(dib_width_);
@@ -1372,34 +1497,26 @@ class Win32Window final : public Window {
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB;
 
-        void* new_back_bits = nullptr;
         void* new_front_bits = nullptr;
-        HBITMAP new_back =
-            CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_back_bits, nullptr, 0);
         HBITMAP new_front =
             CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_front_bits, nullptr, 0);
-        if (new_back == nullptr || new_front == nullptr ||
-            new_back_bits == nullptr || new_front_bits == nullptr) {
-            if (new_back != nullptr) DeleteObject(new_back);
+        if (new_front == nullptr || new_front_bits == nullptr) {
             if (new_front != nullptr) DeleteObject(new_front);
             return;
         }
 
-        // Deselect the old bitmaps before deleting them; a bitmap still selected
-        // into a DC cannot be deleted.
-        SelectObject(mem_dc_, nullptr);
-        if (front_bitmap_ != nullptr) DeleteObject(front_bitmap_);
-        if (back_bitmap_ != nullptr) DeleteObject(back_bitmap_);
-
-        dib_width_ = surface_.width();
-        dib_height_ = surface_.height();
-
+        // Batch942-L-1: SelectObject(dc, nullptr) does not deselect anything
+        // (probe P9: the DC still holds the old bitmap, so DeleteObject lands
+        // in the delayed-delete path for a selected bitmap). The old frame is
+        // captured FIRST so the copy below never reads a buffer that was just
+        // freed: deselection makes the delete release the DIB bits immediately.
+        const uint8_t* old_front =
+            had_front ? static_cast<const uint8_t*>(front_bits_) : nullptr;
         if (had_front) {
             // Row by row: the old and new buffers generally have different
             // strides, so one contiguous copy would read past the source and
             // pack rows wrongly. The copied extent is the smaller of the two
-            // geometries, and both new buffers receive identical bytes so the
-            // next partial update does not repaint garbage.
+            // geometries.
             const int copy_w =
                 old_width < surface_.width() ? old_width : surface_.width();
             const int copy_h =
@@ -1408,7 +1525,6 @@ class Win32Window final : public Window {
             const size_t dst_row = static_cast<size_t>(surface_.width()) * 4u;
             const size_t copy_row =
                 (copy_w > 0) ? static_cast<size_t>(copy_w) * 4u : 0u;
-            const uint8_t* src = static_cast<const uint8_t*>(front_bits_);
             const bool copy_ok =
                 old_width > 0 && old_height > 0 && copy_row > 0 && copy_h > 0 &&
                 src_row <= kMaxDibBytes && dst_row <= kMaxDibBytes &&
@@ -1420,27 +1536,30 @@ class Win32Window final : public Window {
                     const size_t dst = static_cast<size_t>(y) * dst_row;
                     const size_t s = static_cast<size_t>(y) * src_row;
                     std::memcpy(static_cast<uint8_t*>(new_front_bits) + dst,
-                                src + s, copy_row);
-                    std::memcpy(static_cast<uint8_t*>(new_back_bits) + dst,
-                                src + s, copy_row);
+                                old_front + s, copy_row);
                 }
             }
-        } else {
-            // No prior content: start from two identical empty frames rather
-            // than leaving one of them uninitialised.
+        }
+
+        if (mem_dc_stock_ != nullptr) SelectObject(mem_dc_, mem_dc_stock_);
+        if (front_bitmap_ != nullptr) DeleteObject(front_bitmap_);
+
+        dib_width_ = surface_.width();
+        dib_height_ = surface_.height();
+
+        if (!had_front) {
+            // No prior content: start from a zeroed frame rather than leaving
+            // the allocation uninitialised.
             const size_t bytes = static_cast<size_t>(surface_.width()) *
                                  static_cast<size_t>(surface_.height()) * 4u;
             if (bytes > 0 && bytes <= kMaxDibBytes) {
-                std::memset(new_back_bits, 0, bytes);
-                std::memcpy(new_front_bits, new_back_bits, bytes);
+                std::memset(new_front_bits, 0, bytes);
             }
         }
 
         front_bitmap_ = new_front;
-        back_bitmap_ = new_back;
         front_bits_ = new_front_bits;
-        back_bits_ = new_back_bits;
-        SelectObject(mem_dc_, front_bitmap_);
+        mem_dc_stock_ = SelectObject(mem_dc_, front_bitmap_);
     }
 
     // Recreates the overlay DIB the Direct2D presenter composites over the
@@ -1448,14 +1567,17 @@ class Win32Window final : public Window {
     // still drawn by the GDI code in PaintConnectionBar; only the destination
     // changes from the window DC to this DIB.
     void CreateConnectionBarDib() {
-        if (bar_bitmap_ != nullptr) {
-            DeleteObject(bar_bitmap_);
-            bar_bitmap_ = nullptr;
-            bar_bits_ = nullptr;
-        }
         if (bar_dc_ == nullptr) {
             bar_dc_ = CreateCompatibleDC(nullptr);
             if (bar_dc_ == nullptr) return;
+        }
+        // Batch942-L-1: deselect explicitly before deleting; a bitmap still
+        // selected into a DC lands in the delayed-delete path (probe P9).
+        if (bar_bitmap_ != nullptr) {
+            if (bar_dc_stock_ != nullptr) SelectObject(bar_dc_, bar_dc_stock_);
+            DeleteObject(bar_bitmap_);
+            bar_bitmap_ = nullptr;
+            bar_bits_ = nullptr;
         }
         const int w = surface_.width();
         const int h = bar_.height();
@@ -1469,18 +1591,27 @@ class Win32Window final : public Window {
         bi.bmiHeader.biCompression = BI_RGB;
         bar_bitmap_ = CreateDIBSection(bar_dc_, &bi, DIB_RGB_COLORS, &bar_bits_,
                                        nullptr, 0);
-        if (bar_bitmap_ != nullptr) SelectObject(bar_dc_, bar_bitmap_);
+        if (bar_bitmap_ != nullptr) {
+            bar_dc_stock_ = SelectObject(bar_dc_, bar_bitmap_);
+        }
     }
 
     // Paints the bar strip into the overlay DIB and hands it to the presenter.
     // Hiding the bar clears the overlay instead, so the remote picture shows
     // through the strip again.
+    //
+    // batch942-V3: staging only. The presenter now waits for the display
+    // refresh on every present, so this function must not present: the
+    // WM_PAINT arm draws the picture and the bar and presents once at the end.
+    // Presenting here as well would make every bar repaint (auto-hide, hover,
+    // pin) wait a second refresh for the same visible frame.
     void PaintConnectionBarToDib() {
         if (presenter_ == nullptr) return;
         if (!bar_.visible() || bar_bits_ == nullptr) {
             if (bar_overlay_visible_) {
-                presenter_->Compose(nullptr, 0, 0);
-                bar_overlay_visible_ = false;
+                if (presenter_->Compose(nullptr, 0, 0)) {
+                    bar_overlay_visible_ = false;
+                }
             }
             return;
         }
@@ -1488,12 +1619,12 @@ class Win32Window final : public Window {
         const int h = bar_.height();
         if (w <= 0 || h <= 0) return;
         // Clear first so the whole strip starts from the same colour the direct
-        // GDI path paints (RGB(0x1E, 0x1F, 0x24)), not BLACK_BRUSH: the two
+        // GDI path paints (RGB(0x1E, 0x1F, 0x24), not BLACK_BRUSH: the two
         // paint paths must produce identical pixels for the same bar state.
+        // The brush is persistent (batch942-R16).
+        if (bar_background_ == nullptr) return;
         RECT strip{0, 0, w, h};
-        HBRUSH clear = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
-        FillRect(bar_dc_, &strip, clear);
-        DeleteObject(clear);
+        FillRect(bar_dc_, &strip, bar_background_);
         PaintConnectionBar(bar_dc_);
         GdiFlush();
         if (presenter_->Compose(static_cast<const uint8_t*>(bar_bits_), w, h)) {
@@ -1501,15 +1632,46 @@ class Win32Window final : public Window {
         }
     }
 
+    // Batch942-A-3/-A-4: converts the WHOLE surface into the DIB. Used when the
+    // GDI is taking over from a presenter that owned the pixels (the DIB was
+    // never maintained while the presenter was alive, so a partial conversion
+    // would leave stale bytes around the frame).
+    void ConvertWholeSurfaceToDib() {
+        if (front_bits_ == nullptr || mem_dc_ == nullptr) return;
+        const int dib_w = static_cast<int>(dib_width_);
+        const int dib_h = static_cast<int>(dib_height_);
+        const int w = surface_.width() < dib_w ? surface_.width() : dib_w;
+        const int h = surface_.height() < dib_h ? surface_.height() : dib_h;
+        if (w <= 0 || h <= 0) return;
+        const size_t row_bytes = static_cast<size_t>(dib_w) * 4;
+        const size_t src_row = static_cast<size_t>(surface_.width()) * 4;
+        for (int row = 0; row < h; ++row) {
+            RgbaToBgra(static_cast<uint8_t*>(front_bits_) +
+                           static_cast<size_t>(row) * row_bytes,
+                       surface_.data() + static_cast<size_t>(row) * src_row,
+                       static_cast<size_t>(w));
+        }
+        dib_is_current_ = true;
+    }
+
     Surface surface_;
     HWND hwnd_ = nullptr;
     HDC mem_dc_ = nullptr;
-    // Double buffering: PresentRect converts into the back DIB and swaps, so
-    // WM_PAINT always blits the front DIB that no conversion is writing into.
+    // The stock bitmap mem_dc_ held before the first DIB was selected into it.
+    // Re-selecting it is how the DIBs are genuinely deselected before deletion
+    // (SelectObject(dc, nullptr) is a no-op; batch942-L-1).
+    HGDIOBJ mem_dc_stock_ = nullptr;
+    HGDIOBJ bar_dc_stock_ = nullptr;
+    // One complete-frame DIB: PresentRect converts the dirty rows straight into
+    // it and WM_PAINT blits it. There is no second buffer: after A-1 removed
+    // the publish swap a back DIB would never be read, and it was removed as
+    // dead memory (batch942-P1).
     HBITMAP front_bitmap_ = nullptr;
-    HBITMAP back_bitmap_ = nullptr;
     void* front_bits_ = nullptr;
-    void* back_bits_ = nullptr;
+    // True while front_bits_ holds the current session's frame. Cleared when a
+    // Direct2D presenter owns the pixels, so the GDI fallback knows to rebuild
+    // the whole frame instead of blitting stale bytes.
+    bool dib_is_current_ = false;
     // Geometry the two DIBs were actually created with. The surface can already
     // have been replaced by the time RecreateBitmap carries a frame over, so the
     // old extent must be remembered rather than re-read from the surface.
@@ -1520,6 +1682,11 @@ class Win32Window final : public Window {
     HDC bar_dc_ = nullptr;
     HBITMAP bar_bitmap_ = nullptr;
     void* bar_bits_ = nullptr;
+    // Persistent bar brushes (batch942-R16): created in Start, deleted in
+    // Destroy. They used to be created and deleted on every paint.
+    HBRUSH bar_background_ = nullptr;
+    HBRUSH bar_button_fill_ = nullptr;
+    HFONT bar_font_ = nullptr;
     bool bar_overlay_visible_ = false;
     std::deque<InputEvent> events_;
     bool closed_ = false;

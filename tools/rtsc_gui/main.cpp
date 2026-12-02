@@ -232,11 +232,13 @@ void usage() {
         "  --input-probe: queue one key and one mouse event after activation\n"
         "  (automation only; headless loopback input check).\n"
         "  port defaults to 3389; width/height: 200-8192, defaulting to the\n"
-        "  desktop size the server grants (1280x1024), so the default view is\n"
-        "  1:1 lossless. Values outside 200-8192 are rejected: they cannot be\n"
-        "  expressed in a DISPLAYCONTROL monitor layout.\n"
+        "  desktop size the server grants (1280x1024). The view defaults to\n"
+        "  fit (smart sizing, see below), so the session is shown whole even\n"
+        "  in a smaller window. Values outside 200-8192 are rejected: they\n"
+        "  cannot be expressed in a DISPLAYCONTROL monitor layout.\n"
         "  backend: headless | win32 | x11 | wayland (default: platform).\n"
-        "  zoom: 1.0 = 1:1 (the default). fit: 1 = fit to window.\n"
+        "  zoom: 1.0 = 1:1. fit: 1 = fit to window (the default: aspect-\n"
+        "  preserving smart sizing); fit=0 selects the exact 1:1 view.\n"
         "  viewport_w/h: force the window surface size (drives auto-resize).\n"
         "  --bpp=N: request 4/8/15/16/24/32-bit session color depth (default 32).\n"
         "  --disp: enable dynamic display resize (Display Control dynamic\n"
@@ -2351,34 +2353,51 @@ if (std::strcmp(a, "--no-usb") == 0) {
         }
         return 1;
     }
-    // Resolve the static virtual channel ids the server assigned. The ids are
-    // not fixed by the protocol: a server may hand out a different set, and a
-    // hardcoded id would silently route cliprdr/rdpsnd/rdpdr to the wrong
-    // channel. Fall back to the ids observed on the real peer only when the
-    // server did not report the channel at all.
-    channel_rdpdr = client.driver().ChannelIdForName(kNameRdpdr);
-    if (channel_rdpdr == 0) channel_rdpdr = kFallbackChannelRdpdr;
-    channel_cliprdr = client.driver().ChannelIdForName(kNameCliprdr);
-    if (channel_cliprdr == 0) channel_cliprdr = kFallbackChannelCliprdr;
-    channel_rdpsnd = client.driver().ChannelIdForName(kNameRdpsnd);
-    if (channel_rdpsnd == 0) channel_rdpsnd = kFallbackChannelRdpsnd;
-    // Register the static channel handlers now that the server-assigned ids are
-    // known. Registering before Connect would bind them to id 0 and every
+    // Resolve and register the static virtual channel ids the server assigned.
+    // The ids are not fixed by the protocol: a server may hand out a different
+    // set after reconnect, so the same operation must be repeatable for each
+    // new Server Network Data block. The sender lambdas above capture these
+    // variables by reference and therefore use the current session's ids.
+    const auto rebind_static_channels = [&]() {
+        // ResetForReconnect rebuilds the session channel table but deliberately
+        // preserves handlers. Remove the old bindings before installing the
+        // current session's ids; otherwise a changed id is unrouted and an old
+        // id continues to retain a live protocol callback.
+        if (channel_rdpdr != 0) {
+            client.UnregisterChannel(channel_rdpdr);
+        }
+        if (channel_cliprdr != 0) {
+            client.UnregisterChannel(channel_cliprdr);
+        }
+        if (channel_rdpsnd != 0) {
+            client.UnregisterChannel(channel_rdpsnd);
+        }
+
+        channel_rdpdr = client.driver().ChannelIdForName(kNameRdpdr);
+        if (channel_rdpdr == 0) channel_rdpdr = kFallbackChannelRdpdr;
+        channel_cliprdr = client.driver().ChannelIdForName(kNameCliprdr);
+        if (channel_cliprdr == 0) channel_cliprdr = kFallbackChannelCliprdr;
+        channel_rdpsnd = client.driver().ChannelIdForName(kNameRdpsnd);
+        if (channel_rdpsnd == 0) channel_rdpsnd = kFallbackChannelRdpsnd;
+
+        client.RegisterChannel(channel_rdpdr,
+                               [&](const uint8_t* data, size_t size) {
+                                   ++vc_rdpdr;
+                                   rdpdr.OnChannelData(data, size);
+                               });
+        client.RegisterChannel(channel_cliprdr,
+                               [&](const uint8_t* data, size_t size) {
+                                   ++vc_cliprdr;
+                                   cliprdr.OnChannelData(data, size);
+                               });
+        client.RegisterChannel(channel_rdpsnd,
+                               [&](const uint8_t* data, size_t size) {
+                                   rdpsnd.OnChannelData(data, size);
+                               });
+    };
+    // Registering before Connect would bind the handlers to id 0 and every
     // inbound chunk would be dropped as unrouted.
-    client.RegisterChannel(channel_rdpdr,
-                           [&](const uint8_t* data, size_t size) {
-                               ++vc_rdpdr;
-                               rdpdr.OnChannelData(data, size);
-                           });
-    client.RegisterChannel(channel_cliprdr,
-                           [&](const uint8_t* data, size_t size) {
-                               ++vc_cliprdr;
-                               cliprdr.OnChannelData(data, size);
-                           });
-    client.RegisterChannel(channel_rdpsnd,
-                           [&](const uint8_t* data, size_t size) {
-                               rdpsnd.OnChannelData(data, size);
-                           });
+    rebind_static_channels();
     cliprdr.Start();
 
     // Minimal direction-A GUI hook: as soon as the server advertises the
@@ -2722,6 +2741,39 @@ if (std::strcmp(a, "--no-usb") == 0) {
     unsigned usb_devices_skipped = 0;
 #if defined(_WIN32)
     std::unique_ptr<rtsc::usb::UsbDeviceEnumerator> usb_enumerator;
+    // Batch 941 C2: AddDevice only queues ADD_DEVICE; the server confirms the
+    // redirection by driving the device channel afterwards. The provider turns
+    // that confirmation into a monotonic event stream the frame loop drains
+    // once, so the privacy notice and the added-device count never depend on
+    // AddDevice's queueing return value.
+    std::deque<uint32_t> confirmed_usb_events;
+    struct UsbConfirmationProvider final : rtsc::channel::ITvcProvider {
+        std::deque<uint32_t>& events;
+        unsigned& usb_devices_added_count;
+        UsbConfirmationProvider(std::deque<uint32_t>& event_queue,
+                                unsigned& added_count_ref)
+            : events(event_queue), usb_devices_added_count(added_count_ref) {}
+        void OnDeviceAdded(uint32_t usb_device,
+                           const rtsc::usb::UsbDeviceInfo&) override {
+            // A confirmed device was accepted by the peer, so the count and the
+            // notice are driven from here, never from AddDevice's queueing
+            // return value.
+            ++usb_devices_added_count;
+            events.push_back(usb_device);
+        }
+        void OnDeviceRemoved(uint32_t) override {}
+        std::vector<uint32_t> TakeConfirmedEvents() {
+            std::vector<uint32_t> drained;
+            drained.reserve(events.size());
+            while (!events.empty()) {
+                drained.push_back(events.front());
+                events.pop_front();
+            }
+            return drained;
+        }
+    };
+    UsbConfirmationProvider usb_provider(confirmed_usb_events,
+                                         usb_devices_added_count);
     std::unique_ptr<rtsc::channel::RdpUsbClient> rdpusb;
     // The enumerator exists when a whitelist matched or a camera was asked for:
     // --camera without RTSC_REDIRECT_USB shares every UVC device, and a gate
@@ -2743,7 +2795,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
                 // destructor (which removes its listener from the transport)
                 // sees a live DrdynvcClient.
                 rdpusb = std::make_unique<rtsc::channel::RdpUsbClient>(
-                    usb_enumerator.get(), drdynvc.get());
+                    usb_enumerator.get(), drdynvc.get(), &usb_provider);
                 rdpusb->Start();
                 std::printf(
                     "rdpusb: waiting for the URBDRC channel before announcing "
@@ -3356,6 +3408,19 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                 // message pump for up to the full delay (15 s) and keep
                 // rebuilding the transport after every window was closed.
                 for (int waited = 0; waited < delay_ms; waited += 250) {
+                    for (auto& w : windows) {
+                        rtsc::ui::InputEvent backoff_event;
+                        while (w->PollEvent(backoff_event)) {
+                            if (backoff_event.kind ==
+                                rtsc::ui::InputEvent::Kind::kClose) {
+                                for (auto& close_window : windows) {
+                                    close_window->Close();
+                                }
+                                break;
+                            }
+                        }
+                        if (all_closed()) break;
+                    }
                     if (all_closed()) break;
                     std::this_thread::sleep_for(
                         std::chrono::milliseconds(250));
@@ -3428,6 +3493,7 @@ reconnecting = false;
                 std::printf("reconnect: success\n");
                 reconnecting = false;
                 reconnect_schedule.Reset();
+                rebind_static_channels();
                 // The backoff set every title to "connecting"; the session is
                 // live again now, so restore the normal endpoint/zoom title.
                 // Without this the window kept the connecting text until some
@@ -3475,6 +3541,10 @@ reconnecting = false;
                     rdpusb->Start();
                     usb_devices_added_count = 0;
                     usb_devices_skipped = 0;
+                    // Confirmations queued before the reset belong to the dead
+                    // session; draining them after reconnect would re-print a
+                    // stale notice.
+                    confirmed_usb_events.clear();
                 }
 #endif
                 // The audio input channel rides the same drdynvc transport.
@@ -3559,7 +3629,6 @@ reconnecting = false;
                     return camera_only ? rtsc::usb::IsCameraDevice(device)
                                        : UsbSpecAllows(usb_spec, device);
                 });
-            unsigned usb_added_this_frame = 0;
             unsigned usb_removed_this_frame = 0;
             for (const auto& action : actions) {
                 if (action.remove) {
@@ -3569,11 +3638,19 @@ reconnecting = false;
                         rdpusb->RemoveDevice(usb_device);
                         ++usb_removed_this_frame;
                     }
-                } else if (rdpusb->AddDevice(action.info)) {
-                    ++usb_devices_added_count;
-                    ++usb_added_this_frame;
+                } else {
+                    // Only queues ADD_VIRTUAL_CHANNEL/CREATE/ADD_DEVICE. A
+                    // successful return is not a confirmation: the count and
+                    // the notice below come from the drained provider events.
+                    rdpusb->AddDevice(action.info);
                 }
             }
+            // Batch 941 C2: drain the confirmed events once per frame, so a
+            // confirmation that arrived in the same frame is consumed instead
+            // of being missed by a before/after delta.
+            const auto confirmed_events = usb_provider.TakeConfirmedEvents();
+            const unsigned usb_added_this_frame =
+                static_cast<unsigned>(confirmed_events.size());
             if (usb_added_this_frame > 0) {
                 // Privacy notice reports what was actually redirected this
                 // frame (the remote peer can access the redirected local
@@ -3584,13 +3661,14 @@ reconnecting = false;
                     "devices\n",
                     usb_added_this_frame,
                     UsbSpecIsAll(usb_spec) ? " (ALL)" : "");
-            } else if (usb_matched > 0 && usb_devices_added_count == 0) {
+            } else if (usb_matched > 0 && rdpusb->device_count() == 0 &&
+                       confirmed_events.empty()) {
                 std::printf(
                     "rdpusb: %u USB device(s) matched the gate but none could "
                     "be opened; no local USB device is shared\n",
                     usb_matched);
-            } else if (usb_matched == 0 && usb_devices_added_count == 0 &&
-                       tracked_ids.empty()) {
+            } else if (usb_matched == 0 && rdpusb->device_count() == 0 &&
+                       confirmed_events.empty() && tracked_ids.empty()) {
                 std::printf(
 "rdpusb: RTSC_REDIRECT_USB is set but no device matched "
                     "the gate; no local USB device is shared\n");
@@ -4159,6 +4237,11 @@ reconnecting = false;
                     if (consumed) {
                         client.graphics().set_zoom(zs.zoom);
                         client.graphics().set_fit(zs.fit);
+                        // batch942 H2/H4: ApplyZoomInput pans with the wheel
+                        // (zoom > 1) and with a left-button drag, so the new
+                        // offset must reach the pipeline or the frame does not
+                        // move.
+                        client.graphics().set_pan(zs.pan_x, zs.pan_y);
                         view_dirty = true;
                         const std::string view_status =
                             rtsc::client::ZoomStatusText(zs);
@@ -4299,6 +4382,10 @@ reconnecting = false;
                         }
                         windows[i]->PresentRect(local.left, local.top,
                                                 local.width(), local.height());
+                        // Staged uploads are published once, after every
+                        // rectangle of this frame: a presenter that waits for
+                        // the display refresh must not wait per region.
+                        windows[i]->EndFrame();
                     }
                 } else {
                     // Per-frame timing split: the render (resample+composite)
@@ -4306,20 +4393,61 @@ reconnecting = false;
                     // costs that matter, and lumping them hides which one
                     // dominates. Reported in the 1 s fps line below.
                     const auto t0 = std::chrono::steady_clock::now();
-                    rtsc::client::Rect present_rect = dirty;
-                    client.graphics().RenderTo(windows[0]->surface(), dirty,
-                                               &present_rect);
-                    const auto t1 = std::chrono::steady_clock::now();
-                    windows[0]->PresentRect(present_rect.left, present_rect.top,
-                                            present_rect.width(),
-                                            present_rect.height());
-                    const auto t2 = std::chrono::steady_clock::now();
-                    render_ms_acc +=
-                        std::chrono::duration<double, std::milli>(t1 - t0)
-                            .count();
-                    present_ms_acc +=
-                        std::chrono::duration<double, std::milli>(t2 - t1)
-                            .count();
+                    if (view_dirty) {
+                        // A view change (first frame, resize, zoom/fit/pan)
+                        // invalidates the whole destination, so the whole
+                        // source is re-composited exactly once.
+                        rtsc::client::Rect present_rect = dirty;
+                        client.graphics().RenderTo(windows[0]->surface(), dirty,
+                                                   &present_rect);
+                        const auto t1 = std::chrono::steady_clock::now();
+                        windows[0]->PresentRect(present_rect.left,
+                                                present_rect.top,
+                                                present_rect.width(),
+                                                present_rect.height());
+                        const auto t2 = std::chrono::steady_clock::now();
+                        render_ms_acc +=
+                            std::chrono::duration<double, std::milli>(t1 - t0)
+                                .count();
+                        present_ms_acc +=
+                            std::chrono::duration<double, std::milli>(t2 - t1)
+                                .count();
+                    } else {
+                        // batch942 H4/R5: repaint per merged dirty rectangle.
+                        // Two carets 1700 px apart stay two cheap presents
+                        // instead of one whole-desktop pass.
+                        const std::vector<rtsc::client::Rect>& regions =
+                            client.graphics().dirty_regions();
+                        const auto render_one = [&](const rtsc::client::Rect& r) {
+                            rtsc::client::Rect present_rect = r;
+                            const auto rt0 = std::chrono::steady_clock::now();
+                            client.graphics().RenderTo(windows[0]->surface(), r,
+                                                       &present_rect);
+                            const auto rt1 = std::chrono::steady_clock::now();
+                            if (!present_rect.empty()) {
+                                windows[0]->PresentRect(
+                                    present_rect.left, present_rect.top,
+                                    present_rect.width(),
+                                    present_rect.height());
+                            }
+                            const auto rt2 = std::chrono::steady_clock::now();
+                            render_ms_acc += std::chrono::duration<double,
+                                std::milli>(rt1 - rt0).count();
+                            present_ms_acc += std::chrono::duration<double,
+                                std::milli>(rt2 - rt1).count();
+                        };
+                        if (regions.empty()) {
+                            // Compatibility: a caller that only populated the
+                            // bounding box (or an old pipeline) still paints.
+                            render_one(dirty);
+                        } else {
+                            for (const rtsc::client::Rect& r : regions) {
+                                render_one(r);
+                            }
+                        }
+                    }
+                    // One publish per frame after every staged rectangle.
+                    windows[0]->EndFrame();
                     last_dirty_w = dirty.width();
                     last_dirty_h = dirty.height();
                 }

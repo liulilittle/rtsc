@@ -122,10 +122,18 @@ bool D2dPresenter::CreateDeviceResources() {
         D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_DEFAULT,
             D2D1::PixelFormat(kSurfaceFormat, D2D1_ALPHA_MODE_IGNORE));
+    // batch942-V1: present only on the display refresh (present options NONE).
+    // ID2D1HwndRenderTarget presents inside EndDraw; the "immediately" option
+    // makes it skip waiting for the refresh (Microsoft Learn,
+    // D2D1_PRESENT_OPTIONS: "does not wait until the display refreshes to
+    // present"), so a frame can be scanned out while the next one is being
+    // presented -- the horizontal tear a game shows without vertical sync. The
+    // GDI path never had this problem because WM_PAINT is scheduled by the
+    // DWM; the D2D target must not opt out of the same synchronisation.
     const D2D1_HWND_RENDER_TARGET_PROPERTIES hwnd_props =
         D2D1::HwndRenderTargetProperties(
             hwnd_, D2D1::SizeU(width_, height_),
-            D2D1_PRESENT_OPTIONS_IMMEDIATELY);
+            D2D1_PRESENT_OPTIONS_NONE);
     ID2D1HwndRenderTarget* target = nullptr;
     if (FAILED(factory_->CreateHwndRenderTarget(target_props, hwnd_props,
                                                 &target))) {
@@ -270,30 +278,40 @@ bool D2dPresenter::Present(const Surface& surface, int x, int y, int w,
     const DirtyRect dirty =
         ClipDirtyRect(x, y, w, h, surface.width(), surface.height());
     if (dirty.empty()) return true;
+    // batch942-V2: upload only. PresentRect is called once per dirty region
+    // (up to eight in one frame), and the target now waits for the display
+    // refresh on every EndDraw; presenting per region would block the loop for
+    // one refresh per region. The frame's single present happens in Draw(),
+    // which the window backend calls once after all regions are uploaded.
     // One retry covers a device loss: CreateDeviceResources resets
-    // needs_full_upload_, so the second attempt publishes the whole surface.
+    // needs_full_upload_, so the second attempt uploads the whole surface.
     for (int attempt = 0; attempt < 2; ++attempt) {
-        if (!Upload(surface, dirty)) return false;
-        if (DrawFrame()) return true;
+        if (Upload(surface, dirty)) return true;
+        if (target_ == nullptr) return false;
+    }
+    return false;
+}
+
+bool D2dPresenter::RepaintStaged(const Surface& surface) {
+    if (target_ == nullptr) return false;
+    const DirtyRect whole =
+        ClipDirtyRect(0, 0, surface.width(), surface.height(), surface.width(),
+                      surface.height());
+    if (whole.empty()) return false;
+    // batch942-V4: stage only. WM_PAINT also composites the connection bar into
+    // the same frame, and the caller presents once afterwards; presenting here
+    // would pay a second display-refresh wait for the same visible frame.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (has_frame_ && !needs_full_upload_) return true;
+        if (Upload(surface, whole)) return true;
         if (target_ == nullptr) return false;
     }
     return false;
 }
 
 bool D2dPresenter::Repaint(const Surface& surface) {
-    if (target_ == nullptr) return false;
-    const DirtyRect whole =
-        ClipDirtyRect(0, 0, surface.width(), surface.height(), surface.width(),
-                      surface.height());
-    if (whole.empty()) return false;
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        if (!has_frame_ || needs_full_upload_) {
-            if (!Upload(surface, whole)) return false;
-        }
-        if (DrawFrame()) return true;
-        if (target_ == nullptr) return false;
-    }
-    return false;
+    if (!RepaintStaged(surface)) return false;
+    return DrawFrame();
 }
 
 bool D2dPresenter::Compose(const uint8_t* bgra, int width, int height) {
@@ -331,6 +349,8 @@ bool D2dPresenter::Compose(const uint8_t* bgra, int width, int height) {
     }
     return SUCCEEDED(overlay_->CopyFromMemory(nullptr, bgra, pitch));
 }
+
+bool D2dPresenter::Draw() { return DrawFrame(); }
 
 }  // namespace win32
 }  // namespace rtsc::ui

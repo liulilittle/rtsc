@@ -91,17 +91,29 @@ class D2dPresenter final {
     // Resizes the render target and the surface bitmap.
     bool Resize(uint16_t width, uint16_t height);
 
-    // Uploads the clipped dirty rectangle of `surface`, then draws the surface
-    // bitmap and the overlay strip. Presents immediately (no vsync wait).
+    // Uploads the clipped dirty rectangle of `surface`. Staging only: the
+    // frame is published by Draw() once per frame (batch942-V2), because the
+    // target waits for the display refresh on every present.
     bool Present(const Surface& surface, int x, int y, int w, int h);
 
-    // Repaints without uploading: WM_PAINT.
+    // Stages the whole surface for WM_PAINT without presenting (batch942-V4).
+    // The caller composites the connection bar and then calls Draw() once, so
+    // one message never waits for more than one refresh.
+    bool RepaintStaged(const Surface& surface);
+
+    // Stages and presents in one call. Kept for callers that own the whole
+    // frame themselves; the window's WM_PAINT uses RepaintStaged + Draw().
     bool Repaint(const Surface& surface);
 
     // Replaces the overlay strip: `bgra` holds `height` rows of `width` pixels
     // in B8G8R8A8 (a top-down 32bpp DIB's native order) and is composited
     // after the surface bitmap. A null pointer or zero height removes it.
     bool Compose(const uint8_t* bgra, int width, int height);
+
+    // Composites the current surface bitmap and overlay and presents. Compose()
+    // only uploads the overlay, so the caller runs this in the same frame to
+    // show the new bar state immediately instead of one frame later.
+    bool Draw();
 
     // Releases the target, the bitmaps and the factory.
     void Shutdown();

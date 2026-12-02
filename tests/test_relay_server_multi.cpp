@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,6 +25,19 @@ namespace {
 
 using namespace rtsc::relay;
 using rtsc::net::Transport;
+
+// A writable scratch file for the persistence cases. The path must not be a
+// build-tree directory: those trees are disposable (the batch942 cleanup
+// removed build/Release and this case silently passed only while the directory
+// happened to exist), and a missing directory makes std::ofstream fail without
+// reporting it, so the reload sees an empty file.
+std::string TempSessionPath(const char* name) {
+    std::error_code ec;
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path(ec);
+    if (ec) return std::string(name);
+    return (dir / name).string();
+}
 
 std::vector<uint8_t> Bytes(const std::string& s) {
     return std::vector<uint8_t>(s.begin(), s.end());
@@ -404,7 +418,7 @@ RTSC_TEST(relay_batch788_auth_rejects_expired_token) {
 
 RTSC_TEST(relay_batch788_session_table_persists_and_loads) {
     // Build a temp file path in the temp dir.
-    const std::string path = "F:\\rtsc\\build\\Release\\test_sessions_788.txt";
+    const std::string path = TempSessionPath("rtsc_test_sessions_788.txt");
     // Remove any leftover.
     std::remove(path.c_str());
 
@@ -436,7 +450,7 @@ RTSC_TEST(relay_batch788_session_table_persists_and_loads) {
 }
 
 RTSC_TEST(relay_batch788_session_ids_not_reused_until_erased) {
-    const std::string path = "F:\\rtsc\\build\\Release\\test_sessions_788b.txt";
+    const std::string path = TempSessionPath("rtsc_test_sessions_788b.txt");
     std::remove(path.c_str());
 
     SessionTable table;

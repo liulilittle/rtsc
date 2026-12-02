@@ -2525,16 +2525,28 @@ RTSC_TEST(win32_menu_structure_has_connection_and_help) {
 #endif
 }
 
-// ---- Double buffering (front/back DIB swap) ---------------------------------
-// The GDI path owns two 32-bit DIB sections: PresentRect converts the RGBA
-// surface into the back one, then swaps front and back, so WM_PAINT always
-// blits a buffer that no conversion is writing into. A single in-place DIB
-// cannot satisfy this contract, so the structure is pinned rather than run.
+// ---- Single complete-frame DIB (no front/back swap) -------------------------
+// Batch942-A-1: the GDI path publishes every dirty row straight into the one
+// DIB WM_PAINT blits. The old design converted into a back DIB and swapped it
+// with the front, so every WM_PAINT whose rcPaint exceeded the last dirty span
+// read the OTHER generation of the buffer: pixels published two frames ago
+// reverted to the background. The conversion target and the absence of the
+// swap are pinned by symbol, not by line number (the file is GBK-decoded by
+// some tools, which shifts line numbers).
 
 namespace {
 
 std::string ReadWin32Source() {
     std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) return std::string();
+    return std::string((std::istreambuf_iterator<char>(in)),
+                       std::istreambuf_iterator<char>());
+}
+
+// Source file relative to the repository root, for guards that must inspect a
+// second translation unit (the D2D presenter) from this suite.
+std::string ReadSourceFile(const char* relative) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/" + relative);
     if (!in) return std::string();
     return std::string((std::istreambuf_iterator<char>(in)),
                        std::istreambuf_iterator<char>());
@@ -2557,13 +2569,28 @@ std::string Win32FunctionBody(const std::string& src, const char* signature) {
     return src.substr(start);
 }
 
+#if defined(_WIN32)
+// Reads one window pixel through the window's own device context.
+bool Win32PixelAt(HWND hwnd, int x, int y, int* r, int* g, int* b) {
+    HDC dc = GetDC(hwnd);
+    if (dc == nullptr) return false;
+    const COLORREF px = GetPixel(dc, x, y);
+    ReleaseDC(hwnd, dc);
+    if (px == CLR_INVALID) return false;
+    *r = GetRValue(px);
+    *g = GetGValue(px);
+    *b = GetBValue(px);
+    return true;
+}
+#endif
+
 }  // namespace
 
-RTSC_TEST(win32_double_buffer_present_writes_back_then_swaps) {
+RTSC_TEST(win32_double_buffer_present_writes_front_directly) {
 #if defined(_WIN32)
     const std::string src = ReadWin32Source();
     if (src.empty()) {
-        SkipTest("win32_double_buffer_present_writes_back_then_swaps",
+        SkipTest("win32_double_buffer_present_writes_front_directly",
                  "cannot open src/ui/window_win32.cpp");
         return;
     }
@@ -2572,43 +2599,34 @@ RTSC_TEST(win32_double_buffer_present_writes_back_then_swaps) {
     CHECK(!body.empty());
     if (body.empty()) return;
 
-    // Both buffers are declared as members; the old single-DIB spelling must be
-    // gone so a regression cannot keep a lone bitmap alongside the pair.
+    // The two DIBs stay allocated (Resize carries the frame between them), but
+    // neither may be swapped into WM_PAINT's path any more.
     CHECK(src.find("HBITMAP front_bitmap_") != std::string::npos);
-    CHECK(src.find("HBITMAP back_bitmap_") != std::string::npos);
     CHECK(src.find("void* front_bits_") != std::string::npos);
-    CHECK(src.find("void* back_bits_") != std::string::npos);
-    CHECK(src.find("HBITMAP bitmap_ = nullptr") == std::string::npos);
-    CHECK(src.find("void* bits_ = nullptr") == std::string::npos);
 
-    // The conversion target is the back buffer...
+    // The conversion writes the published frame itself.
     const size_t convert = body.find("RgbaToBgra(");
     CHECK(convert != std::string::npos);
     if (convert == std::string::npos) return;
-    const size_t dst = body.find("static_cast<uint8_t*>(back_bits_)");
+    const size_t dst = body.find("static_cast<uint8_t*>(front_bits_)");
     CHECK(dst != std::string::npos);
-    // The destination argument is computed on the line before the call, so the
-    // conversion genuinely targets the back buffer.
-    CHECK(dst + 200 > convert);
-    // ...and only the dirty rectangle is converted, exactly as before.
+    if (dst == std::string::npos) return;
+    CHECK(dst > convert);
+    // The destination is the conversion's own argument, not an unrelated
+    // mention elsewhere in the function.
+    CHECK(dst - convert < 300);
+    // The old design's destination must be gone.
+    CHECK(body.find("static_cast<uint8_t*>(back_bits_)") == std::string::npos);
+    // Only the dirty rectangle is converted.
     CHECK(body.find("for (int row = y0; row < y1; ++row)") != std::string::npos);
     CHECK(body.find("InvalidateRect(hwnd_, &r, FALSE);") != std::string::npos);
 
-    // The swap must happen between the conversion and the invalidation: after
-    // the swap the just-written buffer is the front one WM_PAINT blits.
-    const size_t swap = body.find("std::swap(front_bitmap_, back_bitmap_);");
-    CHECK(swap != std::string::npos);
-    if (swap == std::string::npos) return;
-    CHECK(swap > convert);
-    const size_t invalidate = body.find("InvalidateRect", swap);
-    CHECK(invalidate != std::string::npos);
-    // The bits pointers travel with their handles, or the next frame would
-    // convert into a stale allocation.
-    const size_t swap_front_bits =
-        body.find("std::swap(front_bits_, back_bits_);", swap);
-    CHECK(swap_front_bits != std::string::npos);
+    // No publishing swap: the source must contain no front/back swap at all,
+    // so no WM_PAINT can read a buffer the conversion never wrote.
+    CHECK(src.find("std::swap(front_bitmap_, back_bitmap_)") == std::string::npos);
+    CHECK(src.find("std::swap(front_bits_, back_bits_)") == std::string::npos);
 #else
-    SkipTest("win32_double_buffer_present_writes_back_then_swaps",
+    SkipTest("win32_double_buffer_present_writes_front_directly",
              "requires _WIN32");
 #endif
 }
@@ -2644,11 +2662,11 @@ RTSC_TEST(win32_double_buffer_paint_blt_comes_from_front) {
 #endif
 }
 
-RTSC_TEST(win32_double_buffer_recreate_builds_both_and_copies_front) {
+RTSC_TEST(win32_double_buffer_recreate_carries_the_frame) {
 #if defined(_WIN32)
     const std::string src = ReadWin32Source();
     if (src.empty()) {
-        SkipTest("win32_double_buffer_recreate_builds_both_and_copies_front",
+        SkipTest("win32_double_buffer_recreate_carries_the_frame",
                  "cannot open src/ui/window_win32.cpp");
         return;
     }
@@ -2656,17 +2674,29 @@ RTSC_TEST(win32_double_buffer_recreate_builds_both_and_copies_front) {
     CHECK(!body.empty());
     if (body.empty()) return;
 
-    // One CreateDIBSection call per handle. Both new buffers are allocated
-    // while the old ones are still alive; the old handles are deleted only
-    // after, and the frame bytes are then copied from the (still valid) old
-    // front pointer into the new buffers.
-    const size_t create_back =
-        body.find("CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_back_bits");
-    CHECK(create_back != std::string::npos);
-    const size_t create_front =
+    // Batch942-P1: the published DIB is the only buffer. The old design's back
+    // DIB is gone: it was allocated, carried and deleted but never read by a
+    // single statement after A-1 removed the swap, so it was pure dead memory
+    // (one extra full-screen DIB per window).
+    CHECK(body.find("new_back_bits") == std::string::npos);
+    CHECK(src.find("HBITMAP back_bitmap_") == std::string::npos);
+    CHECK(src.find("void* back_bits_") == std::string::npos);
+
+    // The new DIB is allocated while the old frame is still alive, the frame is
+    // copied first, and only then are the old handle and bits released.
+    const size_t create =
         body.find("CreateDIBSection(mem_dc_, &bi, DIB_RGB_COLORS, &new_front_bits");
-    CHECK(create_front != std::string::npos);
-    CHECK(create_back < create_front);
+    CHECK(create != std::string::npos);
+    const size_t copy = body.find("std::memcpy(static_cast<uint8_t*>(new_front_bits)");
+    CHECK(copy != std::string::npos);
+    const size_t del = body.find("DeleteObject(front_bitmap_)");
+    CHECK(del != std::string::npos);
+    if (create == std::string::npos || copy == std::string::npos ||
+        del == std::string::npos) {
+        return;
+    }
+    CHECK(create < copy);
+    CHECK(copy < del);
 
     // The old geometry must be remembered: Resize replaces the surface before
     // calling in, so re-reading the surface for the source extent would size the
@@ -2675,17 +2705,9 @@ RTSC_TEST(win32_double_buffer_recreate_builds_both_and_copies_front) {
     CHECK(src.find("int dib_height_ = 0;") != std::string::npos);
     CHECK(body.find("static_cast<int>(dib_width_)") != std::string::npos);
 
-    // Deletion happens after both allocations, and the copy reads the old front
-    // pointer (never a freed one).
-    const size_t del = body.find("DeleteObject(front_bitmap_);");
-    CHECK(del != std::string::npos);
-    if (del == std::string::npos) return;
-    CHECK(del > create_front);
-    const size_t copy = body.find("std::memcpy(static_cast<uint8_t*>(new_front_bits)");
-    CHECK(copy != std::string::npos);
     CHECK(body.find("static_cast<const uint8_t*>(front_bits_)") !=
           std::string::npos);
-    // Row-by-row, because the two DIBs have different strides.
+    // Row-by-row, because the old and new DIBs can have different strides.
     CHECK(body.find("const size_t src_row") != std::string::npos);
     CHECK(body.find("const size_t dst_row") != std::string::npos);
     CHECK(body.find("src_row * static_cast<size_t>(old_height) <= kMaxDibBytes") !=
@@ -2693,12 +2715,360 @@ RTSC_TEST(win32_double_buffer_recreate_builds_both_and_copies_front) {
     // A failed CreateDIBSection can hand back a null handle *and* a null bits
     // pointer; both must be rejected before any memset touches them.
     CHECK(body.find("new_front_bits == nullptr") != std::string::npos);
-    CHECK(body.find("SelectObject(mem_dc_, front_bitmap_);") !=
+    CHECK(body.find("SelectObject(mem_dc_, front_bitmap_)") !=
           std::string::npos);
 #else
-    SkipTest("win32_double_buffer_recreate_builds_both_and_copies_front",
+    SkipTest("win32_double_buffer_recreate_carries_the_frame",
              "requires _WIN32");
 #endif
+}
+
+// Batch942-A-1 acceptance: a real window must keep every published frame. The
+// red state was the front/back swap: PresentRect converted only the dirty rows
+// into the back DIB and swapped, so a WM_PAINT whose rcPaint covered a region
+// older than the last frame blitted the other generation and the earlier patch
+// reverted to the background. Two discriminating shapes are exercised: an
+// explicit repaint of an OLD frame's rectangle right after an odd number of
+// frames, and a full-client repaint after three non-overlapping frames.
+RTSC_TEST(win32_front_buffer_is_a_complete_frame) {
+#if defined(_WIN32)
+    _putenv_s("RTSC_RENDER", "gdi");
+    std::string why;
+    auto w = CreateWindow(320, 240, "win32", why);
+    if (w == nullptr) {
+        // No interactive desktop: GetPixel cannot see the client area. The
+        // skip is VISIBLE, never a silent pass.
+        SkipTest("win32_front_buffer_is_a_complete_frame", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    // Seed a known background and let the startup invalidations drain.
+    w->surface().Fill(40, 40, 40, 255);
+    w->Present();
+    UpdateWindow(hwnd);
+    for (int i = 0; i < 20; ++i) {
+        InputEvent ev;
+        (void)w->PollEvent(ev);
+        Sleep(2);
+    }
+
+    int r = -1, g = -1, b = -1;
+    const bool readable = Win32PixelAt(hwnd, 40, 40, &r, &g, &b);
+    if (!readable) {
+        // Only "cannot read the window at all" is a skip; a live readback with
+        // a wrong colour is a real defect and must fail below.
+        SkipTest("win32_front_buffer_is_a_complete_frame",
+                 "window pixel readback unavailable");
+        w->Close();
+        return;
+    }
+
+    // Frame 0: red patch.
+    w->surface().FillRect(20, 20, 40, 40, 255, 0, 0, 255);
+    w->PresentRect(20, 20, 40, 40);
+    UpdateWindow(hwnd);
+    // Frame 1: green patch.
+    w->surface().FillRect(120, 20, 40, 40, 0, 255, 0, 255);
+    w->PresentRect(120, 20, 40, 40);
+    UpdateWindow(hwnd);
+
+    // Discriminator 1: repaint frame 0's rectangle after an ODD number of
+    // frames. The swap design's front buffer is then the generation that
+    // predates the red patch, so the red would revert to the background.
+    RECT exposed{20, 20, 60, 60};
+    InvalidateRect(hwnd, &exposed, FALSE);
+    UpdateWindow(hwnd);
+    CHECK(Win32PixelAt(hwnd, 40, 40, &r, &g, &b));
+    CHECK_EQ(r, 255);
+    CHECK_EQ(g, 0);
+    CHECK_EQ(b, 0);
+
+    // Frame 2: blue patch.
+    w->surface().FillRect(220, 160, 40, 40, 0, 0, 255, 255);
+    w->PresentRect(220, 160, 40, 40);
+    UpdateWindow(hwnd);
+
+    // Discriminator 2: a full-client repaint (window restore / uncovered
+    // client). Every previously published patch and the background must come
+    // back; the swap design loses whichever generation the front is not in.
+    InvalidateRect(hwnd, nullptr, FALSE);
+    UpdateWindow(hwnd);
+    CHECK(Win32PixelAt(hwnd, 40, 40, &r, &g, &b));
+    CHECK_EQ(r, 255);
+    CHECK_EQ(g, 0);
+    CHECK_EQ(b, 0);
+    CHECK(Win32PixelAt(hwnd, 140, 40, &r, &g, &b));
+    CHECK_EQ(r, 0);
+    CHECK_EQ(g, 255);
+    CHECK_EQ(b, 0);
+    CHECK(Win32PixelAt(hwnd, 240, 180, &r, &g, &b));
+    CHECK_EQ(r, 0);
+    CHECK_EQ(g, 0);
+    CHECK_EQ(b, 255);
+    CHECK(Win32PixelAt(hwnd, 5, 235, &r, &g, &b));
+    CHECK_EQ(r, 40);
+    CHECK_EQ(g, 40);
+    CHECK_EQ(b, 40);
+    w->Close();
+#else
+    SkipTest("win32_front_buffer_is_a_complete_frame", "requires _WIN32");
+#endif
+}
+
+// Batch942-R16: the connection bar used to CreateSolidBrush/DeleteObject once
+// per paint, i.e. two GDI objects per frame for the life of the session. The
+// brushes must live in the window and be deleted once in Destroy(); the count
+// of process GDI objects must not move across many painted frames.
+RTSC_TEST(gdi_objects_do_not_grow_across_frames) {
+#if defined(_WIN32)
+    _putenv_s("RTSC_RENDER", "gdi");
+    std::string why;
+    auto w = CreateWindow(200, 160, "win32", why);
+    if (w == nullptr) {
+        SkipTest("gdi_objects_do_not_grow_across_frames", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    // Fullscreen + the pointer at the top edge reveals the bar, so the bar's
+    // own painting is what the count covers on every frame.
+    w->SetFullscreen(true);
+    PostMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    InputEvent reveal;
+    (void)w->PollEvent(reveal);
+    CHECK(w->connection_bar_visible());
+    w->surface().Fill(10, 20, 30, 255);
+    w->Present();
+    UpdateWindow(hwnd);
+    for (int i = 0; i < 10; ++i) {
+        InputEvent ev;
+        (void)w->PollEvent(ev);
+        Sleep(2);
+    }
+
+    const DWORD before = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+    constexpr int kFrames = 40;
+    for (int i = 0; i < kFrames; ++i) {
+        w->surface().FillRect(4, 4, 8, 8, static_cast<uint8_t>(i * 3),
+                              static_cast<uint8_t>(i * 5),
+                              static_cast<uint8_t>(i * 7), 255);
+        w->PresentRect(4, 4, 8, 8);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        UpdateWindow(hwnd);
+    }
+    const DWORD after = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+    std::printf("  gdi objects: before=%lu after=%lu frames=%d\n",
+                static_cast<unsigned long>(before),
+                static_cast<unsigned long>(after), kFrames);
+    CHECK(before != 0);
+    CHECK_EQ(after, before);
+    w->Close();
+#else
+    SkipTest("gdi_objects_do_not_grow_across_frames", "requires _WIN32");
+#endif
+}
+
+// Batch942-A-3: when the D2D presenter fails, PresentRect must drop it AND
+// convert the WHOLE surface into the GDI DIB, because the DIB was never
+// maintained while the presenter owned the pixels. The real device-loss path
+// cannot be triggered from a test (W5), so the contract is pinned by symbol:
+// the presenter's false return resets it, widens the span to the full DIB, and
+// still runs the conversion + invalidation in the same call.
+RTSC_TEST(win32_d2d_failure_repaints_the_whole_dib) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_d2d_failure_repaints_the_whole_dib",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string body =
+        Win32FunctionBody(src, "void PresentRect(int x, int y, int w, int h)");
+    CHECK(!body.empty());
+    if (body.empty()) return;
+
+    const size_t reset = body.find("presenter_.reset();");
+    CHECK(reset != std::string::npos);
+    if (reset == std::string::npos) return;
+    // After the presenter is dropped, the WHOLE surface must be converted
+    // before this call publishes anything (the DIB was never maintained while
+    // the presenter owned the pixels).
+    const size_t convert_whole =
+        body.find("ConvertWholeSurfaceToDib();", reset);
+    CHECK(convert_whole != std::string::npos);
+    if (convert_whole == std::string::npos) return;
+    const size_t invalidate = body.find("InvalidateRect(hwnd_, &full, FALSE);",
+                                        convert_whole);
+    CHECK(invalidate != std::string::npos);
+    // The fallback must not fall through to the dirty-span conversion: it
+    // returns after publishing the complete frame.
+    const size_t after = body.find("return;", convert_whole);
+    CHECK(after != std::string::npos);
+    // The whole-surface helper itself converts the full DIB extent.
+    const std::string whole =
+        Win32FunctionBody(src, "void ConvertWholeSurfaceToDib()");
+    CHECK(!whole.empty());
+    if (!whole.empty()) {
+        CHECK(whole.find("RgbaToBgra(") != std::string::npos);
+        CHECK(whole.find("front_bits_") != std::string::npos);
+        CHECK(whole.find("for (int row = 0; row < h; ++row)") !=
+              std::string::npos);
+    }
+    CHECK(body.find("static_cast<uint8_t*>(front_bits_)") != std::string::npos);
+    CHECK(body.find("InvalidateRect(hwnd_, &r, FALSE);") != std::string::npos);
+#else
+    SkipTest("win32_d2d_failure_repaints_the_whole_dib", "requires _WIN32");
+#endif
+}
+
+// Batch942-A-4: a failing Repaint in WM_PAINT used to reset the presenter and
+// leave the whole client unpainted for that message (the GDI branch was in an
+// `else if`). The fallback must run in the same WM_PAINT: blit the complete
+// DIB the backend keeps maintained.
+RTSC_TEST(win32_paint_falls_back_to_gdi_in_the_same_message) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_paint_falls_back_to_gdi_in_the_same_message",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const size_t paint = src.find("case WM_PAINT:");
+    CHECK(paint != std::string::npos);
+    if (paint == std::string::npos) return;
+    const size_t end = src.find("\n            default:", paint);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string body = src.substr(paint, end - paint);
+
+    // batch942-V4: the staging call is RepaintStaged (Repaint would present,
+    // and this arm presents once at the end after compositing the bar).
+    const size_t repaint = body.find("presenter_->RepaintStaged(surface_)");
+    CHECK(repaint != std::string::npos);
+    if (repaint == std::string::npos) return;
+    const size_t reset = body.find("presenter_.reset();", repaint);
+    CHECK(reset != std::string::npos);
+    if (reset == std::string::npos) return;
+    // The GDI blit must come after the reset in the SAME message, not in a
+    // sibling `else if` that already failed to run.
+    const size_t blit = body.find("BitBlt(dc,", reset);
+    CHECK(blit != std::string::npos);
+    // The old shape (else-if) would leave the client blank once the presenter
+    // had failed; the blit must not be guarded by that branch.
+    CHECK(body.find("} else if (mem_dc_ != nullptr) {") == std::string::npos);
+    // The fallback must be gated on the failure itself, so a Repaint that
+    // returned false always reaches the blit (a `painted`-only or dead guard
+    // would skip it).
+    CHECK(body.find("if (!painted && mem_dc_ != nullptr) {") != std::string::npos);
+#else
+    SkipTest("win32_paint_falls_back_to_gdi_in_the_same_message",
+             "requires _WIN32");
+#endif
+}
+
+// Batch942-A-5 fixed a bar that appeared one frame late: the overlay upload
+// used to be presented by the NEXT paint. batch942-V3 keeps the same-frame
+// guarantee but moves the single present out of the bar helper: presenting
+// inside it cost a second display-refresh wait per WM_PAINT, because the
+// presenter now waits for the refresh on every present. The bar stages the
+// overlay and the WM_PAINT arm presents once at the end; that arm is pinned by
+// win32_d2d_paint_presents_once_per_message.
+RTSC_TEST(win32_d2d_paint_composes_bar_in_the_same_frame) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_d2d_paint_composes_bar_in_the_same_frame",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string body = Win32FunctionBody(src, "void PaintConnectionBarToDib()");
+    CHECK(!body.empty());
+    if (body.empty()) return;
+
+    const size_t compose = body.find("presenter_->Compose(static_cast<const uint8_t*>(bar_bits_)");
+    CHECK(compose != std::string::npos);
+    if (compose == std::string::npos) return;
+    const size_t if_end = body.find("bar_overlay_visible_ = true;", compose);
+    CHECK(if_end != std::string::npos);
+    // The helper must not present: the frame's single present belongs to the
+    // WM_PAINT arm (see win32_d2d_paint_presents_once_per_message).
+    CHECK(body.find("presenter_->Draw()") == std::string::npos);
+#else
+    SkipTest("win32_d2d_paint_composes_bar_in_the_same_frame", "requires _WIN32");
+#endif
+}
+
+// Batch942-R16: no per-frame CreateSolidBrush/DeleteObject may remain in the
+// paint helpers; the brushes are members created once and deleted in Destroy().
+RTSC_TEST(win32_bar_brushes_are_persistent) {
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_bar_brushes_are_persistent",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string paint = Win32FunctionBody(src, "void PaintConnectionBar(HDC dc)");
+    CHECK(!paint.empty());
+    if (!paint.empty()) {
+        CHECK(paint.find("CreateSolidBrush(") == std::string::npos);
+        CHECK(paint.find("DeleteObject(") == std::string::npos);
+    }
+    const std::string paint_dib =
+        Win32FunctionBody(src, "void PaintConnectionBarToDib()");
+    CHECK(!paint_dib.empty());
+    if (!paint_dib.empty()) {
+        CHECK(paint_dib.find("CreateSolidBrush(") == std::string::npos);
+    }
+    // The member brushes exist and are released in Destroy().
+    CHECK(src.find("HBRUSH bar_background_") != std::string::npos);
+    CHECK(src.find("HBRUSH bar_button_fill_") != std::string::npos);
+    const std::string destroy = Win32FunctionBody(src, "void Destroy()");
+    CHECK(!destroy.empty());
+    if (!destroy.empty()) {
+        CHECK(destroy.find("DeleteObject(bar_background_)") != std::string::npos);
+        CHECK(destroy.find("DeleteObject(bar_button_fill_)") != std::string::npos);
+    }
+}
+
+// Batch942-L-1: a bitmap still selected into a DC cannot be deleted, and
+// SelectObject(dc, nullptr) does not deselect anything (probe P9). The old
+// DIB must be copied out FIRST (deselection makes the delete free the bits),
+// then the stock bitmap re-selected, then the old handles deleted: in both the
+// DIB rebuild and the bar overlay rebuild.
+RTSC_TEST(win32_dib_rebuild_deselects_before_delete) {
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_dib_rebuild_deselects_before_delete",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string recreate = Win32FunctionBody(src, "void RecreateBitmap()");
+    CHECK(!recreate.empty());
+    if (recreate.empty()) return;
+    const size_t deselect = recreate.find("SelectObject(mem_dc_, mem_dc_stock_)");
+    const size_t del = recreate.find("DeleteObject(front_bitmap_)");
+    const size_t copy = recreate.find("std::memcpy(static_cast<uint8_t*>(new_front_bits)");
+    CHECK(deselect != std::string::npos);
+    CHECK(del != std::string::npos);
+    CHECK(copy != std::string::npos);
+    if (deselect == std::string::npos || del == std::string::npos ||
+        copy == std::string::npos) {
+        return;
+    }
+    CHECK(deselect < del);
+    // The copy must read the old frame before the delete frees it.
+    CHECK(copy < del);
+    // The ineffective null-select must be gone.
+    CHECK(recreate.find("SelectObject(mem_dc_, nullptr)") == std::string::npos);
+
+    const std::string bar = Win32FunctionBody(src, "void CreateConnectionBarDib()");
+    CHECK(!bar.empty());
+    if (bar.empty()) return;
+    const size_t bar_deselect = bar.find("SelectObject(bar_dc_, bar_dc_stock_)");
+    const size_t bar_del = bar.find("DeleteObject(bar_bitmap_)");
+    CHECK(bar_deselect != std::string::npos);
+    CHECK(bar_del != std::string::npos);
+    if (bar_deselect == std::string::npos || bar_del == std::string::npos) return;
+    CHECK(bar_deselect < bar_del);
 }
 
 RTSC_TEST(win32_pin_click_invalidates_the_connection_bar) {
@@ -2871,6 +3241,76 @@ RTSC_TEST(gui_reconnect_rebinds_drdynvc_static_channel) {
     CHECK(src.find("rebind_drdynvc();", reconnect) != std::string::npos);
 }
 
+// Batch941-B/A: every reconnect receives a fresh Server Network Data block.
+// The GUI must erase old static-channel handler keys before installing the new
+// ids; assigning an empty callable leaves the stale map entry behind.
+RTSC_TEST(gui_reconnect_rebinds_all_static_channel_handlers) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_rebinds_all_static_channel_handlers",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t helper = src.find("const auto rebind_static_channels = [&]() {");
+    CHECK(helper != std::string::npos);
+    if (helper == std::string::npos) return;
+    const size_t end = src.find("    };\n    // Registering before Connect", helper);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string body = src.substr(helper, end - helper);
+    const auto count = [&body](const std::string& needle) {
+        size_t total = 0;
+        size_t at = 0;
+        while ((at = body.find(needle, at)) != std::string::npos) {
+            ++total;
+            at += needle.size();
+        }
+        return total;
+    };
+    for (const char* channel : {"channel_rdpdr", "channel_cliprdr",
+                                "channel_rdpsnd"}) {
+        CHECK(count(channel) >= 3);
+        CHECK(body.find(std::string("ChannelIdForName(kName") +
+                        (std::string(channel) == "channel_rdpdr"
+                             ? "Rdpdr"
+                             : std::string(channel) == "channel_cliprdr"
+                                   ? "Cliprdr"
+                                   : "Rdpsnd")
+                        + ")") != std::string::npos);
+    }
+    CHECK(count("UnregisterChannel(channel_rdpdr)") == 1);
+    CHECK(count("UnregisterChannel(channel_cliprdr)") == 1);
+    CHECK(count("UnregisterChannel(channel_rdpsnd)") == 1);
+    CHECK(count("std::function<void(const uint8_t*, size_t)>{}") == 0);
+}
+
+// Batch941-B/B: the new binding must run on the successful reconnect path, not
+// only during the first Connect. This separately catches a helper that exists
+// but leaves the stale binding active after the second Server Network Data.
+RTSC_TEST(gui_reconnect_invokes_static_channel_rebind_after_success) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_invokes_static_channel_rebind_after_success",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t success = src.find("reconnect: success");
+    const size_t rebind = src.find("rebind_static_channels();", success);
+    const size_t reset = src.find("cliprdr.Reset();", success);
+    CHECK(success != std::string::npos);
+    CHECK(rebind != std::string::npos);
+    CHECK(reset != std::string::npos);
+    if (success == std::string::npos || rebind == std::string::npos ||
+        reset == std::string::npos) {
+        return;
+    }
+    CHECK(rebind < reset);
+}
+
 RTSC_TEST(gui_reconnect_backoff_sleep_is_interruptible) {
     // The reconnect backoff used one long sleep_for(delay_ms) (up to 15 s),
     // blocking the message pump so a window close during the retry slept on.
@@ -2895,6 +3335,34 @@ RTSC_TEST(gui_reconnect_backoff_sleep_is_interruptible) {
     CHECK(block.find("for (int waited = 0; waited < delay_ms; waited += 250)") !=
           std::string::npos);
     CHECK(block.find("all_closed()") != std::string::npos);
+}
+
+RTSC_TEST(gui_reconnect_backoff_pumps_window_messages_before_close_check) {
+    // A Win32 WM_CLOSE changes Window::closed() only when PollEvent dispatches
+    // the native queue. The reconnect backoff must therefore pump every window
+    // before it observes all_closed(), otherwise Alt+F4 remains pending until
+    // after the retry transport has already been rebuilt.
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_backoff_pumps_window_messages_before_close_check",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t wait =
+        src.find("reconnect: waiting %d ms before attempt");
+    const size_t reconnect = src.find("reconnecting = true;", wait);
+    CHECK(wait != std::string::npos);
+    CHECK(reconnect != std::string::npos);
+    if (wait == std::string::npos || reconnect == std::string::npos) return;
+
+    const std::string block = src.substr(wait, reconnect - wait);
+    const size_t poll = block.find("PollEvent(");
+    const size_t close_check = block.find("if (all_closed()) break;");
+    CHECK(poll != std::string::npos);
+    CHECK(close_check != std::string::npos);
+    CHECK(poll < close_check);
 }
 
 RTSC_TEST(gui_clipboard_toggle_uses_correct_equals_index) {
@@ -3081,6 +3549,14 @@ RTSC_TEST(gui_usage_documents_every_parsed_option) {
     const std::string after_com = u.substr(com, 200);
     CHECK(after_com.find("and exit without connecting") ==
           std::string::npos);
+    // batch942-U4: the front-end defaults to smart sizing (fit), so usage must
+    // not claim the default view is 1:1. Two independent statements in the
+    // same text used to contradict each other; the width/height paragraph is
+    // the one that has to agree with the parser default. The source holds the
+    // sentence as one C++ string literal, so match the phrase itself.
+    CHECK(u.find("1:1 lossless") == std::string::npos);
+    CHECK(u.find("aspect-") != std::string::npos);
+    CHECK(u.find("fit: 1 = fit to window (the default") != std::string::npos);
 }
 
 // batch823-P1a: a failed reconnect must end the session loop. The rebuilt
@@ -3254,6 +3730,35 @@ RTSC_TEST(gui_usb_hotplug_reconciles_every_frame) {
     CHECK(s.find("TrackedInstanceIds()") != std::string::npos);
     // The one-shot gate is gone.
     CHECK(s.find("!usb_devices_added && rdpusb") == std::string::npos);
+}
+
+// Batch 941 C2: AddDevice only queues a request. The GUI's success count and
+// privacy notice must be driven by the ITvcProvider confirmation callback after
+// ADD_DEVICE has been accepted, never by AddDevice's queueing return value.
+RTSC_TEST(gui_usb_count_uses_confirmed_add_device_event) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_usb_count_uses_confirmed_add_device_event",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t provider = s.find("OnDeviceAdded");
+    const size_t construct = s.find("usb_enumerator.get(), drdynvc.get(), &usb_provider");
+    const size_t add = s.find("rdpusb->AddDevice(action.info)");
+    const size_t increment = s.find("++usb_devices_added_count");
+    CHECK(provider != std::string::npos);
+    CHECK(construct != std::string::npos);
+    CHECK(add != std::string::npos);
+    CHECK(increment != std::string::npos);
+    if (provider != std::string::npos && construct != std::string::npos &&
+        add != std::string::npos && increment != std::string::npos) {
+        CHECK(provider < construct);
+        CHECK(increment < add);
+    }
+    CHECK(s.find("else if (rdpusb->AddDevice(action.info))") ==
+          std::string::npos);
 }
 // batch827-P2
 // The window title reflects the connection state. The startup window says
@@ -3507,9 +4012,10 @@ RTSC_TEST(window_toggle_fullscreen_applies_one_target_to_all) {
 // Batch914: Resize() assigns the new surface BEFORE RecreateBitmap(), and
 // RecreateBitmap() returns silently when CreateDIBSection fails (huge size,
 // allocation failure, or a zero dimension). PresentRect() then clips against
-// surface_ but writes into back_bits_, which still belongs to the OLD, smaller
-// DIB - an out-of-bounds write. The DIB extent must be consulted, not surface_,
-// or the resize must not publish a surface larger than the buffer.
+// surface_ but writes into the published DIB, which still belongs to the OLD,
+// smaller allocation - an out-of-bounds write. The DIB extent must be
+// consulted, not surface_, or the resize must not publish a surface larger
+// than the buffer.
 RTSC_TEST(window_present_rect_respects_the_dib_extent) {
     std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/src/ui/window_win32.cpp",
                      std::ios::binary);
@@ -3590,4 +4096,135 @@ RTSC_TEST(window_resize_uses_the_same_limit_as_surface) {
     // confirm the surface actually adopted the requested size.
     CHECK(block.find("kMaxSurfacePixels") != std::string::npos);
     CHECK(block.find("surface_.width() == 0") != std::string::npos);
+}
+
+// Batch942-U6: the connection-bar strip, its buttons and their margins are all
+// scaled by the window DPI (DpiScaledBarConfig), but the glyph font was left at
+// the system default. On a 150%/200% display the buttons grow while the glyphs
+// stay small, so the bar looks misaligned and blurry. The font must be created
+// from the DPI-scaled bar geometry and selected into whichever DC paints the
+// glyphs (the window DC and the D2D overlay DIB both use PaintConnectionBar).
+RTSC_TEST(window_bar_glyphs_use_a_dpi_scaled_font) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("window_bar_glyphs_use_a_dpi_scaled_font",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    // A bar font must exist as a member that is created and destroyed with the
+    // window, not created per paint (the R16 contract forbids per-frame GDI
+    // object churn).
+    CHECK(src.find("HFONT bar_font_") != std::string::npos);
+    CHECK(src.find("bar_font_ = CreateFontW") != std::string::npos);
+    const std::string paint = Win32FunctionBody(src, "void PaintConnectionBar(HDC dc)");
+    CHECK(!paint.empty());
+    if (paint.empty()) return;
+    // The glyph selection must happen inside the paint function, otherwise the
+    // default system font is used (the defect).
+    CHECK(paint.find("SelectObject(dc, bar_font_)") != std::string::npos);
+    CHECK(paint.find("DeleteObject(bar_font_)") == std::string::npos);
+    // The font must be created with the window and released with it, and it
+    // must be rebuilt when the DPI changes; a font created only in the paint
+    // helper would never reflect the moved-to monitor.
+    const std::string start = Win32FunctionBody(src, "bool Start(");
+    CHECK(!start.empty());
+    if (!start.empty()) CHECK(start.find("CreateBarFont();") != std::string::npos);
+    const std::string destroy = Win32FunctionBody(src, "void Destroy()");
+    CHECK(!destroy.empty());
+    if (!destroy.empty()) {
+        CHECK(destroy.find("DeleteObject(bar_font_)") != std::string::npos);
+    }
+    const size_t dpi_change = src.find("bar_ = ConnectionBar(DpiScaledBarConfig(new_dpi));");
+    CHECK(dpi_change != std::string::npos);
+    if (dpi_change != std::string::npos) {
+        CHECK(src.find("CreateBarFont();", dpi_change) != std::string::npos);
+    }
+    // The font height must derive from the scaled bar geometry, not a literal.
+    CHECK(src.find("glyph_height = bar_.button_size()") != std::string::npos);
+    const size_t create = src.find("bar_font_ = CreateFontW");
+    if (create != std::string::npos) {
+        const size_t line_end = src.find(';', create);
+        const std::string call =
+            line_end == std::string::npos ? std::string()
+                                          : src.substr(create, line_end - create);
+        CHECK(call.find("glyph_height") != std::string::npos);
+    }
+#else
+    SkipTest("window_bar_glyphs_use_a_dpi_scaled_font", "requires _WIN32");
+#endif
+}
+
+// Batch942-V3: with the presenter waiting for the display refresh on every
+// EndDraw, a WM_PAINT that both repaints the picture and composites the bar
+// waits TWICE for one visible frame (Repaint -> DrawFrame, then
+// PaintConnectionBarToDib -> Draw). The connection bar animates (auto-hide,
+// hover, pin), so those paints arrive continuously and the loop stalls. One
+// WM_PAINT may present exactly once: the bar overlay goes into the same draw
+// as the repaint.
+//
+// batch942-V4: counting presenter_->Draw() in the arm was not enough -- Repaint
+// itself presents (DrawFrame), so the arm could present twice with only one
+// literal Draw. The invariant is now stated on the presenter: Repaint stages,
+// and the only presents are Draw() (frame) and Present()'s explicit path.
+RTSC_TEST(win32_d2d_paint_presents_once_per_message) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_d2d_paint_presents_once_per_message",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    // The bar compositor must not present on its own: it only stages the
+    // overlay, and the message's single presented frame contains both.
+    const std::string to_dib =
+        Win32FunctionBody(src, "void PaintConnectionBarToDib()");
+    CHECK(!to_dib.empty());
+    if (to_dib.empty()) return;
+    CHECK(to_dib.find("presenter_->Draw()") == std::string::npos);
+    // The WM_PAINT arm must present exactly once, whatever it drew.
+    const size_t paint_case = src.find("case WM_PAINT:");
+    CHECK(paint_case != std::string::npos);
+    if (paint_case == std::string::npos) return;
+    const size_t paint_end = src.find("case WM_", paint_case + 10);
+    const std::string arm =
+        paint_end == std::string::npos
+            ? src.substr(paint_case)
+            : src.substr(paint_case, paint_end - paint_case);
+    // The repaint call must be the staging form; the presenting form is the
+    // defect. Both spellings are pinned so a future rename cannot slip the
+    // double wait back in.
+    CHECK(arm.find("presenter_->RepaintStaged(") != std::string::npos);
+    CHECK(arm.find("presenter_->Repaint(") == std::string::npos);
+    size_t draws = 0;
+    for (size_t at = arm.find("presenter_->Draw()"); at != std::string::npos;
+         at = arm.find("presenter_->Draw()", at + 1)) {
+        ++draws;
+    }
+    CHECK(draws == 1);
+    // And the presenter itself must not present from either repaint entry
+    // point: both stage, and Draw() is the frame's only present.
+    const std::string d2d = ReadSourceFile("src/ui/window_win32_d2d.cpp");
+    CHECK(!d2d.empty());
+    if (!d2d.empty()) {
+        for (const char* entry : {"bool D2dPresenter::RepaintStaged(",
+                                  "bool D2dPresenter::Repaint("}) {
+            const size_t repaint = d2d.find(entry);
+            CHECK(repaint != std::string::npos);
+            if (repaint == std::string::npos) continue;
+            const size_t next = d2d.find("bool D2dPresenter::", repaint + 30);
+            const std::string body =
+                next == std::string::npos
+                    ? d2d.substr(repaint)
+                    : d2d.substr(repaint, next - repaint);
+            // Repaint is allowed to delegate to DrawFrame; RepaintStaged is
+            // not. Assert on the staged one, which is what WM_PAINT uses.
+            if (std::string(entry).find("Staged") != std::string::npos) {
+                CHECK(body.find("DrawFrame") == std::string::npos);
+            }
+        }
+    }
+#else
+    SkipTest("win32_d2d_paint_presents_once_per_message", "requires _WIN32");
+#endif
 }

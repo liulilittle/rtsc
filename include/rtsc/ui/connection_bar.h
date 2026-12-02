@@ -70,6 +70,10 @@ class ConnectionBar {
     bool visible() const { return visible_; }
     int height() const { return config_.height; }
 
+    // DPI-scaled button edge length, so chrome drawn against the bar (the
+    // glyph font) can size itself from the same geometry.
+    int button_size() const { return config_.button_size; }
+
     // Where button `button` is drawn when the bar is visible. The buttons are
     // right-aligned in the order pin, minimize, close (left to right).
     struct ButtonRect {
