@@ -1,0 +1,147 @@
+﻿
+Microsoft (R) Windows Debugger Version 10.0.18362.1 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+*** wait with pending attach
+Symbol search path is: srv*
+Executable search path is: 
+ModLoad: 00007ff6`48000000 00007ff6`48189000   F:\rtsc\build\ui-main\rtsc_gui.exe
+ModLoad: 00007fff`57a90000 00007fff`57cfc000   C:\WINDOWS\SYSTEM32\ntdll.dll
+ModLoad: 00007fff`561b0000 00007fff`5627b000   C:\WINDOWS\System32\KERNEL32.DLL
+ModLoad: 00007fff`55250000 00007fff`55659000   C:\WINDOWS\System32\KERNELBASE.dll
+ModLoad: 00007fff`57680000 00007fff`576ab000   C:\WINDOWS\System32\GDI32.dll
+ModLoad: 00007fff`55660000 00007fff`55687000   C:\WINDOWS\System32\win32u.dll
+ModLoad: 00007fff`54e30000 00007fff`54f59000   C:\WINDOWS\System32\gdi32full.dll
+ModLoad: 00007fff`54cf0000 00007fff`54d93000   C:\WINDOWS\System32\msvcp_win.dll
+ModLoad: 00007fff`50e20000 00007fff`50e4e000   C:\WINDOWS\SYSTEM32\dwmapi.dll
+ModLoad: 00007fff`550f0000 00007fff`5523c000   C:\WINDOWS\System32\ucrtbase.dll
+ModLoad: 00007fff`55ab0000 00007fff`55c8e000   C:\WINDOWS\System32\USER32.dll
+ModLoad: 00007fff`50d00000 00007fff`50daa000   C:\WINDOWS\SYSTEM32\UxTheme.dll
+ModLoad: 00007fff`54f60000 00007fff`550de000   C:\WINDOWS\System32\CRYPT32.dll
+ModLoad: 00007fff`55ca0000 00007fff`56045000   C:\WINDOWS\System32\combase.dll
+ModLoad: 00007fff`57350000 00007fff`57468000   C:\WINDOWS\System32\RPCRT4.dll
+ModLoad: 00007fff`55a20000 00007fff`55aa0000   C:\WINDOWS\System32\WS2_32.dll
+ModLoad: 00007fff`56050000 00007fff`5610c000   C:\WINDOWS\System32\ADVAPI32.dll
+ModLoad: 00007fff`55970000 00007fff`55a19000   C:\WINDOWS\System32\msvcrt.dll
+ModLoad: 00007fff`577b0000 00007fff`57858000   C:\WINDOWS\System32\sechost.dll
+ModLoad: 00007fff`513d0000 00007fff`51a45000   C:\WINDOWS\SYSTEM32\d2d1.dll
+ModLoad: 00007fff`57470000 00007fff`57609000   C:\WINDOWS\System32\ole32.dll
+ModLoad: 00007fff`50b40000 00007fff`50b4d000   C:\WINDOWS\SYSTEM32\Secur32.dll
+ModLoad: 00007fff`51e50000 00007fff`5209c000   C:\WINDOWS\SYSTEM32\dbghelp.dll
+ModLoad: 00007fff`563e0000 00007fff`56867000   C:\WINDOWS\System32\SETUPAPI.dll
+ModLoad: 00007fff`57100000 00007fff`571da000   C:\WINDOWS\System32\OLEAUT32.dll
+ModLoad: 00007fff`56900000 00007fff`570b0000   C:\WINDOWS\System32\SHELL32.dll
+ModLoad: 00007fff`55750000 00007fff`55847000   C:\WINDOWS\System32\COMDLG32.dll
+ModLoad: 00007fff`576b0000 00007fff`577a8000   C:\WINDOWS\System32\shcore.dll
+ModLoad: 00007fff`56370000 00007fff`563d8000   C:\WINDOWS\System32\SHLWAPI.dll
+ModLoad: 00007fff`54b10000 00007fff`54b3a000   C:\WINDOWS\SYSTEM32\bcrypt.dll
+ModLoad: 00007fff`42f00000 00007fff`42f36000   C:\WINDOWS\SYSTEM32\WINMM.dll
+ModLoad: 00007fff`3aaa0000 00007fff`3ab4f000   C:\WINDOWS\SYSTEM32\WINSPOOL.DRV
+ModLoad: 00007fff`39d20000 00007fff`39d2d000   C:\WINDOWS\SYSTEM32\WINUSB.DLL
+ModLoad: 00007fff`30fb0000 00007fff`31065000   C:\WINDOWS\WinSxS\amd64_microsoft.windows.common-controls_6595b64144ccf1df_5.82.26100.8328_none_87eede957a2ccddd\COMCTL32.dll
+ModLoad: 00007fff`548a0000 00007fff`548f2000   C:\WINDOWS\SYSTEM32\cfgmgr32.dll
+ModLoad: 00007fff`39b20000 00007fff`39bbd000   C:\WINDOWS\SYSTEM32\MSVCP140.dll
+ModLoad: 00007fff`40d70000 00007fff`40d9c000   C:\WINDOWS\SYSTEM32\VCRUNTIME140.dll
+ModLoad: 00007fff`40d40000 00007fff`40d4c000   C:\WINDOWS\SYSTEM32\VCRUNTIME140_1.dll
+ModLoad: 00007fff`39f50000 00007fff`39f8b000   C:\WINDOWS\SYSTEM32\dbgcore.DLL
+ModLoad: 00007fff`53bc0000 00007fff`53c0a000   C:\WINDOWS\SYSTEM32\SSPICLI.DLL
+ModLoad: 00007fff`570c0000 00007fff`570f1000   C:\WINDOWS\System32\IMM32.DLL
+ModLoad: 00007fff`571e0000 00007fff`5733c000   C:\WINDOWS\System32\MSCTF.dll
+ModLoad: 00007fff`307e0000 00007fff`308df000   C:\WINDOWS\SYSTEM32\TextShaping.dll
+ModLoad: 00007fff`53890000 00007fff`538ab000   C:\WINDOWS\SYSTEM32\kernel.appcore.dll
+ModLoad: 00007fff`54c30000 00007fff`54cdc000   C:\WINDOWS\System32\bcryptPrimitives.dll
+ModLoad: 00007fff`377a0000 00007fff`378e6000   C:\WINDOWS\SYSTEM32\textinputframework.dll
+ModLoad: 00007fff`50150000 00007fff`5027d000   C:\WINDOWS\SYSTEM32\CoreMessaging.dll
+ModLoad: 00007fff`4c0d0000 00007fff`4c3bd000   C:\WINDOWS\SYSTEM32\CoreUIComponents.dll
+ModLoad: 00007fff`4e520000 00007fff`4e68a000   C:\WINDOWS\SYSTEM32\wintypes.dll
+ModLoad: 00007fff`541b0000 00007fff`541bc000   C:\WINDOWS\SYSTEM32\CRYPTBASE.DLL
+ModLoad: 00007fff`52640000 00007fff`52f00000   C:\WINDOWS\SYSTEM32\Windows.Storage.dll
+ModLoad: 00007fff`53ec0000 00007fff`53f2b000   C:\WINDOWS\system32\mswsock.dll
+ModLoad: 00007fff`55850000 00007fff`558ff000   C:\WINDOWS\System32\clbcatq.dll
+ModLoad: 00007fff`4cdc0000 00007fff`4ce5a000   C:\WINDOWS\System32\MMDevApi.dll
+ModLoad: 00007fff`54860000 00007fff`5488f000   C:\WINDOWS\System32\DEVOBJ.dll
+ModLoad: 00007fff`3d2b0000 00007fff`3d464000   C:\WINDOWS\SYSTEM32\AUDIOSES.DLL
+ModLoad: 00007fff`511b0000 00007fff`511c4000   C:\WINDOWS\SYSTEM32\resourcepolicyclient.dll
+ModLoad: 00007fff`53f50000 00007fff`53fae000   C:\WINDOWS\SYSTEM32\powrprof.dll
+ModLoad: 00007fff`53f30000 00007fff`53f45000   C:\WINDOWS\SYSTEM32\UMPDC.dll
+ModLoad: 00007fff`37e90000 00007fff`37ede000   C:\WINDOWS\SYSTEM32\winscard.dll
+(2eb4.5ad8): Break instruction exception - code 80000003 (first chance)
+ntdll!DbgBreakPoint:
+00007fff`57bb6ae0 cc              int     3
+0:006> cdb: Reading initial command '.symfix;.reload;~*k;q'
+Reloading current modules
+............................................................
+
+   0  Id: 2eb4.3404 Suspend: 1 Teb: 0000002a`698db000 Unfrozen
+Child-SP          RetAddr           Call Site
+0000002a`69af3a18 00007fff`55ac19df win32u!NtUserPeekMessage+0x14
+0000002a`69af3a20 00007fff`55ac1968 USER32!_PeekMessage+0x3f
+*** WARNING: Unable to verify checksum for F:\rtsc\build\ui-main\rtsc_gui.exe
+0000002a`69af3a90 00007ff6`48069dd7 USER32!PeekMessageW+0x168
+0000002a`69af3b00 00007ff6`48022e6f rtsc_gui+0x69dd7
+0000002a`69af3b70 00007ff6`4811dd38 rtsc_gui+0x22e6f
+0000002a`69affab0 00007fff`561ddda7 rtsc_gui+0x11dd38
+0000002a`69affaf0 00007fff`57b59c5c KERNEL32!BaseThreadInitThunk+0x17
+0000002a`69affb20 00000000`00000000 ntdll!RtlUserThreadStart+0x2c
+
+   1  Id: 2eb4.7db4 Suspend: 1 Teb: 0000002a`698e3000 Unfrozen
+Child-SP          RetAddr           Call Site
+0000002a`69eff838 00007fff`53ed93ce ntdll!NtRemoveIoCompletion+0x14
+0000002a`69eff840 00007fff`561ddda7 mswsock!SockAsyncThread+0xae
+0000002a`69eff8a0 00007fff`57b59c5c KERNEL32!BaseThreadInitThunk+0x17
+0000002a`69eff8d0 00000000`00000000 ntdll!RtlUserThreadStart+0x2c
+
+   2  Id: 2eb4.78a0 Suspend: 1 Teb: 0000002a`698e5000 Unfrozen
+Child-SP          RetAddr           Call Site
+0000002a`69fffdc0 00007ff6`480f7da5 MSVCP140!_Mtx_lock+0x7e
+0000002a`69fffdf0 00007ff6`480f70a1 rtsc_gui+0xf7da5
+0000002a`69fffed0 00007fff`5511cd30 rtsc_gui+0xf70a1
+0000002a`69ffff00 00007fff`561ddda7 ucrtbase!thread_start<unsigned int (__cdecl*)(void *),1>+0x30
+0000002a`69ffff30 00007fff`57b59c5c KERNEL32!BaseThreadInitThunk+0x17
+0000002a`69ffff60 00000000`00000000 ntdll!RtlUserThreadStart+0x2c
+
+   3  Id: 2eb4.893c Suspend: 1 Teb: 0000002a`698e7000 Unfrozen
+Child-SP          RetAddr           Call Site
+0000002a`6a0ffc68 00007fff`57af18ee ntdll!NtWaitForAlertByThreadId+0x14
+0000002a`6a0ffc70 00007fff`5526ae38 ntdll!RtlSleepConditionVariableSRW+0x1de
+0000002a`6a0ffd10 00007fff`39b376ea KERNELBASE!SleepConditionVariableSRW+0x38
+(Inline Function) --------`-------- MSVCP140!_Primitive_wait_for+0x17
+(Inline Function) --------`-------- MSVCP140!_Primitive_wait+0x17
+0000002a`6a0ffd50 00007ff6`480db4fe MSVCP140!_Cnd_wait+0x2a
+0000002a`6a0ffd80 00007ff6`480d0b01 rtsc_gui+0xdb4fe
+0000002a`6a0ffe70 00007fff`5511cd30 rtsc_gui+0xd0b01
+0000002a`6a0ffea0 00007fff`561ddda7 ucrtbase!thread_start<unsigned int (__cdecl*)(void *),1>+0x30
+0000002a`6a0ffed0 00007fff`57b59c5c KERNEL32!BaseThreadInitThunk+0x17
+0000002a`6a0fff00 00000000`00000000 ntdll!RtlUserThreadStart+0x2c
+
+   4  Id: 2eb4.11d0 Suspend: 1 Teb: 0000002a`6982a000 Unfrozen
+Child-SP          RetAddr           Call Site
+0000002a`6a1ff938 00007fff`57ab4d0e ntdll!NtWaitForWorkViaWorkerFactory+0x14
+0000002a`6a1ff940 00007fff`561ddda7 ntdll!TppWorkerThread+0x37e
+0000002a`6a1ffca0 00007fff`57b59c5c KERNEL32!BaseThreadInitThunk+0x17
+0000002a`6a1ffcd0 00000000`00000000 ntdll!RtlUserThreadStart+0x2c
+
+   5  Id: 2eb4.a0f0 Suspend: 1 Teb: 0000002a`6982c000 Unfrozen
+Child-SP          RetAddr           Call Site
+0000002a`6a2ff7e8 00007fff`57ab4d0e ntdll!NtWaitForWorkViaWorkerFactory+0x14
+0000002a`6a2ff7f0 00007fff`561ddda7 ntdll!TppWorkerThread+0x37e
+0000002a`6a2ffb50 00007fff`57b59c5c KERNEL32!BaseThreadInitThunk+0x17
+0000002a`6a2ffb80 00000000`00000000 ntdll!RtlUserThreadStart+0x2c
+
+#  6  Id: 2eb4.5ad8 Suspend: 1 Teb: 0000002a`699a9000 Unfrozen
+Child-SP          RetAddr           Call Site
+0000002a`69bff798 00007fff`57bc902e ntdll!DbgBreakPoint
+0000002a`69bff7a0 00007fff`561ddda7 ntdll!DbgUiRemoteBreakin+0x4e
+0000002a`69bff7d0 00007fff`57b59c5c KERNEL32!BaseThreadInitThunk+0x17
+0000002a`69bff800 00000000`00000000 ntdll!RtlUserThreadStart+0x2c
+quit:
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\winrt.natvis'

@@ -3060,6 +3060,10 @@ if (std::strcmp(a, "--no-usb") == 0) {
     auto last_fps = started;
     unsigned fps_frames = 0;
     unsigned fps_renders = 0;
+    // Render CALLS per reporting window: one per dirty rectangle. render_ms_acc
+    // is accumulated per call, so it must be divided by the call count, not by
+    // the frame count (a frame with N regions used to report N times the cost).
+    unsigned fps_render_calls = 0;
     // Ring of the last few cumulative render counts, sampled after each Present().
     // The "frames" debug command reports this so an operator can see the render
     // cadence (not just the total) without a full pixel walk.
@@ -3168,6 +3172,12 @@ if (std::strcmp(a, "--no-usb") == 0) {
              snap.fit = client.graphics().fit();
              snap.frames_rendered = renders;
              snap.loop_iterations = frames;
+             snap.inbound_bytes_total = client.inbound_bytes_total();
+             snap.pump_decode_ms = client.pump_decode_ms();
+             snap.pump_data_calls = client.pump_data_calls();
+             snap.outbound_bytes_total = client.outbound_bytes_total();
+             snap.read_ms = client.read_ms();
+             snap.read_calls = client.read_calls();
              snap.input_events_sent = input_sends;
              snap.input_forwarded = input_forwarded;
              const auto& dr = client.graphics().dirty_region();
@@ -4384,6 +4394,7 @@ reconnecting = false;
                         render_ms_acc +=
                             std::chrono::duration<double, std::milli>(t1 - t0)
                                 .count();
+                        ++fps_render_calls;
                         present_ms_acc +=
                             std::chrono::duration<double, std::milli>(t2 - t1)
                                 .count();
@@ -4408,6 +4419,7 @@ reconnecting = false;
                             const auto rt2 = std::chrono::steady_clock::now();
                             render_ms_acc += std::chrono::duration<double,
                                 std::milli>(rt1 - rt0).count();
+                            ++fps_render_calls;
                             present_ms_acc += std::chrono::duration<double,
                                 std::milli>(rt2 - rt1).count();
                         };
@@ -4447,15 +4459,16 @@ reconnecting = false;
                 std::chrono::duration<double>(now - last_fps).count();
             std::printf(
                 "fps: %.1f loop, %.1f rendered over %.1f s (%.1f ms/frame; "
-                "render %.2f ms present %.2f ms dirty %dx%d)\n",
+                "render %.2f ms/call present %.2f ms/call dirty %dx%d calls %u)\n",
                 fps_frames / secs, fps_renders / secs, secs,
                 secs * 1000.0 / static_cast<double>(fps_frames),
-                fps_renders > 0 ? render_ms_acc / fps_renders : 0.0,
-                fps_renders > 0 ? present_ms_acc / fps_renders : 0.0,
-                last_dirty_w, last_dirty_h);
+                fps_render_calls > 0 ? render_ms_acc / fps_render_calls : 0.0,
+                fps_render_calls > 0 ? present_ms_acc / fps_render_calls : 0.0,
+                last_dirty_w, last_dirty_h, fps_render_calls);
             last_fps = now;
             fps_frames = 0;
             fps_renders = 0;
+            fps_render_calls = 0;
             render_ms_acc = 0.0;
             present_ms_acc = 0.0;
         }

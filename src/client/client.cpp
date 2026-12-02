@@ -196,6 +196,7 @@ void Client::NoteInboundData(size_t bytes) {
         has_rtt_ = true;
         has_input_pending_ = false;
     }
+    inbound_bytes_total_ += bytes;
     inbound_bytes_.push_back({now, bytes});
     while (inbound_bytes_.size() > 1 &&
            now - inbound_bytes_.front().first >= kStatWindow) {
@@ -457,7 +458,11 @@ void Client::ResetForReconnect() {
 
 bool Client::Pump(net::Transport& transport, std::string& error) {
     uint8_t buf[kReadChunk];
+    const auto read_start = std::chrono::steady_clock::now();
     const int n = transport.Read(buf, sizeof(buf));
+    read_ms_ += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - read_start).count();
+    ++read_calls_;
     if (n == net::kReadTimeout) {
         // The peer is silent. This is the normal idle case, not a disconnect:
         // keep the session alive and let the caller carry on pumping window
@@ -471,15 +476,23 @@ bool Client::Pump(net::Transport& transport, std::string& error) {
         return false;
     }
     NoteInboundData(static_cast<size_t>(n));
+    const auto pump_start = std::chrono::steady_clock::now();
     const auto step = driver_.OnData(buf, static_cast<size_t>(n));
+    pump_decode_ms_ +=
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - pump_start)
+            .count();
+    ++pump_data_calls_;
     if (step.failed) {
         error = step.error;
         return false;
     }
-    if (!step.to_send.empty() &&
-        !transport.Write(step.to_send.data(), step.to_send.size())) {
-        error = "write failed";
-        return false;
+    if (!step.to_send.empty()) {
+        if (!transport.Write(step.to_send.data(), step.to_send.size())) {
+            error = "write failed";
+            return false;
+        }
+        outbound_bytes_total_ += step.to_send.size();
     }
     // Deactivation-Reactivation ([MS-RDPBCGR] 1.3.1.3): the replayed Demand
     // Active can grant a different desktop size, and the graphics surface must

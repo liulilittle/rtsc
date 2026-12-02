@@ -210,7 +210,11 @@ initial_clipboard_ = initial.clipboard;
         wc.hInstance = inst;
         wc.lpszClassName = kClassName;
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        wc.hbrBackground = nullptr;  // WM_PAINT owns the surface
+        // The dark brush, not nullptr. WM_PAINT owns the surface, but a Hide or
+        // SetWindowPos during a tab switch makes Windows erase the exposed
+        // parent pixels before that paint runs; with no brush the framework
+        // used the default white and the whole dialog flashed.
+        wc.hbrBackground = background_brush_;
         if (RegisterClassExW(&wc) == 0 &&
             GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
             return false;
@@ -1056,9 +1060,19 @@ initial_clipboard_ = initial.clipboard;
 
     void SwitchTab(DialogTab tab) {
         model_.SetTab(tab);
+        // Freeze the window before the layout moves children. UpdateTabVisibility
+        // hides the password-only controls and re-places the shared user field;
+        // each of those exposes parent pixels that Windows erases immediately,
+        // and a per-step repaint would show a flash between the old and new
+        // forms. WM_SETREDRAW(FALSE) suppresses that, and one RedrawWindow after
+        // the layout publishes the finished frame in a single pass.
+        SendMessageW(hwnd_, WM_SETREDRAW, FALSE, 0);
         UpdateTabVisibility();
         ResizeToTab();
-        InvalidateRect(hwnd_, nullptr, TRUE);
+        SendMessageW(hwnd_, WM_SETREDRAW, TRUE, 0);
+        RedrawWindow(hwnd_, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW |
+                         RDW_ALLCHILDREN);
     }
 
     // Sizes the window and places the action row for the current tab. The

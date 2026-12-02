@@ -94,6 +94,7 @@ void ConvertPcmToEngineFormat(const std::vector<uint8_t>& pcm_int16,
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <condition_variable>
 #include <mutex>
 #include <vector>
 
@@ -147,6 +148,7 @@ class Device final : public WasapiRenderDevice {
         // a slow render client from growing the queue without limit, dropping
         // the oldest blocks first.
         queue_.Submit(pcm, format_);
+        cv_.notify_one();
     }
 
     void Close() override {
@@ -242,11 +244,16 @@ class Device final : public WasapiRenderDevice {
         while (started_.load()) {
             std::vector<std::vector<uint8_t>> blocks;
             {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (queue_.empty()) {
-                    // No work: wait a short beat instead of spinning.
-                    continue;
-                }
+                std::unique_lock<std::mutex> lock(mutex_);
+                // Park until there is work or the session ends. Re-locking the
+                // queue and continuing on an empty queue burned a full core for
+                // the whole session (measured 99% of a core at idle); the wait
+                // predicate is what actually releases the CPU.
+                cv_.wait(lock, [this] {
+                    return !started_.load() || !queue_.empty();
+                });
+                if (!started_.load() && queue_.empty()) return;
+                if (queue_.empty()) continue;
                 blocks = queue_.Take();
             }
             if (render_client_ == nullptr) break;
@@ -288,10 +295,12 @@ class Device final : public WasapiRenderDevice {
 
     void StopThread() {
         started_.store(false);
+        cv_.notify_all();
         if (thread_.joinable()) thread_.join();
     }
 
     mutable std::mutex mutex_;
+    std::condition_variable cv_;
     SinkQueue queue_;
     std::atomic<bool> opened_{false};
     std::atomic<bool> started_{false};

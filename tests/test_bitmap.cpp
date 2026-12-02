@@ -2,7 +2,9 @@
 
 #include "rtsc/proto/bitmap.h"
 
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -272,6 +274,35 @@ RTSC_TEST(raw_bitmap_accepts_the_alloc_bound_dimensions) {
         DecodeRawBitmap(data.data(), data.size(), 8192, 8192, 8, bm,
                         &palette);
     CHECK(st == Status::NeedMoreData);
+}
+
+// Batch943: the desktop is re-sent in full every second. The 32-bpp raw path
+// allocated a width*height*4 staging buffer, copied the wire rows into it, and
+// then walked it pixel by pixel through the generic converter, which for 32 bpp
+// only swaps R and B. The staging copy is pure waste and the per-pixel call
+// costs far more than the byte swap. The 32-bpp case must therefore decode
+// straight from the wire rows into the output, with the R/B swap done per row.
+RTSC_TEST(raw_bitmap_32bpp_decodes_without_a_staging_copy) {
+    // 2x2, 32 bpp, bottom-up on the wire. Row stride is 4 bytes per row (no
+    // padding at 2 pixels), and the wire order is BGRA.
+    std::vector<uint8_t> data = {
+        // bottom wire row (image row 1)
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+        // top wire row (image row 0)
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+    };
+    DecodedBitmap bm;
+    CHECK(DecodeRawBitmap(data.data(), data.size(), 2, 2, 32, bm) == Status::Ok);
+    // Output is top-down RGBA: image row 0 comes from the second wire row.
+    CHECK_EQ(bm.pixels[0 + 0], static_cast<uint8_t>(0x13));  // R <- wire B
+    CHECK_EQ(bm.pixels[0 + 1], static_cast<uint8_t>(0x12));
+    CHECK_EQ(bm.pixels[0 + 2], static_cast<uint8_t>(0x11));  // B <- wire R
+    CHECK_EQ(bm.pixels[0 + 3], static_cast<uint8_t>(0xFF));
+    CHECK_EQ(bm.pixels[4 + 0], static_cast<uint8_t>(0x17));
+    CHECK_EQ(bm.pixels[4 + 2], static_cast<uint8_t>(0x15));
+    // Image row 1 comes from the first wire row.
+    CHECK_EQ(bm.pixels[8 + 0], static_cast<uint8_t>(0x03));
+    CHECK_EQ(bm.pixels[8 + 2], static_cast<uint8_t>(0x01));
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_bitmap_tests"); }

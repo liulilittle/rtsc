@@ -158,7 +158,26 @@ Status DecodeRdp6Plane(const uint8_t* data, size_t size, bool rle,
     return Status::Ok;
 }
 
+// Per-thread decode scratch. The desktop is re-sent in full every second, so
+// these buffers are allocated once and grown only when a larger bitmap arrives.
+std::vector<uint8_t>& ScratchAlpha() {
+    thread_local std::vector<uint8_t> alpha;
+    return alpha;
+}
+
+std::vector<uint8_t>& ScratchPlane(int index) {
+    thread_local std::vector<uint8_t> planes[3];
+    return planes[index];
+}
+
 }  // namespace
+
+size_t Rdp6ScratchBytesForTest() {
+    const std::vector<uint8_t>& alpha = ScratchAlpha();
+    size_t total = alpha.capacity();
+    for (int i = 0; i < 3; ++i) total += ScratchPlane(i).capacity();
+    return total;
+}
 
 Status DecodeRdp6Bitmap(const uint8_t* data, size_t size, uint16_t width,
                         uint16_t height, DecodedBitmap& out) {
@@ -179,11 +198,14 @@ Status DecodeRdp6Bitmap(const uint8_t* data, size_t size, uint16_t width,
     const size_t chroma_h = h.chroma_subsampling ? (height + 1) / 2 : height;
     size_t pos = 1;
 
-    // The stream order is Alpha (optional), Luma/Red, Orange/Green, Green/Blue.
-    std::vector<uint8_t> alpha;
-    std::vector<uint8_t> plane0;  // Y or R
-    std::vector<uint8_t> plane1;  // Co or G
-    std::vector<uint8_t> plane2;  // Cg or B
+    // A session re-sends the whole desktop every second, so allocating four
+    // width*height planes (20 MB at 1280x1024) on every frame made the decode
+    // allocation-bound. The scratch buffers are therefore reused across calls
+    // on the same thread; only the sizes that grew are re-allocated.
+    std::vector<uint8_t>& alpha = ScratchAlpha();
+    std::vector<uint8_t>& plane0 = ScratchPlane(0);
+    std::vector<uint8_t>& plane1 = ScratchPlane(1);
+    std::vector<uint8_t>& plane2 = ScratchPlane(2);
 
     if (!h.no_alpha) {
         size_t used = 0;
@@ -192,7 +214,8 @@ Status DecodeRdp6Bitmap(const uint8_t* data, size_t size, uint16_t width,
         if (s != Status::Ok) return s;
         pos += used;
     } else {
-        alpha.assign(plane_size, 0xFF);
+        alpha.resize(plane_size);
+        std::memset(alpha.data(), 0xFF, plane_size);
     }
 
     const uint16_t widths[3] = {width, static_cast<uint16_t>(chroma_w),

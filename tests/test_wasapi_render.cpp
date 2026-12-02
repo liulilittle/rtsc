@@ -196,4 +196,35 @@ RTSC_TEST(wasapi_render_submit_delegates_to_sink_queue) {
     CHECK(src.find("queue_.Submit(pcm, format_);") != std::string::npos);
 }
 
+RTSC_TEST(wasapi_render_playback_thread_waits_instead_of_spinning) {
+    // The playback thread runs for the whole session, so an idle loop that
+    // re-locks the queue and continues on an empty queue burns a full core:
+    // measured 99% of a core at idle with the queue permanently empty,
+    // against 0.4% before the session existed. The thread must block on the
+    // queue condition variable and be woken by Submit/Stop.
+    const std::string src = [] {
+        std::ifstream in("src/audio/wasapi_render.cpp", std::ios::binary);
+        if (!in) return std::string();
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    }();
+    if (src.empty()) {
+        SkipTest("wasapi_render_playback_thread_waits_instead_of_spinning",
+                 "cannot open src/audio/wasapi_render.cpp");
+        return;
+    }
+    // A condition-variable wait with a predicate is the only construct that
+    // parks the thread; a bare `continue` on an empty queue spins.
+    CHECK(src.find("cv_.wait(") != std::string::npos);
+    // And the inverse: no early continue inside the queue-empty branch.
+    const size_t empty_branch = src.find("queue_.empty()");
+    CHECK(empty_branch != std::string::npos);
+    const size_t branch_end =
+        src.find("continue;", empty_branch);
+    const size_t wait_pos = src.find("cv_.wait(");
+    CHECK(branch_end == std::string::npos || wait_pos < empty_branch ||
+          branch_end > wait_pos);
+}
+
 int main() { return rtsc::test::run_all("rtsc_wasapi_render_tests"); }

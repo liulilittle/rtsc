@@ -29,6 +29,16 @@ struct DebugSnapshot {
     bool fit = false;
     unsigned frames_rendered = 0;
     unsigned loop_iterations = 0;
+    // Cumulative inbound bytes; the honest "is the peer sending at all"
+    // measure (unlike bandwidth_mbps, which divides by a sparse window).
+    size_t inbound_bytes_total = 0;
+    // Cumulative time inside Client::Pump with data present, and the number of
+    // such calls, so the idle-CPU split between wait and decode is observable.
+    double pump_decode_ms = 0.0;
+    size_t pump_data_calls = 0;
+    size_t outbound_bytes_total = 0;
+    double read_ms = 0.0;
+    size_t read_calls = 0;
     unsigned input_events_sent = 0;
     // The pending dirty rectangle, in REMOTE-DESKTOP coordinates. Empty means
     // the next frame has nothing to repaint.

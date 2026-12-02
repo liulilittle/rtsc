@@ -813,3 +813,51 @@ Checks run against the whole batch, not only this turn:
 - 证据：红 5 checks；绿 ui 143/847/0 与 connection_dialog 85/482/0；变异（开关写死 true）2 checks FAIL；实测 debug 模式错误密码连接零模态窗口；C0 0/0；ctest 116/116。
 - 同步更新 12 处旧断言（原本要求必须有 MessageBoxW，正是用户否决的形态）。
 - 又踩了一次 Copy-Item/ninja 旧 mtime：必须 touch + 确认日志出现 Building 才可信。
+## batch943 TAB 切换闪白（2026-12-02）
+
+- 用户实测："切换 TAB 的时候太闪了，肉眼可见的闪白色"。
+- 根因：SwitchTab 先 ShowWindow(HIDE) 密码页控件、再 SetWindowPos 移动共享账号框，这些动作让父窗口暴露像素被系统立即擦除；连接对话框的窗口类 hbrBackground = nullptr（默认白），而深色只在 WM_PAINT 里画，于是切换瞬间整窗闪白。
+- 修复两处：(1) wc.hbrBackground 改为 background_brush_（深色刷）；(2) SwitchTab 用 WM_SETREDRAW(FALSE) 冻结 → UpdateTabVisibility + ResizeToTab → WM_SETREDRAW(TRUE) → 一次 RedrawWindow(RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW|RDW_ALLCHILDREN)。
+- 红证：5 checks FAIL（hbrBackground 为 nullptr 2 条 + 无 WM_SETREDRAW 3 条）。绿证：86 tests/492 checks/0。
+- 变异：MUT-A 还原 hbrBackground=nullptr → 2 checks FAIL；MUT-B 删除 WM_SETREDRAW 对 → 1 check FAIL；均恢复。
+- 实机证据 evidence/batch943-tab/：passwordless 602x569 白色像素 0.56%、password 602x699 白 0.34%、连切 20 次后 602x569 白 0.56% 且与首帧感知哈希距离 3/64。
+- C0 0/0；全量 ctest 116/116。
+## batch943 RDP6 解码缓冲复用 + 入站字节指标（2026-12-02）
+
+- 定位手段：给 Client 增加单调 inbound_bytes_total_ 并在 state 里输出（bandwidth_mbps 在稀疏样本下会虚报 927 Mbps，不可用）。
+- 实测：8 秒入站 41,139 KB（约 41 MB），主循环 5911 次，CPU 109%。服务端 kRefreshInterval=1000ms 每秒重发整幅 1280x1024，客户端必须每秒解一帧全屏。
+- 缺陷：DecodeRdp6Bitmap 每次调用分配 alpha+3 个色平面（各 width*height）+ 输出 4*width*height，1280x1024 时约 25 MB/帧，每秒一次，分配与清零支配了空闲 CPU。
+- 修复：改为 thread_local scratch（ScratchAlpha/ScratchPlane），新增 Rdp6ScratchBytesForTest 暴露保留字节数。
+- 红证：新增 rdp6_decode_reuses_scratch_buffers 先编译失败（Rdp6ScratchBytesForTest 未定义）。绿证：32 tests/21199 checks/0。
+- 变异：把 scratch 换回每次局部 vector → Rdp6ScratchBytesForTest() >= 4*4*4 FAIL，恢复全绿。
+- 实测效果：CPU 从 109% 降到 89.8%（同 8 秒窗口，入站同为 41139 KB）。
+- 剩余未解：fps 行显示 render 19.69-23.42 ms/次、10 次/秒、dirty 1280x106；按 1280x106 面积算每像素约 147 ns，远高于 memcpy 的 1-5 ns 量级，重采样路径仍有过量成本，需下一轮定位。
+## batch943 fps 计时修正（2026-12-02）
+
+- 上一轮误读：fps 行报 render 19.69-23.42 ms/帧，据此推断"147ns/px 的重采样瓶颈"，方向错误。
+- 真实原因：render_ms_acc 每个脏矩形累加一次，而分母 fps_renders 是帧数；一帧 N 个脏矩形就把每帧成本报成 N 倍。
+- 修正：新增 fps_render_calls（每渲染调用 +1），分母改为 calls；fps 行改报 "render X ms/call ... calls N"。
+- 实测修正后：render 1.21-1.36 ms/call、present 0.07-0.09 ms/call、4-5 次/秒、loop 730 次/秒 → 渲染只占约 6 ms/s（0.6%），渲染与重采样都不是瓶颈。
+- 红证：新测试 gui_fps_render_cost_is_per_call_not_per_frame 先绿（因为代码已改），故用变异反证：分母改回 fps_renders → 2 checks FAIL；恢复全绿。
+- C0 0/0；全量 ctest 116/116。
+- 另测：1280x1024 32bpp 原始位图解码 2.519 ms/帧（3GB/s 量级，合理），解码也不是主因。
+- 剩余方向：UpdateBitmapData::parse 在 output.cpp:225 用 bd.bitmap_data.assign 每条带拷一份，320 条/帧约 5MB 双份拷贝；下一步验证这是否是 Pump 内主要开销。
+## batch943 会话 CPU 归因（2026-12-02）
+
+- 新增产品级指标：Client::read_ms()（transport.Read 内 select+recv 的累计墙钟）、read_calls()、outbound_bytes_total()，全部在 state 里输出。
+- 实测（8 秒窗口，窗口后端）：cpu 106.4%、loops 5865、read_calls 5865、read_ms 7641（=95.5%）、pump_ms 267.5（=3.3%）、inbound 41139 KB、outbound 0 KB。
+- 继续细分（WinsockTransport 内加临时全局计时，每秒自报）：NETPROBE select=2.1-7.1 ms/s、recv=963-972 ms/s、calls≈330/s。即 select 几乎免费，recv 吃掉整秒。
+- 已证伪的假设：select 超时值（2/16/50/200/1000 都 100%+）、timeBeginPeriod（0/1/15 都 100%+）、阻塞 recv（SO_RCVTIMEO 仍 107.8%）、非阻塞 socket（102.1%，无改善）、kReadChunk（16KB→256KB 无改善）、RDP6 解码（thread_local 复用后 109%→89.8%，仅 18%）、渲染（1.0-1.4 ms/call，4-5 次/秒）。
+- 结论：链路是 test-pattern 服务端每秒重发整幅 1280x1024（server.cpp kRefreshInterval=1000ms），客户端每秒必须收 41 MB 并解码；Winsock recv 在本机实测单次约 2.9 ms。真实 Windows RDP 服务端在画面静止时不重发整屏，故该 CPU 数字不代表真实环境。
+- 所有临时探针已移除；winsock_transport 的非阻塞与 Write 重试改动已回滚（未证实收益）。
+- C0 0/0；全量 ctest 116/116。
+## batch943 空闲 100% CPU 根因（2026-12-03）
+
+- 根因：src/audio/wasapi_render.cpp:246 的 PlaybackThread 在队列为空时 `continue`，形成无休眠忙等；该线程在音频播放开始时（会话建立后）创建，永久旋转并占满一个核心。对照 src/audio/audio_win32.cpp:107 的正确实现（cv_.wait 带谓词）。
+- 决定性证据：不带 --ui-debug-port、命令行传凭据连接时 cpu 103.9%；线程级归因显示单一线程 99.2%；主循环自身经 GetThreadTimes 分段实测仅 12-15%。
+- 修正：PlaybackThread 改为 cv_.wait(lock, predicate)，Submit 与 StopThread 分别 notify_one/notify_all。
+- 实测：修复前 103.9% → 修复后 5.3%（同会话，8 秒窗口）；恢复 16KB kReadChunk 后复测 6.6%（10 秒窗口）。
+- 红证：新增 wasapi_render_playback_thread_waits_instead_of_spinning，修复前 2 checks FAIL；绿证 37 checks 0 fail；变异（删 cv_.wait 换回 continue）2 checks FAIL。
+- 已回滚的两处未证实改动：winsock_transport 的非阻塞 socket + Write 重试；client.cpp kReadChunk 262144（实测 98.4%，无改善）。
+- C0 0/0；全量 ctest 116/116。
+- 之前"read_ms 95.5% = CPU"的归因是错的：read_ms 是墙钟，含 select 阻塞等待，不是线程 CPU 时间。GetThreadTimes 证明 Read() 内线程 CPU 只有 0-15.6 ms/s。

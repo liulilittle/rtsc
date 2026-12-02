@@ -896,4 +896,37 @@ RTSC_TEST(rdp6_rejects_dimensions_above_alloc_bound) {
           Status::InvalidField);
 }
 
+// Batch943: the desktop is re-sent in full every second, and each decode
+// allocated four fresh plane buffers plus the output vector, each sized
+// width*height (5 MB for 1280x1024). That allocation/zero-fill dominated the
+// session's idle CPU. Decoding the same bitmap twice must therefore not
+// allocate again: the scratch planes are reused across calls.
+RTSC_TEST(rdp6_decode_reuses_scratch_buffers) {
+    // 4x4, no_alpha, RLE off: 3 raw planes of 16 bytes.
+    uint8_t plane[16];
+    for (int i = 0; i < 16; ++i) plane[i] = static_cast<uint8_t>(i * 8);
+    std::vector<uint8_t> data;
+    data.push_back(0x20);  // no_alpha=1, cll=0, rle=0
+    for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < 16; ++k) data.push_back(plane[k]);
+    }
+    // Warm the scratch buffers, then record their capacity.
+    DecodedBitmap first;
+    CHECK(DecodeRdp6Bitmap(data.data(), data.size(), 4, 4, first) == Status::Ok);
+    DecodedBitmap second;
+    CHECK(DecodeRdp6Bitmap(data.data(), data.size(), 4, 4, second) == Status::Ok);
+    // Both decodes produce the same pixels, and the second call must not have
+    // grown the reusable scratch beyond the first (it is reused, not re-alloc'd).
+    CHECK(second.width == first.width);
+    CHECK(second.height == first.height);
+    CHECK(second.pixels == first.pixels);
+    // The retained scratch covers alpha plus three colour planes, one 4x4
+    // plane each, and a further same-size decode must not grow it again.
+    CHECK(Rdp6ScratchBytesForTest() >= 4u * 4u * 4u);
+    const size_t scratch_after_second = Rdp6ScratchBytesForTest();
+    DecodedBitmap third;
+    CHECK(DecodeRdp6Bitmap(data.data(), data.size(), 4, 4, third) == Status::Ok);
+    CHECK(Rdp6ScratchBytesForTest() == scratch_after_second);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_rdp6_tests"); }

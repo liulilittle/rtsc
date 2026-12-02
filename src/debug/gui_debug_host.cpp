@@ -175,6 +175,12 @@ std::string ExecuteGuiCommand(const DebugSnapshot& s, const std::string& json_bo
         r += ",\"fit\":" + Bool(s.fit);
         r += ",\"frames_rendered\":" + std::to_string(s.frames_rendered);
         r += ",\"loop_iterations\":" + std::to_string(s.loop_iterations);
+        r += ",\"inbound_bytes_total\":" + std::to_string(s.inbound_bytes_total);
+        r += ",\"pump_decode_ms\":" + std::to_string(s.pump_decode_ms);
+        r += ",\"pump_data_calls\":" + std::to_string(s.pump_data_calls);
+        r += ",\"outbound_bytes_total\":" + std::to_string(s.outbound_bytes_total);
+        r += ",\"read_ms\":" + std::to_string(s.read_ms);
+        r += ",\"read_calls\":" + std::to_string(s.read_calls);
         r += ",\"input_events_sent\":" + std::to_string(s.input_events_sent);
         r += ",\"input_forwarded\":" + std::to_string(s.input_forwarded);
         // batch526: gated input drops, so a non-zero count is distinguishable

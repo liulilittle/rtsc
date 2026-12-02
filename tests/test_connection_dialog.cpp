@@ -2275,3 +2275,65 @@ RTSC_TEST(gui_info_dialog_dpi_change_resizes_the_frame) {
     CHECK(block.find("SetWindowPos(hwnd") != std::string::npos);
 }
 
+
+// Batch943: switching tabs flashed the whole dialog white. SwitchTab hid the
+// password-only children and moved the shared user field, and only afterwards
+// asked for a repaint; every intermediate Hide/SetWindowPos exposed parent
+// pixels that Windows erased with the class background brush before the dark
+// WM_PAINT ran. The dialog class must therefore carry the dark brush (never the
+// default white) and the switch must freeze redraw, lay out, then repaint once.
+RTSC_TEST(connection_dialog_tab_switch_does_not_flash_white) {
+    const std::string src =
+        ReadSource("tools/rtsc_gui/connect_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("connection_dialog_tab_switch_does_not_flash_white",
+                 "cannot open connect_dialog_win32.cpp");
+        return;
+    }
+    // The class brush must be the dialog's own dark background, so an erase that
+    // happens outside WM_PAINT cannot paint white.
+    const size_t brush = src.find("wc.hbrBackground =");
+    CHECK(brush != std::string::npos);
+    if (brush != std::string::npos) {
+        const size_t end = src.find(';', brush);
+        CHECK(end != std::string::npos);
+        if (end != std::string::npos) {
+            const std::string line = src.substr(brush, end - brush);
+            CHECK(line.find("nullptr") == std::string::npos);
+            CHECK(line.find("background_brush_") != std::string::npos);
+        }
+    }
+    // The switch freezes redraw around the layout and repaints afterwards.
+    const size_t at = src.find("void SwitchTab(");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("void ", at + 8);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string block = src.substr(at, end - at);
+    CHECK(block.find("WM_SETREDRAW") != std::string::npos);
+    // The freeze must be released on every path (both the FALSE and the TRUE).
+    CHECK(block.find("FALSE") != std::string::npos);
+    CHECK(block.find("TRUE") != std::string::npos);
+    // One explicit repaint after the layout, not a bare InvalidateRect only.
+    CHECK(block.find("RedrawWindow") != std::string::npos);
+}
+// Batch943: the fps line divided the accumulated render time by the FRAME
+// count, but the time is accumulated once per dirty region. A frame with four
+// regions therefore reported four times the per-call cost (measured 19.69 ms
+// per frame when the true cost was 1.2-1.4 ms per call). The reported value
+// must be divided by the number of render calls.
+RTSC_TEST(gui_fps_render_cost_is_per_call_not_per_frame) {
+    const std::string src = ReadSource("tools/rtsc_gui/main.cpp");
+    if (src.empty()) {
+        SkipTest("gui_fps_render_cost_is_per_call_not_per_frame",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    CHECK(src.find("fps_render_calls") != std::string::npos);
+    // The divisor must be the call counter, not the frame counter.
+    CHECK(src.find("render_ms_acc / fps_render_calls") != std::string::npos);
+    CHECK(src.find("render_ms_acc / fps_renders") == std::string::npos);
+    CHECK(src.find("present_ms_acc / fps_render_calls") != std::string::npos);
+    CHECK(src.find("present_ms_acc / fps_renders") == std::string::npos);
+}

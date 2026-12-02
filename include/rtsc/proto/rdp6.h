@@ -42,4 +42,10 @@ struct Rdp6FormatHeader {
 Status DecodeRdp6Bitmap(const uint8_t* data, size_t size, uint16_t width,
                         uint16_t height, DecodedBitmap& out);
 
+// Bytes held by the decode scratch planes after the last DecodeRdp6Bitmap call
+// on this thread. A full-desktop frame is re-sent every second, so the planes
+// are reused instead of re-allocated per frame; this exposes the retained size
+// so a caller can assert the reuse happened.
+size_t Rdp6ScratchBytesForTest();
+
 }  // namespace rtsc::proto

@@ -255,3 +255,31 @@
 
 - [x] Failure reports: single ReportFailure entry, --ui-debug-port suppresses the modal box, dark themed dialog replaces MessageBoxW (17 sites cleared).
 - [ ] W5: verify the themed dialog's appearance visually in a normal (non-debug) run.
+## batch943 (2026-12-02)
+
+- [x] Tab switch no longer flashes white: dark class background brush + WM_SETREDRAW freeze + one RedrawWindow. Red 5 checks, green 86/492/0, MUT-A 2 checks red, MUT-B 1 check red, C0 0/0, ctest 116/116.
+- [x] Live evidence evidence/batch943-tab/ (3 frames, white pixel ratio 0.34-0.56%, phash distance 3/64 after 20 switches).
+- [ ] Idle CPU in the synthetic test-pattern session: measured 100% with kReadTimeoutMs 2/16/200/1000, loops 334-736/s and process IO reads 0, so select is not waiting. Not reproduced against a real Windows RDP host yet; needs a real target to confirm before changing the transport wait.
+## batch943 CPU (2026-12-02)
+
+- [x] Inbound volume is now measurable: Client::inbound_bytes_total() exposed as "inbound_bytes_total" in the debug state. Measured 41 MB per 8 s with the test-pattern server, which re-sends the whole 1280x1024 desktop every second by design (kRefreshInterval = 1000 ms).
+- [x] RDP6 decode scratch reuse: red (missing symbol), green 32/21199/0, mutation back to per-call vectors turns it red. Measured idle CPU 109% -> 89.8%.
+- [ ] Open: the fps line reports render 19.69-23.42 ms per frame at 10 frames/s with dirty 1280x106, i.e. about 147 ns per pixel, far above memcpy speed. Locate the excess in the resample path next.
+## batch943 (2026-12-02, fps metric)
+
+- [x] fps render/present cost now reported per render call (fps_render_calls), not per frame. Measured truth: render 1.21-1.36 ms/call, present 0.07-0.09 ms/call, 4-5 calls/s -> rendering is ~0.6% of a core, not the idle-CPU cause.
+- [x] 32-bpp raw bitmap decode measured at 2.519 ms for 1280x1024 (3 GB/s effective), so the decoder is not the idle-CPU cause either.
+- [ ] Open: UpdateBitmapData::parse copies each band's payload (output.cpp:225 assign), 320 bands per frame = ~5 MB copied twice per second. Verify whether this dominates the 730 loops/s.
+## batch943 (2026-12-02, CPU attribution)
+
+- [x] Session CPU split is now measurable in-product: read_ms/read_calls (transport) and pump_decode_ms/pump_data_calls (decode), plus inbound/outbound byte totals.
+- [x] Measured: transport.Read = 95.5% of a core (select 2-7 ms/s, recv 963-972 ms/s at ~330 calls/s), decode 3.3%, render 0.6%.
+- [x] Falsified: read-timeout value, timeBeginPeriod period, blocking vs non-blocking socket, read chunk size, RDP6 scratch allocation (fixed, 18% win), resample cost.
+- [ ] Not verified on a real Windows RDP host: the test-pattern server re-sends the whole desktop every second by design, so the measured idle CPU is an artifact of the synthetic peer.
+## batch943 (2026-12-03, idle CPU root cause FOUND)
+
+- [x] Root cause: wasapi_render.cpp PlaybackThread spun on an empty queue (bare `continue`). Fixed with a condition-variable wait plus notify on Submit/Stop.
+- [x] Evidence: connected session with CLI credentials and no debug port read 103.9% before, 5.3% after (6.6% with the original 16KB read chunk restored); thread attribution showed one 99.2% thread before, 5.3% on the main thread after.
+- [x] Red/green/mutation: new test wasapi_render_playback_thread_waits_instead_of_spinning, 2 checks red before the fix, 37 green after, 2 red again with cv_.wait deleted.
+- [x] Reverted two unproven changes: non-blocking socket + Write retry in winsock_transport, and kReadChunk 262144 (measured 98.4%, no gain).
+- [ ] Still unverified: tearing under a real Windows RDP host, and the appearance/"ugly" work.

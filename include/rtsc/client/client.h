@@ -267,6 +267,30 @@ class Client {
     double rtt_ms() const noexcept { return rtt_ms_; }
     double bandwidth_mbps() const noexcept;
 
+    // Total inbound bytes since the session started, monotonic and never
+    // windowed. bandwidth_mbps() divides by a short window, so a sparse
+    // sample inflates it; this total is the honest "is the server actually
+    // sending anything" measure.
+    size_t inbound_bytes_total() const noexcept { return inbound_bytes_total_; }
+
+    // Cumulative time spent inside Client::Pump (read + protocol decode), and
+    // the number of Pump calls that actually got data. The session re-sends
+    // the desktop on a fixed cadence, so this separates transport wait from
+    // decode cost when diagnosing idle CPU.
+    double pump_decode_ms() const noexcept { return pump_decode_ms_; }
+    size_t pump_data_calls() const noexcept { return pump_data_calls_; }
+
+    // Cumulative bytes written to the transport. Outbound volume is the honest
+    // measure of whether the client is flooding the wire (and therefore
+    // spending its time inside send()).
+    size_t outbound_bytes_total() const noexcept { return outbound_bytes_total_; }
+
+    // Cumulative wall time spent inside the transport read (Winsock select +
+    // recv) and the number of reads. The decode timing starts after this, so
+    // the pair separates transport cost from protocol cost.
+    double read_ms() const noexcept { return read_ms_; }
+    size_t read_calls() const noexcept { return read_calls_; }
+
     // The connection's activity id (generated once at construction), shown in
     // the dialog next to the UTC timestamp.
     const std::string& activity_id() const noexcept { return activity_id_; }
@@ -437,6 +461,12 @@ size_t dropped_extended_button_count() const noexcept {
     using Clock = std::chrono::steady_clock;
     std::deque<Clock::time_point> frame_times_;
     std::deque<std::pair<Clock::time_point, size_t>> inbound_bytes_;
+    size_t inbound_bytes_total_ = 0;
+    double pump_decode_ms_ = 0.0;
+    size_t pump_data_calls_ = 0;
+    size_t outbound_bytes_total_ = 0;
+    double read_ms_ = 0.0;
+    size_t read_calls_ = 0;
     Clock::time_point last_input_send_{};
     bool has_input_pending_ = false;
     bool has_rtt_ = false;
