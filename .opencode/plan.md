@@ -283,3 +283,9 @@
 - [x] Red/green/mutation: new test wasapi_render_playback_thread_waits_instead_of_spinning, 2 checks red before the fix, 37 green after, 2 red again with cv_.wait deleted.
 - [x] Reverted two unproven changes: non-blocking socket + Write retry in winsock_transport, and kReadChunk 262144 (measured 98.4%, no gain).
 - [ ] Still unverified: tearing under a real Windows RDP host, and the appearance/"ugly" work.
+## batch944 (2026-12-03, connection dialog visual defects)
+
+- [x] Toggle boundary contrast 1.45:1 -> 3.09:1 (kRgbCheckBorder #6B6B6B). Red 2 checks, green 512/0, mutation back to #3A3A3A turns it red.
+- [x] Resource toggles form a real 144-pixel grid; measured before 20.7/135.3/207.3, 20.7/154, 20.7/103.3/186 and after 20.7/116.7/212.7 on all three rows.
+- [x] C0 0/0, ctest 116/116, evidence in evidence/batch944-contrast/.
+- [ ] Remaining from the goal: tearing verification on a real Windows RDP host, and the rest of "features incomplete".

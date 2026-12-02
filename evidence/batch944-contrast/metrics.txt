@@ -1,0 +1,19 @@
+batch944 connection dialog metrics (150% DPI, logical pixels)
+
+BEFORE (free placement, measured via EnumChildWindows):
+  row1 x: 20.7 / 135.3 / 207.3
+  row2 x: 20.7 / 154
+  row3 x: 20.7 / 103.3 / 186
+  => 3 different column origins per row
+
+AFTER (144-pixel pitch grid):
+  row1 x: 20.7 / 116.7 / 212.7
+  row2 x: 20.7 / 116.7
+  row3 x: 20.7 / 116.7 / 212.7
+  => one origin per column, all rows agree
+
+Contrast (WCAG relative luminance):
+  kRgbBackground #1E1F24  L=0.0138
+  before kRgbFieldBorder #3A3A3A  -> 1.45:1  (fails 3.0:1 control minimum)
+  after  kRgbCheckBorder #6B6B6B  -> 3.09:1  (passes)
+  secondary text #A0A0A0          -> 6.29:1  (passes 4.5:1 text minimum)

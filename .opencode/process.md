@@ -861,3 +861,11 @@ Checks run against the whole batch, not only this turn:
 - 已回滚的两处未证实改动：winsock_transport 的非阻塞 socket + Write 重试；client.cpp kReadChunk 262144（实测 98.4%，无改善）。
 - C0 0/0；全量 ctest 116/116。
 - 之前"read_ms 95.5% = CPU"的归因是错的：read_ms 是墙钟，含 select 阻塞等待，不是线程 CPU 时间。GetThreadTimes 证明 Read() 内线程 CPU 只有 0-15.6 ms/s。
+## batch944 连接对话框视觉缺陷（2026-12-03）
+
+- 缺陷 A：资源勾选框边界用 kRgbFieldBorder #3A3A3A 画在 kRgbBackground #1E1F24 上，WCAG 对比度仅 1.45:1，低于 3.0:1 控制边界最小值，未勾选时几乎不可见。新增 kRgbCheckBorder #6B6B6B + check_pen_，实测 3.09:1。
+- 缺陷 B：8 个资源勾选框按肉眼摆放，实测三行用了三套列起点（20.7/135.3/207.3、20.7/154、20.7/103.3/186 逻辑像素）。改为 144 间距网格（列起点 24/168/312，列宽 144 铺满 432）。修复后实测三行起点一致：20.7/116.7/212.7。
+- 红证（修复前）：connection_dialog_toggle_boundary_is_visible 2 checks FAIL；connection_dialog_resource_toggles_form_a_grid 6 checks FAIL。
+- 绿证：89 tests / 512 checks / 0 fail。变异：kRgbCheckBorder 改回 #3A3A3A 后 1 check FAIL。
+- 证据：evidence/batch944-contrast/（01-grid-aligned.png、metrics.txt 含前后实测坐标与对比度）。
+- C0 0/0；全量 ctest 116/116。

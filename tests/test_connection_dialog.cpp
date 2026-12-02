@@ -2337,3 +2337,92 @@ RTSC_TEST(gui_fps_render_cost_is_per_call_not_per_frame) {
     CHECK(src.find("present_ms_acc / fps_render_calls") != std::string::npos);
     CHECK(src.find("present_ms_acc / fps_renders") == std::string::npos);
 }
+// Batch944: the toggle boxes were drawn with the field fill (#2A2A2A) and the
+// field border (#3A3A3A) on the dialog background (#1E1F24). Measured
+// contrast: fill 1.15:1, border 1.45:1, against the 3.0:1 WCAG minimum for a
+// control boundary. In a normal-DPI screenshot the unchecked boxes read as
+// empty gaps and the labels float without a control next to them.
+RTSC_TEST(connection_dialog_toggle_boundary_is_visible) {
+    const std::string src =
+        ReadSource("tools/rtsc_gui/connect_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("connection_dialog_toggle_boundary_is_visible",
+                 "cannot open connect_dialog_win32.cpp");
+        return;
+    }
+    // Parse the palette and compute the real WCAG contrast ratios, so the
+    // assertion is about legibility rather than about a specific hex value.
+    const auto rgb_of = [&](const char* name, unsigned& out) {
+        const size_t at = src.find(name);
+        if (at == std::string::npos) return false;
+        const size_t eq = src.find("0x", at);
+        if (eq == std::string::npos) return false;
+        out = static_cast<unsigned>(
+            std::stoul(src.substr(eq + 2, 6), nullptr, 16));
+        return true;
+    };
+    unsigned bg = 0, border = 0;
+    CHECK(rgb_of("kRgbBackground", bg));
+    CHECK(rgb_of("kRgbCheckBorder", border));
+    const auto channel = [](unsigned v, int shift) {
+        const double c = static_cast<double>((v >> shift) & 0xFFu) / 255.0;
+        return c <= 0.04045 ? c / 12.92
+                            : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    const auto luminance = [&](unsigned v) {
+        return 0.2126 * channel(v, 16) + 0.7152 * channel(v, 8) +
+               0.0722 * channel(v, 0);
+    };
+    const double lb = luminance(bg);
+    const double lc = luminance(border);
+    const double hi = lc > lb ? lc : lb;
+    const double lo = lc > lb ? lb : lc;
+    const double contrast = (hi + 0.05) / (lo + 0.05);
+    CHECK(contrast >= 3.0);
+}
+
+// Batch944: the eight resource toggles were placed by eye, so the three columns
+// did not line up. Measured on a 150% DPI window in logical pixels: row 1 at
+// x 20.7 / 135.3 / 207.3, row 2 at 20.7 / 154, row 3 at 20.7 / 103.3 / 186 --
+// three different column origins per row. A grid shares one origin per column;
+// otherwise the block reads as scattered controls rather than a group.
+RTSC_TEST(connection_dialog_resource_toggles_form_a_grid) {
+    const std::string src =
+        ReadSource("tools/rtsc_gui/connect_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("connection_dialog_resource_toggles_form_a_grid",
+                 "cannot open connect_dialog_win32.cpp");
+        return;
+    }
+    // Extracts the x of a FieldBox initialiser: the first integer inside the
+    // braces that follow the name.
+    const auto box_x = [&](const char* name) -> int {
+        const size_t at = src.find(name);
+        if (at == std::string::npos) return -1;
+        const size_t brace = src.find('{', at);
+        if (brace == std::string::npos) return -1;
+        return std::atoi(src.c_str() + brace + 1);
+    };
+    const std::vector<int> xs = {
+        box_x("kTlsBox"), box_x("kClipboardBox"), box_x("kAudioBox"),
+        box_x("kMicrophoneBox"), box_x("kCameraBox"), box_x("kDrivesBox"),
+        box_x("kComBox"), box_x("kPrintersBox")};
+    for (int x : xs) CHECK(x >= 0);
+    // At most three distinct origins, and each of them reused, i.e. a grid.
+    std::vector<int> columns;
+    for (int x : xs) {
+        bool seen = false;
+        for (int c : columns) {
+            if (c == x) seen = true;
+        }
+        if (!seen) columns.push_back(x);
+    }
+    CHECK_EQ(columns.size(), static_cast<size_t>(3));
+    for (size_t i = 0; i < columns.size(); ++i) {
+        int uses = 0;
+        for (int x : xs) {
+            if (x == columns[i]) ++uses;
+        }
+        CHECK(uses >= 2);
+    }
+}

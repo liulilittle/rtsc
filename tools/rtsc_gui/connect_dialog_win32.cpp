@@ -91,6 +91,12 @@ constexpr uint32_t kRgbPrimary = 0x2F6FED;
 constexpr uint32_t kRgbPrimaryPressed = 0x2559C4;
 constexpr uint32_t kRgbTextPrimary = 0xF5F5F5;
 constexpr uint32_t kRgbTextSecondary = 0xA0A0A0;
+// Toggle boundary. The field palette is tuned for a plate that sits on a field
+// row and reads as a filled box; reused as a check-box outline it measured
+// 1.15:1 (fill) and 1.45:1 (border) against kRgbBackground, far below the 3.0:1
+// WCAG minimum for a control boundary. #6B6B6B is the first step that reaches
+// 3.1:1, so an unchecked box is visible at any DPI without shouting.
+constexpr uint32_t kRgbCheckBorder = 0x6B6B6B;
 constexpr uint32_t kRgbErrorFill = 0x3A1F1F;
 constexpr uint32_t kRgbErrorBorder = 0x7A2E2E;
 constexpr uint32_t kRgbErrorText = 0xFF8A8A;
@@ -117,17 +123,21 @@ constexpr FieldBox kPasswordBox{24, 292, 432, 30};
 constexpr FieldBox kWidthBox{24, 330, 136, 30};
 constexpr FieldBox kHeightBox{168, 330, 136, 30};
 constexpr FieldBox kColorBox{312, 330, 144, 30};
-constexpr FieldBox kTlsBox{24, 368, 158, 22};
-// The microphone and camera rows sit under the resource row; the dialog grew
-// so both stay reachable without scrolling.
-constexpr FieldBox kClipboardBox{196, 368, 96, 22};
-constexpr FieldBox kAudioBox{304, 368, 86, 22};
-constexpr FieldBox kMicrophoneBox{24, 394, 190, 22};
-constexpr FieldBox kCameraBox{224, 394, 166, 22};
-// Third resource row: drives / COM ports / printers (y 420 h 22).
-constexpr FieldBox kDrivesBox{24, 420, 112, 22};
-constexpr FieldBox kComBox{148, 420, 112, 22};
-constexpr FieldBox kPrintersBox{272, 420, 128, 22};
+// Resource toggles form a three-column grid on a 144-pixel pitch: the usable
+// content width is 432 (24..456), so the column origins are 24 / 168 / 312. The
+// first version placed these by eye at 24/196/304 and 24/224 and 24/148/272,
+// which measured as three different origins per row on a 150% display, and the
+// block read as scattered check boxes instead of one group.
+constexpr FieldBox kTlsBox{24, 368, 144, 22};
+constexpr FieldBox kClipboardBox{168, 368, 144, 22};
+constexpr FieldBox kAudioBox{312, 368, 144, 22};
+constexpr FieldBox kMicrophoneBox{24, 394, 144, 22};
+constexpr FieldBox kCameraBox{168, 394, 144, 22};
+// The toggles are the same width, so the label of each item starts at the same
+// offset and the three columns read as columns.
+constexpr FieldBox kDrivesBox{24, 420, 144, 22};
+constexpr FieldBox kComBox{168, 420, 144, 22};
+constexpr FieldBox kPrintersBox{312, 420, 144, 22};
 constexpr FieldBox kConnectBox{24, 452, 304, 44};
 constexpr FieldBox kCancelBox{336, 438, 120, 32};
 constexpr int kTabTop = 164;
@@ -671,6 +681,7 @@ initial_clipboard_ = initial.clipboard;
         field_brush_ = CreateSolidBrush(PackRgb(kRgbField));
         border_pen_ = CreatePen(PS_SOLID, 1, PackRgb(kRgbFieldBorder));
         focus_pen_ = CreatePen(PS_SOLID, 2, PackRgb(kRgbPrimary));
+        check_pen_ = CreatePen(PS_SOLID, 1, PackRgb(kRgbCheckBorder));
         error_brush_ = CreateSolidBrush(PackRgb(kRgbErrorFill));
         error_pen_ = CreatePen(PS_SOLID, 1, PackRgb(kRgbErrorBorder));
     }
@@ -860,14 +871,17 @@ initial_clipboard_ = initial.clipboard;
             case kIdPrinters: {
                 RECT box{dis.rcItem.left + 1,
                          dis.rcItem.top + (dis.rcItem.bottom -
-                                           dis.rcItem.top - 14) /
+                                           dis.rcItem.top - 16) /
                                              2,
-                         dis.rcItem.left + 15,
+                         dis.rcItem.left + 17,
                          dis.rcItem.top + (dis.rcItem.bottom -
-                                           dis.rcItem.top - 14) /
+                                           dis.rcItem.top - 16) /
                                              2 +
-                             14};
-                RoundPanel(dc, box, 6, field_brush_, border_pen_);
+                             16};
+                // The unchecked state is only legible if the boundary clears
+                // the WCAG 3:1 control-outline minimum; the field border
+                // (#3A3A3A) measured 1.45:1 on the dialog background.
+                RoundPanel(dc, box, 6, field_brush_, check_pen_);
                 const bool checked = IsChecked(dis.hwndItem);
                 if (checked) {
                     RECT inner{box.left + 3, box.top + 3, box.right - 3,
@@ -1292,6 +1306,7 @@ initial_clipboard_ = initial.clipboard;
     HBRUSH error_brush_ = nullptr;
     HPEN border_pen_ = nullptr;
     HPEN focus_pen_ = nullptr;
+    HPEN check_pen_ = nullptr;
     HPEN error_pen_ = nullptr;
     bool done_ = false;
     bool cancelled_ = false;
