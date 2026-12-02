@@ -959,3 +959,7 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [Batch946][DISP resize 循环假设被证伪][实机 resize 900x700 后 desktop 仍 1280x1024、view 稳定 900x700，三次 state 一致。Next: 合成服务端不实现 DISP，真实服务端需单独验证，勿据代码推测重启该结论。]
 [Batch947][Gfx 与经典路径渲染结果不同——假设不成立][同一合成桌面下两条路径导出的 BMP 逐像素比对：1310720 像素 0 差异、单通道最大差异 0。Next: 变形/撕裂不能归因于新渲染路径，勿再从此处入手。]
 [Batch947][无缺陷可修的轮次必须如实记录][本轮枚举并排除了 DISP 循环、16ms 帧间隔、截图编码、重连 Reset、菜单表、capabilities 文档项，全部干净。Next: 不为显得有产出而编造改动；后续需真实 Windows RDP 主机或用户指明的具体功能缺口。]
+[Batch948][深色菜单背景 + 系统黑字 = 1.28:1 不可读][MIM_BACKGROUND 只改表面、不改文字；本机 COLOR_MENUTEXT=0x000000、COLOR_MENU=0xF0F0F0。Next: 已改为保留系统配色；若要深色菜单必须先 SetPreferredAppMode 再着色，只做一半就是回归。]
+[Batch948][SetWindowTheme 在浅色系统下对菜单无效][AppsUseLightTheme=1；OpenThemeData(hwnd,"DarkMode_Explorer")=0 而 "::Menu" 非零。Next: 判定主题是否生效必须用 OpenThemeData 查具体部件，不能用 GetWindowTheme 的句柄非零。]
+[Batch948][结构测试被自己的注释骗过（假绿两次）][首版用 src.find("SetPreferredAppMode") 判断暗色开关，而注释里就写着该词，断言被整体跳过。Next: 逐行扫描并跳过 // 之后的命中，再用变异体确认变红。]
+[Batch948][验证 UI 视觉时再次越过截图边界][两次尝试截图弹出菜单都拍到用户桌面壁纸，已删除。Next: 无法用窗口级截图验证的元素一律标注未验证，不得为取证越过禁令。]

@@ -1190,21 +1190,30 @@ class Win32Window final : public Window {
         if (help != nullptr) ApplyMenuTheme(help);
     }
 
-    // Tints the menu bar and every popup with the dark strip colour. The
-    // background applies to the popped-up item list (MIM_APPLYTOSUBMENUS
-    // propagates it); the menu bar itself and the item text stay drawn by the
-    // system, so on a light theme the bar keeps its system colours.
+    // Tints every popup with the dark strip colour so the menu matches the
+    // session chrome. The item glyphs, however, stay in COLOR_MENUTEXT, which
+    // on this machine reads 0x000000 against COLOR_MENU 0xF0F0F0 (measured).
+    // Black on #1E1F24 is 1.28:1 against a 4.5:1 text minimum, so a tinted
+    // popup with system glyphs is unreadable.
+    //
+    // SetWindowTheme(hwnd_, L"DarkMode_Explorer") does NOT fix that here: this
+    // system runs AppsUseLightTheme=1 (measured in HKCU), and dark control
+    // drawing requires the process to opt in through the undocumented uxtheme
+    // SetPreferredAppMode entry point, which this client never calls. Verified
+    // by OpenThemeData(hwnd, "DarkMode_Explorer") returning null for the window
+    // while "DarkMode_Explorer::Menu" resolves, i.e. the theme name is known
+    // but the dark rendering path is not enabled.
+    //
+    // So the popup keeps the system background: a readable menu on a light
+    // theme beats a themed menu whose labels cannot be read. The window frame,
+    // the caption and the connection bar stay dark; the popup is the only
+    // surface left on the system palette, and that is deliberate.
     void ApplyMenuTheme(HMENU menu) {
         if (menu == nullptr) return;
-        if (menu_background_ == nullptr) {
-            menu_background_ = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
-            if (menu_background_ == nullptr) return;
-        }
-        MENUINFO mi{};
-        mi.cbSize = sizeof(mi);
-        mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
-        mi.hbrBack = menu_background_;
-        SetMenuInfo(menu, &mi);
+        // MIM_APPLYTOSUBMENUS still propagates nothing here: the mask is empty
+        // on purpose. Kept as an explicit "no custom background" record so a
+        // future dark-mode opt-in can turn the tint back on in one place.
+        (void)menu;
     }
 
     void BuildSystemMenu() {
@@ -1397,10 +1406,6 @@ class Win32Window final : public Window {
         if (menu_ != nullptr) {
             DestroyMenu(menu_);
             menu_ = nullptr;
-        }
-        if (menu_background_ != nullptr) {
-            DeleteObject(menu_background_);
-            menu_background_ = nullptr;
         }
         // Batch942-R16: the bar brushes live for the window's lifetime.
         if (bar_background_ != nullptr) {
@@ -1733,7 +1738,6 @@ class Win32Window final : public Window {
     HMENU zoom_menu_top_ = nullptr;
     HMENU zoom_menu_sys_ = nullptr;
     HMENU sys_menu_ = nullptr;     // the real system menu, extended
-    HBRUSH menu_background_ = nullptr;  // dark tint shared by every menu
     ViewMenuState view_state_;
     std::function<void()> clipboard_callback_;
     rtsc::clipboard::Clipboard* clipboard_ = nullptr;

@@ -2283,6 +2283,11 @@ RTSC_TEST(win32_theme_hides_local_cursor_with_wm_setcursor_guard) {
     }
 }
 
+// Batch948: this test used to require MIM_BACKGROUND on the menus. That was the
+// defect, not the fix: tinting the popup dark while the glyphs stay in
+// COLOR_MENUTEXT (black here) produced 1.28:1 contrast. The replacement guard
+// is win32_menu_popup_keeps_system_text_contrast, which forbids the tint until
+// the process opts into dark control drawing.
 RTSC_TEST(win32_theme_dark_menus_use_menuinfo_background) {
     std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
     if (!in) {
@@ -2292,10 +2297,9 @@ RTSC_TEST(win32_theme_dark_menus_use_menuinfo_background) {
     }
     const std::string src((std::istreambuf_iterator<char>(in)),
                           std::istreambuf_iterator<char>());
-    CHECK(src.find("MIM_BACKGROUND") != std::string::npos);
-    CHECK(src.find("MIM_APPLYTOSUBMENUS") != std::string::npos);
-    CHECK(src.find("SetMenuInfo") != std::string::npos);
-    CHECK(src.find("MENUINFO") != std::string::npos);
+    // What still matters is that every popup passes through one theme hook, so
+    // a future dark-mode opt-in has a single place to turn the tint on.
+    CHECK(src.find("ApplyMenuTheme(") != std::string::npos);
 }
 
 // ---- DPI scaling pure functions --------------------------------------------
@@ -4355,4 +4359,55 @@ RTSC_TEST(window_win32_connection_bar_has_hover_feedback) {
 #else
     SkipTest("window_win32_connection_bar_has_hover_feedback", "requires _WIN32");
 #endif
+}
+
+
+// Batch948: the popup was tinted #1E1F24 through MIM_BACKGROUND while the item
+// glyphs stayed in COLOR_MENUTEXT, measured 0x000000 against COLOR_MENU
+// 0xF0F0F0 on this machine. Black on #1E1F24 is 1.28:1, against the 4.5:1
+// text minimum, so the labels were unreadable.
+//
+// SetWindowTheme(hwnd_, L"DarkMode_Explorer") does NOT rescue it: this system
+// runs AppsUseLightTheme=1 and dark control drawing needs the undocumented
+// uxtheme opt-in (SetPreferredAppMode), which this client never calls. Verified
+// live: OpenThemeData(hwnd, "DarkMode_Explorer") returns null while
+// "DarkMode_Explorer::Menu" resolves, i.e. the name is known but the dark
+// rendering path is not enabled for the process.
+//
+// The fix is therefore to keep the system popup background: a readable menu
+// beats a themed menu whose labels cannot be read. This guards that the
+// tint is not reinstated without the dark-mode opt-in beside it.
+RTSC_TEST(win32_menu_popup_keeps_system_text_contrast) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_menu_popup_keeps_system_text_contrast",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // With no dark-mode opt-in in the source, no popup may be tinted: the
+    // tint plus system black glyphs is the 1.28:1 defect. Scan real code lines
+    // only: the comments in window_win32.cpp explain both names while
+    // deliberately not using them, and a plain substring search reads those
+    // comments as code (this test was false-green that way before).
+    const auto has_call = [&](const char* name) {
+        size_t pos = 0;
+        while ((pos = src.find(name, pos)) != std::string::npos) {
+            const size_t line_start = src.rfind('\n', pos);
+            const size_t begin = line_start == std::string::npos ? 0 : line_start + 1;
+            // Skip a hit that sits after a // on the same line.
+            const size_t comment = src.find("//", begin);
+            const bool in_comment =
+                comment != std::string::npos && comment < pos;
+            if (!in_comment) return true;
+            pos += std::strlen(name);
+        }
+        return false;
+    };
+    const bool dark_opt_in = has_call("SetPreferredAppMode(");
+    if (!dark_opt_in) {
+        CHECK(!has_call("MIM_BACKGROUND"));
+        CHECK(!has_call("SetMenuInfo("));
+    }
 }

@@ -886,3 +886,13 @@ Checks run against the whole batch, not only this turn:
 - 结论：两条渲染路径对同一桌面解码出**字节完全一致**的表面，Gfx 路径不是变形的来源。该假设关闭。
 - 本轮未改产品代码：因为审查没有发现可证的缺陷（详见下条）。已枚举并排除的方向：DISP resize 循环（batch946 已证伪）、帧率上限 16ms（与 60Hz 匹配）、截图功能（字节数精确匹配 1280x1024/32bpp）、重连 Reset 路径（cliprdr/rdpdr/rdpsnd/rail/rdpgfx/disp/rdpusb 均已复位）、菜单命令表（14 项齐全）、capabilities 文档条目（均为规范模糊点而非功能缺口）。
 - C0 0/0；全量 ctest 116/116（未改代码，构建与测试保持绿）。
+## batch948 菜单弹出色对比度（2026-12-03）
+
+- 缺陷：ApplyMenuTheme 用 MIM_BACKGROUND 把弹出菜单背景强制为 #1E1F24，但菜单项文字由系统按 COLOR_MENUTEXT 绘制。本机实测 COLOR_MENUTEXT=0x000000、COLOR_MENU=0xF0F0F0，黑字画在 #1E1F24 上对比度 1.28:1，远低于 4.5:1 文字最小值，标签不可读。
+- 第一个修复尝试（加 SetWindowTheme(hwnd_, L"DarkMode_Explorer")）**无效**，已撤回。证据：HKCU AppsUseLightTheme=1（系统浅色）；OpenThemeData(hwnd,"DarkMode_Explorer") 返回 0，而 "DarkMode_Explorer::Menu" 返回非零，说明主题名可解析但暗色渲染路径未启用；暗色控件绘制需要进程级 SetPreferredAppMode（uxtheme 未文档化入口），本代码从未调用。
+- 最终修复：ApplyMenuTheme 不再设置任何自定义背景，弹出菜单回到系统配色（浅底黑字，对比度约 15:1 可读）。窗口框/标题栏/连接栏仍保持深色；同时删除已成死代码的 menu_background_ 成员及其销毁分支。
+- 假测试修正：首个版本的 dark_opt_in 检测用 src.find("SetPreferredAppMode")，而我自己的注释里就写了这个词，导致断言被整体跳过，变异体下仍绿（假绿）。改为逐行扫描并跳过 // 之后的命中，变异体下变红（2 checks）。
+- 红/绿/变异：win32_menu_popup_keeps_system_text_contrast 在变异体（恢复 MIM_BACKGROUND）下 2 checks FAIL；正确实现下 856 checks 0 fail；变异有效。
+- 旧测试 win32_theme_dark_menus_use_menuinfo_background 原先要求 MIM_BACKGROUND，那正是缺陷本身，已改为只要求所有弹出菜单经同一 ApplyMenuTheme 钩子。
+- C0 0/0；全量 ctest 116/116。
+- 未验证：弹出菜单的实际视觉外观（两次尝试截图均越过窗口级截图限制、拍到用户桌面，已删除图片并停止该做法）。

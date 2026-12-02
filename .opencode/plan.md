@@ -302,3 +302,10 @@
 - [x] RDPGFX and classic bitmap-update paths decode to byte-identical surfaces: 1,310,720 pixels, 0 differing, 0 max channel delta. Evidence: evidence/batch947-func/pixel-diff.txt.
 - [x] Eliminated this round: DISP resize loop (batch946), 16 ms frame cap (matches 60 Hz), screenshot encoder (exact 1280x1024/32bpp size), reconnect resets (all channels), menu command table (14 entries), capability doc items (spec ambiguities, not gaps).
 - [x] No product change made: no provable defect was found. Next: need a real Windows RDP host or a concrete feature the user names as missing.
+## batch948 (2026-12-03, menu popup contrast)
+
+- [x] Found: MIM_BACKGROUND tinted the popup #1E1F24 while menu glyphs stay COLOR_MENUTEXT (measured black), i.e. 1.28:1 contrast and unreadable labels.
+- [x] First fix (SetWindowTheme DarkMode_Explorer) proven ineffective and reverted: AppsUseLightTheme=1, OpenThemeData(hwnd,"DarkMode_Explorer")=null while "::Menu" resolves, and the process never calls SetPreferredAppMode.
+- [x] Final fix: popup keeps the system palette (readable), dead menu_background_ member removed. Red under mutation (2 checks), green at 856 checks.
+- [x] False-green guard fixed: the test now scans code lines and skips // comments, otherwise its own explanatory comment satisfies the search.
+- [ ] Unverified: the popup's real appearance. Two screenshot attempts crossed the window-only capture limit and captured the user's desktop; images deleted, method abandoned.
