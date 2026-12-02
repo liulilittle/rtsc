@@ -289,3 +289,11 @@
 - [x] Resource toggles form a real 144-pixel grid; measured before 20.7/135.3/207.3, 20.7/154, 20.7/103.3/186 and after 20.7/116.7/212.7 on all three rows.
 - [x] C0 0/0, ctest 116/116, evidence in evidence/batch944-contrast/.
 - [ ] Remaining from the goal: tearing verification on a real Windows RDP host, and the rest of "features incomplete".
+## batch945 (2026-12-03, connection bar hover feedback)
+
+- [x] The fullscreen bar had no hover state: WM_MOUSEMOVE invalidated it but the paint never knew the pointer position. Added bar_hover_button_, hit-test on move, per-state brush, reset on hide.
+- [x] Red 5 checks, green 857/0, mutation A (hover tone back to rest) 1 check red, mutation B (drop the HitTest record) 1 check red.
+- [ ] Unverified: the bar only shows in fullscreen and the debug channel has no fullscreen command, so there is no live visual evidence.
+## batch946 (2026-12-03, DISP resize loop hypothesis)
+
+- [x] Falsified on the synthetic server: resize to 900x700 left the desktop at 1280x1024 with the viewport steady at 900x700 across three states. The synthetic peer does not implement Display Control, so real-server behaviour remains unverified.

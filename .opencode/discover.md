@@ -954,3 +954,6 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [Batch944][勾选框边界 1.45:1 不可见][connect_dialog_win32.cpp 的 toggles 复用字段边框 #3A3A3A 画在 #1E1F24 上，WCAG 对比度 1.45:1 < 3.0:1。Next: 已改为 #6B6B6B（3.09:1）并由 contrast 断言锁定，勿再复用字段调色板画控件轮廓。]
 [Batch944][资源勾选框三列各用一套起点][EnumChildWindows 实测：行1 20.7/135.3/207.3，行2 20.7/154，行3 20.7/103.3/186。Next: 已改为 144 间距网格，实测 20.7/116.7/212.7 三行一致；新增测试解析 FieldBox 常量强制每列至少复用两次。]
 [Batch944][LSP 全文件 include 误报不能当编译信号][本轮 6 次编辑的 LSP 诊断全是 window.h not found / 虚假签名错误，其中一次真实回归（误删 RoundPanel 调用）与误报长得一样。Next: 结构性编辑后必须编译，禁止用编辑器诊断作为通过或失败的证据。]
+[Batch945][连接栏没有悬停状态][window_win32.cpp 的 WM_MOUSEMOVE 每次 InvalidateBar，但 PaintConnectionBar 不查指针位置，四键始终同样绘制。Next: 已加 bar_hover_button_ + HitTest + 按状态选画刷 + 隐藏时复位，并由 hover_feedback 测试锁定。]
+[Batch945][我误用了 WCAG 3:1 的适用对象][最初把"静止底板必须 3:1"当作修复判据并改成 #6B6B6B，会让深色栏变成一排亮块；1.4.11 管的是控件与状态之间的差异，图标本身已 12:1。Next: 判据改为静止 vs 悬停 4.27:1，引用条款而非只引用数字。]
+[Batch946][DISP resize 循环假设被证伪][实机 resize 900x700 后 desktop 仍 1280x1024、view 稳定 900x700，三次 state 一致。Next: 合成服务端不实现 DISP，真实服务端需单独验证，勿据代码推测重启该结论。]

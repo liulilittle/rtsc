@@ -869,3 +869,12 @@ Checks run against the whole batch, not only this turn:
 - 绿证：89 tests / 512 checks / 0 fail。变异：kRgbCheckBorder 改回 #3A3A3A 后 1 check FAIL。
 - 证据：evidence/batch944-contrast/（01-grid-aligned.png、metrics.txt 含前后实测坐标与对比度）。
 - C0 0/0；全量 ctest 116/116。
+## batch945 连接栏悬停反馈 + batch946 DISP 排查（2026-12-03）
+
+- 缺陷：连接栏四个按钮的 WM_MOUSEMOVE 每次都 InvalidateBar()，但 PaintConnectionBar 从不查询指针位置，四个按钮始终画得一样，用户无法判断鼠标下是否有可点目标。
+- 修复：新增 bar_hover_button_ 状态成员（ConnectionBarButton，默认 kNone）；WM_MOUSEMOVE 在栏内用 bar_.HitTest 记录；PaintConnectionBar 按状态选画刷（静止 #2A2A2A / 悬停 #8C8C8C）；自动隐藏分支复位悬停态，避免重现时残留高亮。
+- 我最初把判据写成"静止底板必须 3:1 可见"并改成 #6B6B6B，复核发现误用 WCAG：3:1 针对的是控件状态之间的差异（1.4.11），而图标本身已有 12:1，足以识别；照原方案深色栏会变成一排亮块。已改正为校验静止态与悬停态的差异（4.27:1 > 3:1）。
+- 红证：window_win32_connection_bar_has_hover_feedback 修复前 5 checks FAIL。绿证：144 tests / 857 checks / 0 fail。变异 A（悬停色改回 #2A2A2A）1 check FAIL；变异 B（删掉 WM_MOUSEMOVE 里的 HitTest 记录）1 check FAIL。
+- 未验证：连接栏只在全屏可见，debug 通道无全屏命令，禁止在用户桌面注入鼠标，故无实机视觉证据。
+- batch946 DISP 循环假设：实机 resize 到 900x700 后桌面仍 1280x1024、视口稳定保持 900x700，连续三次 state 无变化，假设被证伪；合成服务端不支持 DISP，真实服务端行为标注未验证。
+- C0 0/0；全量 ctest 116/116。

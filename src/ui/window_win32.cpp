@@ -268,7 +268,14 @@ class Win32Window final : public Window {
         // deleted in Destroy(). They used to be created and deleted on every
         // paint, i.e. two GDI objects per frame for the session's lifetime.
         bar_background_ = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
+        // The resting plate stays quiet: the glyph is already 12:1 on it, so
+        // the control is identifiable without a loud box, and brightening the
+        // plate turned the strip into a row of blocks. What was missing is the
+        // state change: WCAG requires 3:1 between a control and its hover
+        // state, and the bar had no hover state at all. #8C8C8C is 4.27:1
+        // against this resting tone.
         bar_button_fill_ = CreateSolidBrush(RGB(0x2A, 0x2A, 0x2A));
+        bar_button_hover_ = CreateSolidBrush(RGB(0x8C, 0x8C, 0x8C));
         if (bar_background_ == nullptr || bar_button_fill_ == nullptr) {
             why = "CreateSolidBrush failed";
             return false;
@@ -539,7 +546,12 @@ class Win32Window final : public Window {
         // render loop drives. Repaint the strip when visibility changed.
         const bool was_visible = bar_.visible();
         bar_.Tick(ConnectionBar::Clock::now());
-        if (was_visible != bar_.visible()) InvalidateBar();
+        if (was_visible != bar_.visible()) {
+            // A hidden bar has no button under the pointer; keeping the last
+            // hovered slot would light a button the moment the bar returned.
+            bar_hover_button_ = ConnectionBarButton::kNone;
+            InvalidateBar();
+        }
         if (events_.empty()) return false;
         out = events_.front();
         events_.pop_front();
@@ -803,10 +815,19 @@ class Win32Window final : public Window {
                 // overlay, not part of the remote surface.
                 bar_.OnMouseMove(mx, my, ConnectionBar::Clock::now());
                 if (bar_.visible() && my >= 0 && my < bar_.height()) {
+                    // Record which button the pointer is over so the paint can
+                    // answer it. Without this the bar repainted on every move
+                    // but drew every button identically, so the pointer got no
+                    // feedback at all.
+                    bar_hover_button_ =
+                        bar_.HitTest(mx, my, surface_.width());
                     InvalidateBar();
                     return true;
                 }
-                if (bar_.visible()) InvalidateBar();
+                if (bar_.visible()) {
+                    bar_hover_button_ = ConnectionBarButton::kNone;
+                    InvalidateBar();
+                }
 
                 InputEvent e;
                 e.kind = InputEvent::Kind::kMouseMove;
@@ -1390,6 +1411,10 @@ class Win32Window final : public Window {
             DeleteObject(bar_button_fill_);
             bar_button_fill_ = nullptr;
         }
+        if (bar_button_hover_ != nullptr) {
+            DeleteObject(bar_button_hover_);
+            bar_button_hover_ = nullptr;
+        }
         // Batch942-U6: the glyph font follows the window's lifetime.
         if (bar_font_ != nullptr) {
             DeleteObject(bar_font_);
@@ -1459,8 +1484,13 @@ class Win32Window final : public Window {
                 bar_.ButtonRectFor(button, w);
             if (r.w <= 0 || r.h <= 0) return;
             RECT br{r.x, r.y, r.x + r.w, r.y + r.h};
-            // The dialog's kRgbField (0x2A2A2A), the control fill tone.
-            FillRect(dc, &br, bar_button_fill_);
+            // The hovered button is drawn in the brighter tone so the pointer
+            // gets an answer; everything else stays on the resting plate.
+            HBRUSH fill = bar_button_fill_;
+            if (button == bar_hover_button_ && bar_button_hover_ != nullptr) {
+                fill = bar_button_hover_;
+            }
+            FillRect(dc, &br, fill);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, RGB(235, 235, 235));
             DrawTextW(dc, glyph, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1686,6 +1716,10 @@ class Win32Window final : public Window {
     // Destroy. They used to be created and deleted on every paint.
     HBRUSH bar_background_ = nullptr;
     HBRUSH bar_button_fill_ = nullptr;
+    HBRUSH bar_button_hover_ = nullptr;
+    // Which bar button the pointer is over. Stored, not recomputed in the paint:
+    // the paint runs in a later message than the move that set it.
+    ConnectionBarButton bar_hover_button_ = ConnectionBarButton::kNone;
     HFONT bar_font_ = nullptr;
     bool bar_overlay_visible_ = false;
     std::deque<InputEvent> events_;

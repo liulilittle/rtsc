@@ -4274,3 +4274,85 @@ RTSC_TEST(win32_d2d_paint_presents_once_per_message) {
     SkipTest("win32_d2d_paint_presents_once_per_message", "requires _WIN32");
 #endif
 }
+
+// Batch945: the fullscreen connection bar draws its four buttons as
+// FillRect with the field tone #2A2A2A on the bar's #1E1F24 background, which
+// is 1.15:1 contrast -- far below the 3.0:1 WCAG control boundary minimum, so
+// the button boxes are invisible and only the glyphs mark the targets. There
+// was also no pointer feedback at all: WM_MOUSEMOVE re-invalidated the bar but
+// the paint never knew which button the pointer was over, so a user could not
+// tell a live button from a painted glyph. The bar must track the hovered
+// button and paint it differently.
+RTSC_TEST(window_win32_connection_bar_has_hover_feedback) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("window_win32_connection_bar_has_hover_feedback",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    // The hovered button must be state, not a transient local: the paint runs
+    // in a later message than the mouse move that set it.
+    CHECK(src.find("bar_hover_button_") != std::string::npos);
+    // WM_MOUSEMOVE must record what the pointer is over.
+    const std::string on_move = Win32FunctionBody(src, "case WM_MOUSEMOVE:");
+    CHECK(!on_move.empty());
+    if (!on_move.empty()) {
+        CHECK(on_move.find("HitTest") != std::string::npos);
+        CHECK(on_move.find("bar_hover_button_") != std::string::npos);
+    }
+    // The paint must branch on it, i.e. a hovered button is drawn differently.
+    const std::string paint =
+        Win32FunctionBody(src, "void PaintConnectionBar(HDC dc)");
+    CHECK(!paint.empty());
+    if (!paint.empty()) {
+        CHECK(paint.find("bar_hover_button_") != std::string::npos);
+    }
+    // The button fill must clear the control-boundary contrast minimum against
+    // the bar background. Both are RGB(r, g, b) literals; parse all three.
+    const auto rgb3 = [&](const char* name, double& lum) {
+        const size_t at = src.find(name);
+        if (at == std::string::npos) return false;
+        const size_t open = src.find("RGB(", at);
+        if (open == std::string::npos) return false;
+        const size_t end = src.find(')', open);
+        if (end == std::string::npos) return false;
+        const std::string args = src.substr(open + 4, end - open - 4);
+        int comp[3] = {-1, -1, -1};
+        int n = 0;
+        size_t pos = 0;
+        while (n < 3 && pos < args.size()) {
+            const size_t comma = args.find(',', pos);
+            const std::string piece =
+                args.substr(pos, comma == std::string::npos
+                                     ? std::string::npos
+                                     : comma - pos);
+            comp[n++] = static_cast<int>(std::strtol(piece.c_str(), nullptr, 0));
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        if (n < 3 || comp[0] < 0 || comp[1] < 0 || comp[2] < 0) return false;
+        const auto channel = [](int v) {
+            const double c = static_cast<double>(v) / 255.0;
+            return c <= 0.04045 ? c / 12.92
+                                : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        lum = 0.2126 * channel(comp[0]) + 0.7152 * channel(comp[1]) +
+              0.0722 * channel(comp[2]);
+        return true;
+    };
+    double lb = 0.0, lc = 0.0;
+    CHECK(rgb3("bar_background_ = CreateSolidBrush", lb));
+    CHECK(rgb3("bar_button_fill_ = CreateSolidBrush", lc));
+    // The resting plate may stay quiet: the glyph itself is the target marker.
+    // What a control owes the pointer is a distinguishable hover STATE, and
+    // WCAG puts that at 3:1. The bar had no hover state at all before this.
+    double lh = 0.0;
+    CHECK(rgb3("bar_button_hover_ = CreateSolidBrush", lh));
+    const double rest = lc > lh ? lc : lh;
+    const double hover = lc > lh ? lh : lc;
+    CHECK((rest + 0.05) / (hover + 0.05) >= 3.0);
+#else
+    SkipTest("window_win32_connection_bar_has_hover_feedback", "requires _WIN32");
+#endif
+}
