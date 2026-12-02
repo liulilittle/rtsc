@@ -37,3 +37,8 @@ __pycache__/
 Thumbs.db
 desktop.ini
 rea-ghidra-*/
+
+# Audit scratch build products (mutant copies of project libraries/objects).
+# The reports next to them stay trackable; the binaries do not belong in git.
+*.lib
+/evidence/**/mut/
