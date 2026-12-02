@@ -1,0 +1,6 @@
+P1 select_null_ret=0000000000000000 select_err=0 selected_before=000000000085000F delete_after_null=1 delete_err=0
+P2 coalesced3: f0_red=255,0,0 f1_green=0,255,0 f2_blue=0,0,255 p2_all_frames_visible=1
+P3 stale_repaint: before=255,0,0 after_f0=255,0,0 after_f1=0,255,0 p3_old_frame_survives_repaint=1
+P4 gdi_objects: before=14 after=14 delta=0 resizes=40
+P5 full_repaint: sampled=609 mismatched=0 mismatched_f0=0 p5_front_is_a_complete_frame=1
+VERDICT red=0 (p1=0 p2=0 p3=0 p4=0 p5=0)

@@ -1,0 +1,1 @@
+P13 deleted=1 del_err=0 object_type=7 reselect_ret=000000002C05228D sel_err=0 bitblt=1 blt_err=0 bits_read_ok=1 bits0=0x11

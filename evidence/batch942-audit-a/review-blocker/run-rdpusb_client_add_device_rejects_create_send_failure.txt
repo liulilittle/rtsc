@@ -1,0 +1,5 @@
+filter: rdpusb_client_add_device_rejects_create_send_failure
+[ RUN  ] rdpusb_client_add_device_rejects_create_send_failure
+[  OK  ] rdpusb_client_add_device_rejects_create_send_failure
+
+1 tests, 7 checks, 0 failing tests, 0 failed checks

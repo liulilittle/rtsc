@@ -1,0 +1,10 @@
+== R15 probe: zoom>1 pan availability (product code) ==
+hardware_concurrency=32
+P0 synthetic_panned_vt maps (1279,1023)->(1279,1023) probe_detects_pan=1
+P1 zoom2x src=1280x1024 viewport=1280x1024 -> vt=(0,0) size=2560x2048 scale=2.0000
+P1 origin_pinned_to_top_left=1 (panning needs a carried negative origin)
+P2 mousemove_consumed=0 relative_consumed=0 button_consumed=0 zoom_after=2.00 fit_after=0
+P3 bottom-right viewport pixel (1279,1023) maps to source (639,511); far_corner_reachable=0 visible_fraction=0.50x0.50
+P4 zoom_preset_max consumed=1 zoom=5.00 advertises_zoom_above_1x=1
+R15_VERDICT pan_available=0 zoom_above_1x_advertised=1 r15_satisfied=0
+R15 FAIL: zoom up to 500% is offered, but at 2x only the top-left 640x512 of a 1280x1024 source is reachable and no input path changes the view origin

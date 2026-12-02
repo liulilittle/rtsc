@@ -1,0 +1,8 @@
+=== U4 A: usage text (BASH: rtsc_gui.exe --help) ===
+  L23: zoom: 1.0 = 1:1 (the default). fit: 1 = fit to window.
+=== U4 B: actual default in source ===
+  main.cpp:1631: bool fit_arg = args.size() >= 10
+  main.cpp:1634: if (fit_arg && has_zoom) {
+  main.cpp:1637: fit_arg = false;
+  main.cpp:1761: height, multimon, fit_arg, effective_fullscreen,
+  main.cpp:1977: zs.fit = fit_arg;

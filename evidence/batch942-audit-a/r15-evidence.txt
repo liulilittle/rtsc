@@ -1,0 +1,10 @@
+=== R15 A: pan/scroll implementation search (whole repo) ===
+  NO MATCH: no pan/scroll-offset implementation in client or gui sources
+=== R15 B: view transform clamps origin to >=0 (no pan possible) ===
+  view.cpp:112: if (vt.x < 0) vt.x = 0;
+  view.cpp:113: if (vt.y < 0) vt.y = 0;
+=== R15 C: ApplyZoomInput handles only zoom (no pan branch) ===
+  view.cpp:38: constexpr double kWheelStep = 0.10;
+  view.cpp:39: constexpr double kWheelFineStep = 0.025;
+  view.cpp:245: case Kind::kMouseWheel: {
+  view.cpp:252: const double step = state.ctrl ? kWheelFineStep : kWheelStep;

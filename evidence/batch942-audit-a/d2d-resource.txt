@@ -1,0 +1,5 @@
+P7[gdi] gdi_objects: before=14 after=14 delta=0 resizes=24
+P7[d2d] gdi_objects: before=16 after=16 delta=0 resizes=24
+P8[gdi] resize 1280x1024: 2.450 ms per Resize (frame copy included)
+P8[d2d] resize 1280x1024: 2.540 ms per Resize (frame copy included)
+RESOURCE_VERDICT red=0 (gdi=0 d2d=0)

@@ -1,0 +1,4 @@
+L1 pristine_bars: corner=0,0,0 image=255,0,0 ok=1
+L2 zoom_out: filled_corner=0,0,255 corner=0,0,0 edge=0,0,0 image=0,0,255 present=[0,0,100,100] bars_cleared=1 image_ok=1 present_covers_bar=1
+L3 zoom_in: present=[0,0,100,100] covers_viewport=1
+LETTERBOX_VERDICT red=0 (control=0 zoom_out=0 zoom_in=0)

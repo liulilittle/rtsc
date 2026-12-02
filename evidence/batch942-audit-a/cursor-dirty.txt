@@ -1,0 +1,4 @@
+one_pixel_pointer_move_dirty=[0,0,1920,1080] area=2073600
+applied=1 surface_area=2073600
+present_rect=[0,0,1920,1080] area=2073600
+FULL_FRAME_RENDER_MS=0.152 (1920x1080, 100% of surface)

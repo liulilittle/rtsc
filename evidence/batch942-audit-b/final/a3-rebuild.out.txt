@@ -1,0 +1,5 @@
+﻿P14 d2d_fallback: far_from_patch=255,255,255 patch=255,255,255
+P14 kept_last_frame=0
+
+P14 d2d_fallback: far_from_patch=255,0,0 patch=0,255,0
+P14 kept_last_frame=1

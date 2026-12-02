@@ -1,0 +1,5 @@
+﻿filter: banded_scaling_is_bit_identical_to_single_thread
+[ RUN  ] banded_scaling_is_bit_identical_to_single_thread
+[  OK  ] banded_scaling_is_bit_identical_to_single_thread
+
+1 tests, 21 checks, 0 failing tests, 0 failed checks

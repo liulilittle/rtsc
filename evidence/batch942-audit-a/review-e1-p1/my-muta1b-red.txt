@@ -1,0 +1,13 @@
+filter: win32_front_buffer_is_a_complete_frame
+[ RUN  ] win32_front_buffer_is_a_complete_frame
+  FAIL F:\rtsc\tests\test_ui.cpp:2773  r == 255 (got 0, want 255)
+  FAIL F:\rtsc\tests\test_ui.cpp:2788  r == 255 (got 0, want 255)
+  FAIL F:\rtsc\tests\test_ui.cpp:2793  g == 255 (got 0, want 255)
+  FAIL F:\rtsc\tests\test_ui.cpp:2798  b == 255 (got 0, want 255)
+  FAIL F:\rtsc\tests\test_ui.cpp:2800  r == 40 (got 0, want 40)
+  FAIL F:\rtsc\tests\test_ui.cpp:2801  g == 40 (got 0, want 40)
+  FAIL F:\rtsc\tests\test_ui.cpp:2802  b == 40 (got 0, want 40)
+[ FAIL ] win32_front_buffer_is_a_complete_frame
+
+1 tests, 20 checks, 1 failing tests, 7 failed checks
+crash dumps (if any): F:\rtsc\evidence\batch942-audit-a\review-e1-p1\mut-a1\crashes

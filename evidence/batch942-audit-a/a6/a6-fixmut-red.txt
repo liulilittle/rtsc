@@ -1,0 +1,21 @@
+[ RUN  ] d2d_renderer_selection_accepts_only_d2d
+[  OK  ] d2d_renderer_selection_accepts_only_d2d
+[ RUN  ] d2d_renderer_from_environment_defaults_to_gdi
+[  OK  ] d2d_renderer_from_environment_defaults_to_gdi
+[ RUN  ] d2d_dirty_rect_clips_like_the_gdi_present
+[  OK  ] d2d_dirty_rect_clips_like_the_gdi_present
+[ RUN  ] win32_present_path_routes_through_the_d2d_presenter
+[  OK  ] win32_present_path_routes_through_the_d2d_presenter
+[ RUN  ] win32_d2d_presenter_uses_r8g8b8a8_and_dirty_uploads
+[  OK  ] win32_d2d_presenter_uses_r8g8b8a8_and_dirty_uploads
+[ RUN  ] d2d_build_registration_is_wired_without_displacing_existing_tests
+[  OK  ] d2d_build_registration_is_wired_without_displacing_existing_tests
+[ RUN  ] win32_presenters_paint_the_surface_colours_in_the_same_order
+  GDI readback is live but wrong: expected (10,20,30), got (30,20,10); control colour read back as (40,90,200)
+  FAIL F:\rtsc\evidence\batch942-audit-a\a6\a6_fix_test_mutswap.cpp:337  r == 10 (got 30, want 10)
+  FAIL F:\rtsc\evidence\batch942-audit-a\a6\a6_fix_test_mutswap.cpp:339  b == 30 (got 10, want 30)
+  NOTE: d2d readback (30,20,10) is not the window DC's content (a DXGI swap chain is not visible through GetPixel); the colour order is pinned structurally
+[ FAIL ] win32_presenters_paint_the_surface_colours_in_the_same_order
+
+7 tests, 69 checks, 1 failing tests, 2 failed checks
+crash dumps (if any): F:\rtsc\evidence\batch942-audit-a\a6\crashes

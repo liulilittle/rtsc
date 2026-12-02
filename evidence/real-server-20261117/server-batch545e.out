@@ -1,0 +1,9 @@
+rtsc_server_host 0.1.0 starting
+port=3415 enhanced=false credssp=6 account=rtsc@NTDEV desktop=1280x1024 source=test-pattern clipboard=enabled audio=off input=off input_max_sessions=1
+WARNING: credential validation is DISABLED (--allow-any-credentials): every client that reaches the server is accepted. Do not expose this server to an untrusted network.
+listening on 0.0.0.0:3415
+sessions: live=1 total=1
+session 1: cliprdr(monitor_ready=1 caps=1/0 remote_lists=0 local_lists=0 data_req=0 data_applied=0 resp=0/0 temp_dir=0 locks=0/0 malformed=0) rdpdr(announce=1 srv_caps=0 client_announce=0 name=0 confirm=0 caps=0 list=0 reply=0 io=0/0 io_timeout=0 unknown_completion=0 out_of_order=0 outstanding=0 malformed=0)
+sessions: live=0 total=1
+run window elapsed; stopping
+server_input: malformed_pdu=0 unknown_event=0 release_failure=0 lease_denied=0

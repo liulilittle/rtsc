@@ -1,0 +1,9 @@
+filter: fit_frame_under_16_7ms
+[ RUN  ] fit_frame_under_16_7ms
+  fit frame 1080p-max: 7.00 ms (median of 11, limit 16.7)
+  fit frame 1440p-max: 10.39 ms (median of 11, limit 16.7)
+  fit frame 1920x1200->1904x1021: 6.00 ms (median of 11, limit 16.7)
+  fit frame 1280x1024->1904x1021: 4.67 ms (median of 11, limit 16.7)
+[  OK  ] fit_frame_under_16_7ms
+
+1 tests, 4 checks, 0 failing tests, 0 failed checks

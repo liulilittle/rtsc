@@ -1,0 +1,65 @@
+===== A-1 front buffer (real window: frame0 band must survive full invalidate) =====
+[FAIL] ASSERT front_buffer_holds_a_complete_frame: FAIL (frame0 red=1, after full invalidate still red=0)
+
+===== A-1 fix variant (dirty rows written straight into front) =====
+[PASS] ASSERT front_buffer_holds_a_complete_frame: PASS (frame0 red=1, after full invalidate still red=1)
+
+===== A-1 mutant (write front then swap again; must stay red) =====
+[FAIL] ASSERT front_buffer_holds_a_complete_frame: FAIL (frame0 red=0, after full invalidate still red=1)
+
+===== A-2/R2/R3 letterbox + present + draw inside present =====
+[FAIL] ASSERT aspect_ratio_kept: FAIL
+[FAIL] ASSERT pointer_move_dirty_is_small: FAIL
+[FAIL] ASSERT two_small_rects_dirty_is_small: FAIL
+[FAIL] ASSERT bars_cleared_and_presented: FAIL (cleared=0, presented=0)
+[FAIL] ASSERT draw_stays_inside_present: FAIL
+
+===== A-2/R1/R3 with coarse removed (control for the above) =====
+[PASS] ASSERT aspect_ratio_kept: PASS
+[PASS] ASSERT pointer_move_dirty_is_small: PASS
+[FAIL] ASSERT two_small_rects_dirty_is_small: FAIL
+[PASS] ASSERT bars_cleared_and_presented: PASS (cleared=1, presented=1)
+[PASS] ASSERT draw_stays_inside_present: PASS
+
+===== R11 pointer move dirty by cursor size (coarse removed) =====
+[PASS]   ASSERT pointer_move_dirty_below_2000: PASS
+[PASS]   ASSERT pointer_move_dirty_below_2000: PASS
+[FAIL]   ASSERT pointer_move_dirty_below_2000: FAIL
+[FAIL]   ASSERT pointer_move_dirty_below_2000: FAIL
+[FAIL] ASSERT recomputed_equal_fit_meets_1e-9: FAIL (4/4 fail)
+
+===== R9 recomputed equal-fit error (>1e-9 hazard) =====
+[PASS]   ASSERT aspect_error_below_1e-9: PASS (bound=0.000e+00)
+[PASS]   ASSERT aspect_error_below_1e-9: PASS (bound=0.000e+00)
+[PASS]   ASSERT aspect_error_below_1e-9: PASS (bound=0.000e+00)
+
+===== R14 equal-fit single-thread + two-pass prototype =====
+
+===== R14 band-parallel frame time (1/2/4/8 threads) =====
+
+===== R14 band-parallel bit-identity vs single-thread =====
+[PASS] ASSERT band_parallel_is_bit_identical: PASS
+
+===== R12 single-Rect amplification vs distance =====
+[FAIL] ASSERT single_rect_meets_3x_for_far_updates: FAIL (the contract's own remedy text says 'multi-rect or banding')
+
+===== R10 bilinear is discriminable from nearest =====
+[PASS] ASSERT 2to3_discriminates_nearest_from_bilinear: PASS
+
+===== multimon cursor dirty is in surface space =====
+[FAIL] ASSERT multimon_cursor_dirty_is_in_surface_space: FAIL (dirty.left=0, expected ~1100)
+
+===== multimon mutant (coarse removed; must stay red) =====
+[FAIL] ASSERT multimon_cursor_dirty_is_in_surface_space: FAIL (dirty.left=300, expected ~1100)
+
+===== cursor hotspot ghost (coarse removed; must be red) =====
+[FAIL] ASSERT hotspot_offset_no_ghost: FAIL
+[FAIL] ASSERT cursor_inside_dirty: FAIL
+
+===== cursor hotspot on shipped build (coarse masks it) =====
+[PASS] ASSERT hotspot_offset_no_ghost: PASS
+[PASS] ASSERT cursor_inside_dirty: PASS
+
+===== summary =====
+[FAIL] lines = 16
+[PASS] lines = 14

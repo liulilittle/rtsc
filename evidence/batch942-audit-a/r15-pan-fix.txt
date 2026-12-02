@@ -1,0 +1,7 @@
+== R15 variant probe: expect=fix ==
+P1 product      vt=(0,0) 2560x2048
+P2 panned       vt=(-1280,-1024) 2560x2048
+P3 bottom-right viewport pixel -> source (1279,1023) far_corner_reachable=1
+P4 covers_viewport=1 (no bars introduced by pan)
+P5 pan_changes_origin=1
+R15_FIX PASS

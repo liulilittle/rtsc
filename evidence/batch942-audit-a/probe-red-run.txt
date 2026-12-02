@@ -1,0 +1,55 @@
+===== A-1 GDI front buffer is not a complete frame (P2/P3/P5) =====
+P1 select_null_ret=0000000000000000 select_err=0 selected_before=000000000085000F current_after_null=000000007F05216E delete_after_null=1 delete_err=0
+P2 coalesced3: f0_red=255,0,0 f1_green=40,40,40 f2_blue=0,0,255 p2_all_frames_visible=0
+P3 stale_repaint: before=255,0,0 after_f0=40,40,40 after_f1=0,255,0 p3_old_frame_survives_repaint=0
+P4 gdi_objects: before=14 after=14 delta=0 resizes=40
+P5 full_repaint: sampled=696 mismatched=9 mismatched_f0=9 p5_front_is_a_complete_frame=0
+P6 first_present: frame_a=255,0,0 frame_b=0,0,255 p6_present_is_visible_immediately=1
+VERDICT red=1 (p1=0 p2=1 p3=1 p4=0 p5=1 p6=0)
+EXIT=1
+
+===== A-2 letterbox bars never cleared nor presented (L2/L3) =====
+L1 pristine_bars: corner=0,0,0 image=255,0,0 ok=1
+L2 zoom_out: filled_corner=0,0,255 corner=0,0,255 edge=0,0,255 image=0,0,255 present=[25,25,75,75] bars_cleared=0 image_ok=1 present_covers_bar=0
+L3 zoom_in: present=[12,12,87,87] covers_viewport=0
+LETTERBOX_VERDICT red=1 (control=0 zoom_out=1 zoom_in=1)
+EXIT=1
+
+===== A-1 steady trigger + A-2b cursor outside present (P15/P18) =====
+P15 A_same_region_twice: px=255,0,0 ok=1
+P15 B_two_regions_alternating: red=255,0,0 green=0,255,0 ok=1
+P15 C_top_strip: before=255,0,0 after=40,40,40 strip_kept_frame=0
+P16 multimon: dirty=[0,0,2720,1080] painted_box=[901,102,908,117] pixels=58 dirty_covers_painted=1 offset=801
+P16 coarse_masked=1 (dirty covers the whole surface)
+P17 hotspot: dirty=[0,0,200,120] painted_box=[97,57,102,62] pixels=36 dirty_covers_painted=1 offset=(-3,-3)
+P17 coarse_masked=1
+P18 draw_inside_present: painted=58 outside_present=58 present=[10,10,15,15] first_outside=(61,62)
+VERDICT red=1 (P15=1 P16=0 P17=0 P18=1)
+EXIT=1
+
+===== A-3 D2D fallback paints an empty DIB (P14) =====
+P14 d2d_fallback: far_from_patch=0,0,0 patch=0,255,0
+P14 kept_last_frame=0
+EXIT=1
+
+===== A-7 pointer 1px marks the whole surface (R11) =====
+one_pixel_pointer_move_dirty=[0,0,1920,1080] area=2073600
+applied=1 surface_area=2073600
+present_rect=[0,0,1920,1080] area=2073600
+FULL_FRAME_RENDER_MS=0.156 (1920x1080, 100% of surface)
+ASSERT pointer_move_dirty_is_small: dirty_area=2073600 limit=2000 -> FAIL
+EXIT=1
+
+===== R15 zoom>1 has no pan path =====
+== R15 probe: zoom>1 pan availability (product code) ==
+hardware_concurrency=32
+P0 synthetic_panned_vt maps (1279,1023)->(1279,1023) probe_detects_pan=1
+P1 zoom2x src=1280x1024 viewport=1280x1024 -> vt=(0,0) size=2560x2048 scale=2.0000
+P1 origin_pinned_to_top_left=1 (panning needs a carried negative origin)
+P2 mousemove_consumed=0 relative_consumed=0 button_consumed=0 zoom_after=2.00 fit_after=0
+P3 bottom-right viewport pixel (1279,1023) maps to source (639,511); far_corner_reachable=0 visible_fraction=0.50x0.50
+P4 zoom_preset_max consumed=1 zoom=5.00 advertises_zoom_above_1x=1
+R15_VERDICT pan_available=0 zoom_above_1x_advertised=1 r15_satisfied=0
+R15 FAIL: zoom up to 500% is offered, but at 2x only the top-left 640x512 of a 1280x1024 source is reachable and no input path changes the view origin
+EXIT=1
+

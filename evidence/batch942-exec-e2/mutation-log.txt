@@ -1,0 +1,61 @@
+﻿BATCH942 E2 (view scaling & sampling) -- mutation log
+Date: 2026-12-02
+Build: vcvars64 + F:\rtsc\build\ui-main (Ninja Release), /W4 /WX
+
+M1 fit -> independent axis ratios (revert D1)
+  patch: scale_x=dst_w/src_w; scale_y=dst_h/src_h
+  filter: view_fit_preserves_aspect_ratio
+  FAIL test_view.cpp:1511 vt.scale_x == s (got 0.991667, want 0.945370)
+  FAIL test_view.cpp:1513 vt.scale_x == vt.scale_y
+  FAIL test_view.cpp:1514 fabs(scale_x - scale_y) < 1e-9
+  FAIL test_view.cpp:1516 vt.width == c.want_w (got 1904, want 1815)
+  FAIL test_view.cpp:1534 fabs(src_ratio - dst_ratio) < 1e-2
+  M1_EXIT=1  => RED (caught)
+
+M2 fit scale recomputed from lround sizes (the 1.95e-4..2.08e-4 error)
+  patch: after width/height, scale_x = width/src_w; scale_y = height/src_h
+  filter: view_fit_preserves_aspect_ratio
+  FAIL test_view.cpp:1511 vt.scale_x == s (got 0.945312, want 0.945370)
+  FAIL test_view.cpp:1513 vt.scale_x == vt.scale_y
+  FAIL test_view.cpp:1514 fabs(scale_x - scale_y) < 1e-9
+  M2_EXIT=1  => RED (caught)
+
+M3 enlargement back to legacy nearest
+  patch: ChooseResample returns kNearest
+  filter: resample_enlargement_is_bilinear
+  FAIL test_view.cpp:1613 ChannelOf(dst,1,1,0) == 128 (got 255)
+  FAIL test_view.cpp:1614 ChannelOf(dst,1,1,1) == 128 (got 0)
+  FAIL test_view.cpp:1615 ChannelOf(dst,1,1,2) == 128 (got 0)
+  FAIL test_view.cpp:1620 ... == BilinearRef(...) (got 255, want 128)
+  M3_EXIT=1  => RED (caught)
+
+M4 pan upper clamp removed (allows white bars past centre)
+  patch: max_x = dst_w-width; max_y = dst_h-height
+  filter: zoom_above_1_can_pan_to_far_corner
+  FAIL test_view.cpp:1653 centred.x == -640 (got -1280)
+  FAIL test_view.cpp:1654 centred.y == -512 (got -1024)
+  FAIL test_view.cpp:1658 rx < sw - 1
+  FAIL test_view.cpp:1685 near.x == 0 (got -1280)
+  FAIL test_view.cpp:1692 rx == 0 (got 640)
+  M4_EXIT=1  => RED (caught)
+
+M5 bilinear vertical weight forced to 0 (ignores Y blend)
+  patch: ty.w1 -> 0
+  filter: resample_enlargement_is_bilinear
+  FAIL test_view.cpp:1615 ChannelOf(dst,1,1,2) == 128 (got 0)
+  FAIL test_view.cpp:1620 ...
+  M5_EXIT=1  => RED (caught)
+
+M6 drag direction reversed
+  patch: pan_x -= dx; pan_y -= dy
+  filter: zoom_drag_and_wheel_pan_the_view
+  FAIL test_view.cpp:1753 zs.pan_x == -100 (got 0)
+  FAIL test_view.cpp:1754 zs.pan_y == -50 (got 0)
+  FAIL test_view.cpp:1760 zs.pan_x == 0 (got -500)
+  FAIL test_view.cpp:1766 zs.pan_x == -300 (got -200)
+  M6_EXIT=1  => RED (caught)
+
+All mutations reverted; final rebuild + full suite:
+  BUILD_EXIT=0
+  79 tests, 7889 checks, 0 failing tests, 0 failed checks
+  EXIT=0  (see green-full.txt)

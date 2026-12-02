@@ -1,0 +1,49 @@
+﻿===== audit B independent acceptance review: E2 (view/resample) =====
+captured_at=2026-12-02 01:56:32
+
+--- C0 (my own build, full ui-main Release) ---
+BUILD errors=0 warnings=0
+
+--- suites (my own run) ---
+rtsc_view_tests        EXIT=0  79 tests, 7889 checks, 0 failing
+rtsc_graphics_tests    EXIT=0  175 tests, 6544 checks, 0 failing
+rtsc_present_path_tests EXIT=0  5 tests, 22 checks, 0 failing
+rtsc_surface_tests     EXIT=0  20 tests, 945 checks, 0 failing
+(matches E2 report exactly)
+
+--- write domain ---
+E2 files dirty as claimed: view.cpp resample.cpp resample.h view.h test_view.cpp scaling-evidence.md
+tests/test_graphics.cpp IS dirty (+697/-7) but that is E3 scope (multi-rect dirty),
+E2 did not edit it - confirmed by mtime 01:43:47 and its content (dirty_regions tests).
+No out-of-domain edit attributable to E2.
+
+--- my own mutation test (rule 16) ---
+M-FIT: replaced fit min() with independent ratio_x/ratio_y -> RED
+  11 failing tests / 227 failed checks, includes the contract assertion
+  `view_fit_preserves_aspect_ratio`. -> assertion is discriminating, not fake.
+restored (mutation residue count = 0) and rebuilt -> GREEN 79/7889/0.
+
+--- contract §E items owned by E2 ---
+5  view_fit_preserves_aspect_ratio                 OK (and proven by M-FIT)
+6  resample_enlargement_is_bilinear                OK
+13 zoom_above_1_can_pan_to_far_corner              OK (view + graphics both)
+14 fit_downscale_uses_area_and_1to1_uses_exact     *** NAME MISSING ***
+   No test with that name exists anywhere. Function IS covered by
+   `view_choose_resample_covers_every_axis_combination` (test_view.cpp:646-677)
+   which asserts kExact for 1:1, kArea for any shrinking axis, kBilinear for growth.
+   VERDICT: functional coverage yes, contract traceability NO. Must rename/add.
+
+--- E2 question 1: keeping kNearest in the enum ---
+ChooseResample returns kNearest 0 times; resample.cpp has 0 kNearest branches.
+Keeping the enumerator is harmless (ABI/历史), product never selects it.
+A test explicitly asserts != kNearest (test_view.cpp:675). ACCEPTABLE.
+
+--- E2 question 3: zoom<=1 top-left anchor vs H1 centre formula ---
+view.cpp:143-150 clamps to [0, max(0,(dst-size)/2)] at zoom<=1, i.e. top-left.
+smartsizing_off_* (3 tests) all OK, so the retained contract is honoured.
+H1 only defines the zoom>1 pan range; the zoom<=1 branch is a deliberate
+compatibility choice, documented in the code comment at view.cpp:129-133.
+ACCEPTABLE, but the contract doc should state that zoom<=1 stays top-left.
+
+CONCLUSION E2: PASS with one traceability defect (item 14 name missing).
+No correctness defect found. R14 (perf) is E3 scope, not judged here.

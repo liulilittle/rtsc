@@ -1,0 +1,7 @@
+filter: rdpusb_client_io_control_overflow_close_failure_is_observable
+[ RUN  ] rdpusb_client_io_control_overflow_close_failure_is_observable
+  FAIL F:\rtsc\tests\test_rdpusb.cpp:2520  client.close_failure_count() == static_cast<unsigned>(1) (got 0, want 1)
+[ FAIL ] rdpusb_client_io_control_overflow_close_failure_is_observable
+
+1 tests, 7 checks, 1 failing tests, 1 failed checks
+crash dumps (if any): F:\rtsc\build\ui-main\crashes

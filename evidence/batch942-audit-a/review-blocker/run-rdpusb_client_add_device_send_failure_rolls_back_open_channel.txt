@@ -1,0 +1,5 @@
+filter: rdpusb_client_add_device_send_failure_rolls_back_open_channel
+[ RUN  ] rdpusb_client_add_device_send_failure_rolls_back_open_channel
+[  OK  ] rdpusb_client_add_device_send_failure_rolls_back_open_channel
+
+1 tests, 13 checks, 0 failing tests, 0 failed checks

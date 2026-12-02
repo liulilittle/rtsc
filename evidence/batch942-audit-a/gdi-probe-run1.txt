@@ -1,0 +1,5 @@
+P1 select_null_ret=0000000000000000 select_err=0 selected_before=000000000085000F delete_after_null=1 delete_err=0
+P2 coalesced3: (40,40)=255,0,0 (140,40)=40,40,40 (240,140)=0,0,255 (300,220)=40,40,40
+P3 after_unrelated_repaint: (40,40)=40,40,40 (140,40)=0,255,0 (300,220)=40,40,40
+P4 gdi_objects_before=14 after=14 delta=0 resizes=40
+PROBE_EXIT=0

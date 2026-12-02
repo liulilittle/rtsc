@@ -1,0 +1,7 @@
+== R15 variant probe: expect=mut ==
+P1 product      vt=(0,0) 2560x2048
+P2 panned       vt=(0,0) 2560x2048
+P3 bottom-right viewport pixel -> source (639,511) far_corner_reachable=0
+P4 covers_viewport=1 (no bars introduced by pan)
+P5 pan_changes_origin=0
+R15_MUT PASS (mutation rejected as required)

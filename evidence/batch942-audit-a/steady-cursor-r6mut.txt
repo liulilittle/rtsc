@@ -1,0 +1,8 @@
+P15 A_same_region_twice: px=255,0,0 ok=1
+P15 B_two_regions_alternating: red=255,0,0 green=0,255,0 ok=1
+P15 C_top_strip: before=255,0,0 after=40,40,40 strip_kept_frame=0
+P16 multimon: dirty=[800,0,912,119] painted_box=[901,102,908,117] pixels=58 dirty_covers_painted=1 offset=801
+P16 coarse_masked=0 (dirty covers the whole surface)
+P17 hotspot: dirty=[100,60,156,96] painted_box=[97,57,102,62] pixels=36 dirty_covers_painted=0 offset=(-3,-3)
+P17 coarse_masked=0
+VERDICT red=1 (P15=1 P16=0 P17=1)

@@ -1,0 +1,964 @@
+[ RUN  ] view_downscale_contract_literals_hand_computed
+[  OK  ] view_downscale_contract_literals_hand_computed
+[ RUN  ] view_downscale_2x2_to_1x1_averages_all_four
+[  OK  ] view_downscale_2x2_to_1x1_averages_all_four
+[ RUN  ] view_downscale_1px_stripes_average_to_half
+[  OK  ] view_downscale_1px_stripes_average_to_half
+[ RUN  ] view_downscale_checkerboard_averages_to_mid_grey
+[  OK  ] view_downscale_checkerboard_averages_to_mid_grey
+[ RUN  ] view_downscale_single_axis_also_rounds_half_up
+[  OK  ] view_downscale_single_axis_also_rounds_half_up
+[ RUN  ] view_upscale_never_invents_a_colour
+[  OK  ] view_upscale_never_invents_a_colour
+[ RUN  ] view_letterbox_1to1_does_not_read_outside_the_source
+[  OK  ] view_letterbox_1to1_does_not_read_outside_the_source
+[ RUN  ] view_downscale_ramp_matches_hand_computed_area
+[  OK  ] view_downscale_ramp_matches_hand_computed_area
+[ RUN  ] view_downscale_keeps_odd_single_pixel_line
+[  OK  ] view_downscale_keeps_odd_single_pixel_line
+[ RUN  ] view_downscale_alpha_uses_the_same_weights
+[  OK  ] view_downscale_alpha_uses_the_same_weights
+[ RUN  ] view_downscale_2d_fast_path_averages_alpha
+[  OK  ] view_downscale_2d_fast_path_averages_alpha
+[ RUN  ] view_downscale_1x2_to_1x1_tie_rounds_up
+[  OK  ] view_downscale_1x2_to_1x1_tie_rounds_up
+[ RUN  ] view_downscale_2x3_matches_reference
+[  OK  ] view_downscale_2x3_matches_reference
+[ RUN  ] view_downscale_semi_transparent_alpha_averages
+[  OK  ] view_downscale_semi_transparent_alpha_averages
+[ RUN  ] view_scale_zero_source_is_safe
+[  OK  ] view_scale_zero_source_is_safe
+[ RUN  ] view_downscale_exact_half_tie_rounds_up
+[  OK  ] view_downscale_exact_half_tie_rounds_up
+[ RUN  ] view_downscale_non_integer_08x_matches_reference
+[  OK  ] view_downscale_non_integer_08x_matches_reference
+[ RUN  ] view_upscale_non_integer_uses_e8_index_map
+[  OK  ] view_upscale_non_integer_uses_e8_index_map
+[ RUN  ] view_choose_resample_covers_every_axis_combination
+[  OK  ] view_choose_resample_covers_every_axis_combination
+[ RUN  ] view_integer_2x_equals_reference_nearest
+[  OK  ] view_integer_2x_equals_reference_nearest
+[ RUN  ] view_upscale_1x200_to_1x333_is_monotone
+[  OK  ] view_upscale_1x200_to_1x333_is_monotone
+[ RUN  ] view_upscale_1x1_replicates_the_pixel
+[  OK  ] view_upscale_1x1_replicates_the_pixel
+[ RUN  ] view_letterbox_1to1_is_bit_exact
+[  OK  ] view_letterbox_1to1_is_bit_exact
+[ RUN  ] view_integer_2x_is_exact_block_copy
+[  OK  ] view_integer_2x_is_exact_block_copy
+[ RUN  ] view_fit_stretches_both_axes_to_fill_viewport
+  FAIL F:\rtsc\tests\test_view.cpp:794  vt.height == 8 (got 4, want 8)
+  FAIL F:\rtsc\tests\test_view.cpp:796  vt.y == 0 (got 2, want 0)
+  FAIL F:\rtsc\tests\test_view.cpp:798  vt.scale_y == 2.0 (got 1.000000, want 2.000000)
+  FAIL F:\rtsc\tests\test_view.cpp:802  CountRed(dst) == 64 (got 32, want 64)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:804  IsRed(dst, x, y)
+[ FAIL ] view_fit_stretches_both_axes_to_fill_viewport
+[ RUN  ] view_fit_uses_independent_axis_ratios
+  FAIL F:\rtsc\tests\test_view.cpp:816  vt.width == 8 (got 4, want 8)
+  FAIL F:\rtsc\tests\test_view.cpp:818  vt.x == 0 (got 2, want 0)
+  FAIL F:\rtsc\tests\test_view.cpp:820  vt.scale_x == 2.0 (got 1.000000, want 2.000000)
+  FAIL F:\rtsc\tests\test_view.cpp:824  CountRed(dst) == 64 (got 32, want 64)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:826  IsRed(dst, x, y)
+[ FAIL ] view_fit_uses_independent_axis_ratios
+[ RUN  ] view_zoom_mode_centres_the_source
+[  OK  ] view_zoom_mode_centres_the_source
+[ RUN  ] view_fit_upscales_to_fill_the_viewport
+[  OK  ] view_fit_upscales_to_fill_the_viewport
+[ RUN  ] view_map_viewport_point_round_trips
+[  OK  ] view_map_viewport_point_round_trips
+[ RUN  ] view_map_viewport_point_clamps_to_the_source_image
+  FAIL F:\rtsc\tests\test_view.cpp:885  vt.height == 8 (got 4, want 8)
+[ FAIL ] view_map_viewport_point_clamps_to_the_source_image
+[ RUN  ] view_map_viewport_point_uses_render_phase_3_to_5
+[  OK  ] view_map_viewport_point_uses_render_phase_3_to_5
+[ RUN  ] view_map_viewport_point_uses_render_phase_100_to_4
+[  OK  ] view_map_viewport_point_uses_render_phase_100_to_4
+[ RUN  ] view_map_viewport_point_uses_render_phase_y_axis
+[  OK  ] view_map_viewport_point_uses_render_phase_y_axis
+[ RUN  ] view_wheel_event_coordinates_map_through_viewport
+[  OK  ] view_wheel_event_coordinates_map_through_viewport
+[ RUN  ] view_fit_fills_odd_sized_viewport_exactly
+  FAIL F:\rtsc\tests\test_view.cpp:988  vt.scale_y == 2.0 (got 1.125000, want 2.000000)
+  FAIL F:\rtsc\tests\test_view.cpp:990  vt.height == 8 (got 5, want 8)
+  FAIL F:\rtsc\tests\test_view.cpp:992  vt.y == 0 (got 1, want 0)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:996  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:998  CountRed(dst) == 9 * 8 (got 45, want 72)
+[ FAIL ] view_fit_fills_odd_sized_viewport_exactly
+[ RUN  ] view_clamp_zoom_bounds
+[  OK  ] view_clamp_zoom_bounds
+[ RUN  ] view_empty_viewport_is_safe
+[  OK  ] view_empty_viewport_is_safe
+[ RUN  ] zoom_wheel_in_and_out
+[  OK  ] zoom_wheel_in_and_out
+[ RUN  ] zoom_ctrl_wheel_is_fine
+[  OK  ] zoom_ctrl_wheel_is_fine
+[ RUN  ] zoom_wheel_clamps_at_max
+[  OK  ] zoom_wheel_clamps_at_max
+[ RUN  ] zoom_wheel_at_both_limits_is_consumed
+[  OK  ] zoom_wheel_at_both_limits_is_consumed
+[ RUN  ] zoom_wheel_zero_delta_is_ignored
+[  OK  ] zoom_wheel_zero_delta_is_ignored
+[ RUN  ] view_map_monitor_point_clamps_into_union
+[  OK  ] view_map_monitor_point_clamps_into_union
+[ RUN  ] zoom_menu_presets
+[  OK  ] zoom_menu_presets
+[ RUN  ] zoom_smart_sizing_command_toggles_fit
+[  OK  ] zoom_smart_sizing_command_toggles_fit
+[ RUN  ] zoom_presets_cover_the_full_mstsc_range
+[  OK  ] zoom_presets_cover_the_full_mstsc_range
+[ RUN  ] zoom_presets_map_through_compute_view_transform
+[  OK  ] zoom_presets_map_through_compute_view_transform
+[ RUN  ] zoom_menu_command_selects_each_preset
+[  OK  ] zoom_menu_command_selects_each_preset
+[ RUN  ] zoom_ctrl_digit_presets
+[  OK  ] zoom_ctrl_digit_presets
+[ RUN  ] zoom_ignores_non_view_events
+[  OK  ] zoom_ignores_non_view_events
+[ RUN  ] window_title_includes_endpoint_and_zoom
+[  OK  ] window_title_includes_endpoint_and_zoom
+[ RUN  ] zoom_menu_text_matches_the_window_title_zoom
+[  OK  ] zoom_menu_text_matches_the_window_title_zoom
+[ RUN  ] graphics_defaults_to_1to1
+[  OK  ] graphics_defaults_to_1to1
+[ RUN  ] graphics_render_to_scales_2x
+[  OK  ] graphics_render_to_scales_2x
+[ RUN  ] graphics_render_to_fit_fills_the_viewport
+  FAIL F:\rtsc\tests\test_view.cpp:1337  vt.width == 8 (got 4, want 8)
+  FAIL F:\rtsc\tests\test_view.cpp:1339  vt.x == 0 (got 2, want 0)
+  FAIL F:\rtsc\tests\test_view.cpp:1342  CountRed(dst) == 32 (got 16, want 32)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1344  IsRed(dst, x, y)
+[ FAIL ] graphics_render_to_fit_fills_the_viewport
+[ RUN  ] view_fit_stretch_is_separable_per_axis
+  FAIL F:\rtsc\tests\test_view.cpp:1365  vt.height == 8 (got 4, want 8)
+  FAIL F:\rtsc\tests\test_view.cpp:1367  vt.scale_y == 4.0 (got 2.000000, want 4.000000)
+  FAIL F:\rtsc\tests\test_view.cpp:1378  dr == sr (got 0, want 10)
+  FAIL F:\rtsc\tests\test_view.cpp:1379  dg == sg (got 0, want 20)
+  FAIL F:\rtsc\tests\test_view.cpp:1380  db == sb (got 0, want 80)
+  FAIL F:\rtsc\tests\test_view.cpp:1381  da == sa (got 0, want 255)
+  FAIL F:\rtsc\tests\test_view.cpp:1378  dr == sr (got 0, want 10)
+  FAIL F:\rtsc\tests\test_view.cpp:1379  dg == sg (got 0, want 20)
+  FAIL F:\rtsc\tests\test_view.cpp:1380  db == sb (got 0, want 80)
+  FAIL F:\rtsc\tests\test_view.cpp:1381  da == sa (got 0, want 255)
+  FAIL F:\rtsc\tests\test_view.cpp:1378  dr == sr (got 0, want 190)
+  FAIL F:\rtsc\tests\test_view.cpp:1379  dg == sg (got 0, want 140)
+  FAIL F:\rtsc\tests\test_view.cpp:1380  db == sb (got 0, want 80)
+  FAIL F:\rtsc\tests\test_view.cpp:1381  da == sa (got 0, want 255)
+  FAIL F:\rtsc\tests\test_view.cpp:1378  dr == sr (got 0, want 190)
+  FAIL F:\rtsc\tests\test_view.cpp:1379  dg == sg (got 0, want 140)
+  FAIL F:\rtsc\tests\test_view.cpp:1380  db == sb (got 0, want 80)
+  FAIL F:\rtsc\tests\test_view.cpp:1381  da == sa (got 0, want 255)
+  FAIL F:\rtsc\tests\test_view.cpp:1387  r == 130 (got 0, want 130)
+  FAIL F:\rtsc\tests\test_view.cpp:1388  g == 140 (got 0, want 140)
+[ FAIL ] view_fit_stretch_is_separable_per_axis
+[ RUN  ] view_fit_preserves_aspect_ratio
+  [aspect] 1080p maximized    1920x1080 -> 1815x1021 at (44,0) s=0.945370370
+  [aspect] 1440p maximized    2560x1440 -> 2455x1381 at (44,0) s=0.959027778
+  [aspect] 1920x1200          1920x1200 -> 1634x1021 at (135,0) s=0.850833333
+  [aspect] 1280x1024 windowed 1280x1024 -> 1276x1021 at (314,0) s=0.997070312
+[  OK  ] view_fit_preserves_aspect_ratio
+[ RUN  ] view_fit_does_not_use_independent_axis_ratios
+[  OK  ] view_fit_does_not_use_independent_axis_ratios
+[ RUN  ] resample_enlargement_is_bilinear
+  FAIL F:\rtsc\tests\test_view.cpp:1516  ChannelOf(dst, 1, 1, 0) == 128 (got 255, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1517  ChannelOf(dst, 1, 1, 1) == 128 (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1518  ChannelOf(dst, 1, 1, 2) == 128 (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 255, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 255, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 255, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1523  ChannelOf(dst, x, y, c) == BilinearRef(src, 3, 3, x, y, c) (got 0, want 128)
+  FAIL F:\rtsc\tests\test_view.cpp:1539  colours.size() > 4
+[ FAIL ] resample_enlargement_is_bilinear
+[ RUN  ] zoom_above_1_can_pan_to_far_corner
+[  OK  ] zoom_above_1_can_pan_to_far_corner
+[ RUN  ] view_fit_fills_the_real_machine_letterbox_geometry
+  FAIL F:\rtsc\tests\test_view.cpp:1631  vt.width == 1904 (got 1276, want 1904)
+  FAIL F:\rtsc\tests\test_view.cpp:1633  vt.x == 0 (got 314, want 0)
+  FAIL F:\rtsc\tests\test_view.cpp:1635  vt.scale_x == 1904.0 / 1280.0 (got 0.997070, want 1.487500)
+  FAIL F:\rtsc\tests\test_view.cpp:1646  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1646  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1646  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1646  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1646  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1646  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1648  CountRed(dst) == 1904 * 1021 (got 1302796, want 1943984)
+[ FAIL ] view_fit_fills_the_real_machine_letterbox_geometry
+[ RUN  ] graphics_render_to_fit_fills_the_real_machine_letterbox_geometry
+  FAIL F:\rtsc\tests\test_view.cpp:1664  vt.width == 1904 (got 1276, want 1904)
+  FAIL F:\rtsc\tests\test_view.cpp:1671  CountRed(dst) == 1904 * 1021 (got 1283656, want 1943984)
+  FAIL F:\rtsc\tests\test_view.cpp:1673  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1673  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1673  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1673  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1673  IsRed(dst, x, y)
+  FAIL F:\rtsc\tests\test_view.cpp:1673  IsRed(dst, x, y)
+[ FAIL ] graphics_render_to_fit_fills_the_real_machine_letterbox_geometry
+[ RUN  ] view_map_viewport_point_matches_render_phase_in_fit
+  FAIL F:\rtsc\tests\test_view.cpp:1690  vt.height == 8 (got 4, want 8)
+  FAIL F:\rtsc\tests\test_view.cpp:1703  r == static_cast<uint8_t>(rx) (got 0, want 3)
+  FAIL F:\rtsc\tests\test_view.cpp:1704  g == static_cast<uint8_t>(ry) (got 0, want 1)
+  FAIL F:\rtsc\tests\test_view.cpp:1703  r == static_cast<uint8_t>(rx) (got 0, want 3)
+  FAIL F:\rtsc\tests\test_view.cpp:1704  g == static_cast<uint8_t>(ry) (got 0, want 1)
+[ FAIL ] view_map_viewport_point_matches_render_phase_in_fit
+[ RUN  ] smartsizing_off_1to1_scale_contract
+  FAIL F:\rtsc\tests\test_view.cpp:1734  vt.x == 0 (got -560, want 0)
+  FAIL F:\rtsc\tests\test_view.cpp:1735  vt.y == 0 (got -240, want 0)
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1745  std::memcmp(src.data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+[ FAIL ] smartsizing_off_1to1_scale_contract
+[ RUN  ] smartsizing_off_1to1_pipeline_clips
+  FAIL F:\rtsc\tests\test_view.cpp:1772  std::memcmp(g.surface().data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+  FAIL F:\rtsc\tests\test_view.cpp:1772  std::memcmp(g.surface().data() + src_off, dst.data() + dst_off, static_cast<size_t>(dst.width()) * 4) == 0
+[ FAIL ] smartsizing_off_1to1_pipeline_clips
+[ RUN  ] smartsizing_off_resize_keeps_semantics
+[  OK  ] smartsizing_off_resize_keeps_semantics
+[ RUN  ] view_scale_1to1_is_bit_exact
+[  OK  ] view_scale_1to1_is_bit_exact
+[ RUN  ] view_scale_integer_2x_is_exact
+[  OK  ] view_scale_integer_2x_is_exact
+[ RUN  ] view_scale_non_integer_upscale_is_nearest
+[  OK  ] view_scale_non_integer_upscale_is_nearest
+[ RUN  ] view_scale_benchmark_budget
+  [bench] 1:1              1280x1024 -> 1280x1024     0.17 ms (budget  1.20)
+  [bench-calls] 1:1              calls=1000 want=1000
+  [bench] 1:1 letterbox    1280x1024 -> 1280x1200     0.11 ms (budget  1.10)
+  [bench-calls] 1:1 letterbox    calls=1000 want=1000
+  [bench] 2x               1920x1080 -> 3840x2160     2.90 ms (budget 30.00)
+  [bench-calls] 2x               calls=30 want=30
+  [bench] 0.8x             1920x1080 -> 1536x864     16.87 ms (budget 150.00)
+  [bench-calls] 0.8x             calls=10 want=10
+  [bench] 0.5x 4K          3840x2160 -> 1920x1080    10.23 ms (budget 115.00)
+  [bench-calls] 0.5x 4K          calls=10 want=10
+  [bench] 1.33x            1920x1080 -> 2560x1440     1.09 ms (budget 18.00)
+  [bench-calls] 1.33x            calls=60 want=60
+  [bench] 0.4x 4K          3840x2160 -> 1536x864     31.49 ms (budget 280.00)
+  [bench-calls] 0.4x 4K          calls=10 want=10
+  FAIL F:\rtsc\tests\test_view.cpp:2058  vt.width == c.dw (got 1276, want 1904)
+  [bench-retry] real 1.49x/0.997x retrying: 14.62 ms is over the 12.00 ms budget
+  [bench-retry] real 1.49x/0.997x retrying: 14.45 ms is over the 12.00 ms budget
+  [bench] real 1.49x/0.997x 1280x1024 -> 1904x1021    14.45 ms (budget 12.00)
+  [bench-calls] real 1.49x/0.997x calls=30 want=10
+  FAIL F:\rtsc\tests\test_view.cpp:2117  best < c.budget_ms
+[ FAIL ] view_scale_benchmark_budget
+[ RUN  ] view_area_single_tap_axis_matches_the_exact_reference
+[  OK  ] view_area_single_tap_axis_matches_the_exact_reference
+[ RUN  ] view_area_single_tap_axis_clipped_matches_the_full_render
+[  OK  ] view_area_single_tap_axis_clipped_matches_the_full_render
+[ RUN  ] view_area_round_half_up_at_the_boundary
+[  OK  ] view_area_round_half_up_at_the_boundary
+[ RUN  ] view_area_wide_accumulator_at_uint32_boundary
+[  OK  ] view_area_wide_accumulator_at_uint32_boundary
+[ RUN  ] view_area_single_tap_axis_handles_the_largest_surface
+[  OK  ] view_area_single_tap_axis_handles_the_largest_surface
+[ RUN  ] reconnect_schedule_backs_off_and_gives_up
+[  OK  ] reconnect_schedule_backs_off_and_gives_up
+
+76 tests, 7794 checks, 13 failing tests, 787 failed checks
+crash dumps (if any): F:\rtsc\build\ui-main\crashes

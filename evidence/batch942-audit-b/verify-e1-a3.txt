@@ -1,0 +1,23 @@
+﻿===== audit B independent verification of E1 A-3 =====
+captured_at=2026-12-02 01:49:17
+
+IMPORTANT probe-interface lesson: the A-3 probe only discriminates WITH the env var.
+Without RTSC_TEST_D2D_FAIL_AFTER the presenter never drops, the frame stays in the
+DXGI swap chain, GetPixel cannot see it (documented W5), and the probe reports 0.
+Reading 0 WITHOUT the env var is NOT a defect and NOT evidence the fix failed.
+
+--- my own build: product window_win32.cpp + variants/window_win32_d2d_probe_fail.cpp ---
+build note: the shipped variant misses D2dPresenter::Draw() (product has it at
+window_win32_d2d.cpp:335), so it does not link against current product. I injected
+`bool D2dPresenter::Draw() { return DrawFrame(); }` into a temp copy to rebuild.
+This is an evidence-chain defect in the stored variant, not in the A-3 fix.
+
+--- results (verify-a3-probe.exe) ---
+A) no env var:      far_from_patch=255,255,255 patch=255,255,255 kept_last_frame=0 EXIT=1
+   -> swap chain invisible to GetPixel (W5); probe cannot judge in this mode.
+B) FAIL_AFTER=2:    far_from_patch=255,0,0     patch=0,255,0     kept_last_frame=1 EXIT=0
+   -> presenter dropped, GDI DIB fallback shows the complete previous frame. A-3 fixed.
+
+CORRECTION to my own earlier alarm: I first ran d2d_fallback_probe_p1.exe without the
+env var and concluded "A-3 not fixed". That was my probe-interface error (same class of
+mistake as the GBK line-number incident). The fix is verified green with the env var.

@@ -1,0 +1,9 @@
+[ RUN  ] rgba_to_bgra_is_bit_identical_at_arbitrary_offsets_and_lengths
+[  OK  ] rgba_to_bgra_is_bit_identical_at_arbitrary_offsets_and_lengths
+[ RUN  ] present_conversion_meets_the_full_frame_budget
+  present conversion 1280x1024: scalar 1062.8 us, vectorised 164.5 us (ratio 0.15, limit 0.30)
+[  OK  ] present_conversion_meets_the_full_frame_budget
+[ RUN  ] win32_present_rect_clips_conversion_to_the_dirty_rows
+[  OK  ] win32_present_rect_clips_conversion_to_the_dirty_rows
+
+3 tests, 12 checks, 0 failing tests, 0 failed checks

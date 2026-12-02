@@ -1,0 +1,50 @@
+Batch 941 A fresh P-probe evidence (validation-only; no product source edits)
+Date: 2026-11-30
+
+COMMAND A:
+  evidence\batch941-audit-a\backoff_close_probe.exe
+  evidence\batch941-audit-a\backoff_close_probe_control.exe
+OUTPUT A:
+  closed_without_poll=0 closed_after_poll=1
+  closed_after_pumped_backoff=1
+  RED_EXIT=1 CONTROL_EXIT=0
+
+COMMAND B:
+  evidence\batch941-audit-a\static_channel_reconnect_probe.exe
+  evidence\batch941-audit-a\static_channel_reconnect_probe_control.exe
+OUTPUT B:
+  new_id=2004 delivered=0
+  new_id=2004 delivered=1
+  RED_EXIT=1 CONTROL_EXIT=0
+
+COMMAND C1:
+  evidence\batch941-audit-a\drdynvc_reliable_failure_probe.exe
+  evidence\batch941-audit-a\drdynvc_reliable_success_control.exe
+OUTPUT C1:
+  reported_success=1 wire_delta=0 pending=0
+  reported_success=1 accepted=1
+  RED_EXIT=1 CONTROL_EXIT=0
+
+COMMAND C2:
+  evidence\batch941-audit-a\rdpusb_announce_failure_probe.exe
+  evidence\batch941-audit-a\rdpusb_announce_success_control.exe
+OUTPUT C2:
+  reported_success=1 device_count=1 accepted_delta=0 pending_channels=1
+  reported_success=1 device_count=1 accepted=2
+  RED_EXIT=1 CONTROL_EXIT=0
+
+GROUP-B INDEPENDENT BASELINE/CONTROL:
+  python evidence\batch941-audit-b_probe.py
+  python evidence\batch941-audit-b_probe.py --mutation
+  [RED] A GUI close during reconnect backoff
+  [RED] B stale static-channel ids/handlers after reconnect
+  [RED] C USB announce send failure is discarded
+  [GREEN] A GUI close during reconnect backoff
+  [GREEN] B stale static-channel ids/handlers after reconnect
+  [GREEN] C USB announce send failure is discarded
+  BASELINE_EXIT=0 CONTROL_EXIT=0
+
+The four A-owned probes are executable C++ probes linked against the existing
+build artifacts; A is a Win32 message-queue probe, B is an independent
+ConnectionDriver fake-id map, C1 injects ReliableSendFn=false, and C2 injects
+ReliableSendFn=false behind fake USB enumerator/device objects.

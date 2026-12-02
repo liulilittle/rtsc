@@ -1,0 +1,6 @@
+filter: gdi_objects_do_not_grow_across_frames
+[ RUN  ] gdi_objects_do_not_grow_across_frames
+  gdi objects: before=15 after=15 frames=40
+[  OK  ] gdi_objects_do_not_grow_across_frames
+
+1 tests, 3 checks, 0 failing tests, 0 failed checks

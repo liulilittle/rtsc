@@ -1,0 +1,46 @@
+===== [A-1 P2/P3/P5] gdi_present_probe.exe EXIT=1 =====
+P1 select_null_ret=0000000000000000 select_err=0 selected_before=000000000085000F current_after_null=FFFFFFFFE80522FF delete_after_null=1 delete_err=0
+P2 coalesced3: f0_red=255,0,0 f1_green=40,40,40 f2_blue=0,0,255 p2_all_frames_visible=0
+P3 stale_repaint: before=255,0,0 after_f0=40,40,40 after_f1=0,255,0 p3_old_frame_survives_repaint=0
+P4 gdi_objects: before=14 after=14 delta=0 resizes=40
+P5 full_repaint: sampled=696 mismatched=9 mismatched_f0=9 p5_front_is_a_complete_frame=0
+P6 first_present: frame_a=255,0,0 frame_b=0,0,255 p6_present_is_visible_immediately=1
+VERDICT red=1 (p1=0 p2=1 p3=1 p4=0 p5=1 p6=0)
+===== [A-1 steady P15] steady_cursor_probe.exe EXIT=1 =====
+P15 A_same_region_twice: px=255,0,0 ok=1
+P15 B_two_regions_alternating: red=255,0,0 green=0,255,0 ok=1
+P15 C_top_strip: before=255,0,0 after=40,40,40 strip_kept_frame=0
+P16 multimon: dirty=[0,0,2720,1080] painted_box=[901,102,908,117] pixels=58 dirty_covers_painted=1 offset=801
+P16 coarse_masked=1 (dirty covers the whole surface)
+P17 hotspot: dirty=[0,0,200,120] painted_box=[97,57,102,62] pixels=36 dirty_covers_painted=1 offset=(-3,-3)
+P17 coarse_masked=1
+P18 draw_inside_present: painted=58 outside_present=58 present=[10,10,15,15] first_outside=(61,62)
+VERDICT red=1 (P15=1 P16=0 P17=0 P18=1)
+===== [A-2 letterbox] letterbox_probe.exe EXIT=1 =====
+L1 pristine_bars: corner=0,0,0 image=255,0,0 ok=1
+L2 zoom_out: filled_corner=0,0,255 corner=0,0,255 edge=0,0,255 image=0,0,255 present=[25,25,75,75] bars_cleared=0 image_ok=1 present_covers_bar=0
+L3 zoom_in: present=[12,12,87,87] covers_viewport=0
+LETTERBOX_VERDICT red=1 (control=0 zoom_out=1 zoom_in=1)
+===== [A-3 d2d fail] d2d_fallback_probe_fail.exe EXIT=1 =====
+P14 d2d_fallback: far_from_patch=0,0,0 patch=0,255,0
+P14 kept_last_frame=0
+===== [A-7 cursor] cursor_dirty_probe.exe EXIT=0 =====
+one_pixel_pointer_move_dirty=[0,0,1920,1080] area=2073600
+applied=1 surface_area=2073600
+present_rect=[0,0,1920,1080] area=2073600
+FULL_FRAME_RENDER_MS=0.167 (1920x1080, 100% of surface)
+===== [L-1 gdi sem] gdi_semantics_probe.exe EXIT=0 =====
+P9 select_null: before=FFFFFFFFA905243C ret=0000000000000000 err=0 after=FFFFFFFFA905243C deselected=0
+P10 delete_selected_dib: deleted=1 err=0
+P11 old_bits_after_delete: read_ok=1 first=0xAB write_ok=1
+P12 recreate_cycles=200 gdi_before=0 gdi_after=0 delta=0
+FINAL gdi=0 delta=0
+===== [N4/N5 nocoarse] steady_cursor_probe_nocoarse.exe EXIT=1 =====
+P15 A_same_region_twice: px=255,0,0 ok=1
+P15 B_two_regions_alternating: red=255,0,0 green=0,255,0 ok=1
+P15 C_top_strip: before=255,0,0 after=40,40,40 strip_kept_frame=0
+P16 multimon: dirty=[0,0,112,119] painted_box=[901,102,908,117] pixels=58 dirty_covers_painted=0 offset=801
+P16 coarse_masked=0 (dirty covers the whole surface)
+P17 hotspot: dirty=[100,60,156,96] painted_box=[97,57,102,62] pixels=36 dirty_covers_painted=0 offset=(-3,-3)
+P17 coarse_masked=0
+VERDICT red=1 (P15=1 P16=1 P17=1)

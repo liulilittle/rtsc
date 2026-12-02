@@ -1,0 +1,49 @@
+﻿
+===== IMPORTANT: pre-existing dirty files (batch941 work, NOT batch942 execution) =====
+captured_at=2026-12-01 23:55:32
+These files are already modified vs HEAD BEFORE batch942 E1-E4 starts.
+A write-domain audit MUST use these hashes as baseline, NOT HEAD,
+otherwise batch941 changes get misread as batch942 out-of-domain edits.
+
+path | sha256(working tree) | sha256(HEAD) | dirty-vs-HEAD
+tests/test_ui.cpp | F0935D3E115EDB0A | 1192625E1097B65A | DIRTY
+tools/rtsc_gui/main.cpp | 2F177AEDBA351541 | 95FFDDEC62CB3792 | DIRTY
+src/ui/window_win32.cpp | 3907E388FB5857A9 | B4F0C7D39005B994 | DIRTY
+src/ui/window_win32_d2d.cpp | 62AFFF2A8F8F4316 | 1C87A210FED2E639 | DIRTY
+src/ui/window_win32_d2d.h | B8783D2D999E4E93 | B2A3CBA768FD074F | DIRTY
+tests/test_d2d_render_path.cpp | 4290AA39ED19808E | AF0C72AAF3EA48D3 | DIRTY
+src/client/view.cpp | 7E260D624FAC221D | 2CD95737BB5944D4 | DIRTY
+src/client/resample.cpp | 3B9D54EA0A9C5AF8 | BB8AC6037D966B12 | DIRTY
+src/client/resample.h | B868D4149F275679 | 4F295F883D372AFE | DIRTY
+include/rtsc/client/view.h | F06FE11B98DCF993 | 114C8CE5D2C06EB5 | DIRTY
+tests/test_view.cpp | 6C1A69196A6C2DDE | 6A3739658C38DEDA | DIRTY
+docs/spec/scaling-evidence.md | 132C549D0F7D1A99 | 195FB2F178905FEB | DIRTY
+src/client/graphics.cpp | 884331D24ADB616C | 45D0425938983586 | DIRTY
+include/rtsc/client/graphics.h | 5289C853120C3E62 | DCB1BC7E520B4BC4 | DIRTY
+tests/test_graphics.cpp | 1BF9B426FFA7D8F1 | BA15BCFADB5D0FCA | DIRTY
+tests/test_present_path.cpp | 2FCAE4C8B00D6763 | 5D4E6F88B6A48207 | DIRTY
+tests/test_gui_debug.cpp | MISSING | - | -
+
+===== CORRECTED dirty-vs-HEAD (using git diff --quiet, reliable) =====
+captured_at=2026-12-01 23:56:23
+NOTE: the sha256 table above is INVALID for dirty detection (temp-file line-ending
+      conversion made every file look DIRTY). Use this table instead.
+
+path | dirty_vs_HEAD(1=dirty 0=clean) | git_status_letter | mtime
+src/ui/window_win32.cpp | 0 | clean | 11-29 20:06:12
+src/ui/window_win32_d2d.cpp | 0 | clean | 11-22 16:46:01
+src/ui/window_win32_d2d.h | 0 | clean | 11-22 16:46:01
+tests/test_ui.cpp | 1 | M | 11-30 12:41:44
+tests/test_d2d_render_path.cpp | 0 | clean | 11-22 21:24:59
+src/client/view.cpp | 0 | clean | 11-29 04:38:11
+src/client/resample.cpp | 0 | clean | 11-22 17:44:51
+src/client/resample.h | 0 | clean | 11-22 01:21:47
+include/rtsc/client/view.h | 0 | clean | 11-28 17:30:10
+tests/test_view.cpp | 0 | clean | 11-29 04:32:30
+docs/spec/scaling-evidence.md | 0 | clean | 11-22 01:21:47
+src/client/graphics.cpp | 0 | clean | 11-28 22:26:54
+include/rtsc/client/graphics.h | 0 | clean | 11-27 06:55:59
+tests/test_graphics.cpp | 0 | clean | 11-28 22:30:31
+tests/test_present_path.cpp | 0 | clean | 11-22 15:03:50
+tools/rtsc_gui/main.cpp | 1 | M | 11-30 11:43:36
+tests/test_gui_debug.cpp | 0 | clean | MISSING

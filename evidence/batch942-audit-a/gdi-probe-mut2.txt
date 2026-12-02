@@ -1,0 +1,7 @@
+P1 select_null_ret=0000000000000000 select_err=0 selected_before=000000000085000F current_after_null=FFFFFFFFAC052722 delete_after_null=1 delete_err=0
+P2 FAIL: presented background is not on screen (front buffer is not the presented frame)
+P3 FAIL: presented background is not on screen (front buffer is not the presented frame)
+P4 gdi_objects: before=14 after=14 delta=0 resizes=40
+P5 FAIL: presented background is not on screen (front buffer is not the presented frame)
+P6 first_present: frame_a=0,0,0 frame_b=255,0,0 p6_present_is_visible_immediately=0
+VERDICT red=1 (p1=0 p2=1 p3=1 p4=0 p5=1 p6=1)

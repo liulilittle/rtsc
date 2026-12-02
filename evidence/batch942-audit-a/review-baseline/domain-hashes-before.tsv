@@ -1,0 +1,17 @@
+﻿E1	src\ui\window_win32.cpp	3907E388FB5857A9	2026-11-29 20:06:12
+E1	src\ui\window_win32_d2d.cpp	62AFFF2A8F8F4316	2026-11-22 16:46:01
+E1	src\ui\window_win32_d2d.h	B8783D2D999E4E93	2026-11-22 16:46:01
+E1	tests\test_ui.cpp	F0935D3E115EDB0A	2026-11-30 12:41:44
+E1	tests\test_d2d_render_path.cpp	4290AA39ED19808E	2026-11-22 21:24:59
+E2	src\client\view.cpp	7E260D624FAC221D	2026-11-29 04:38:11
+E2	src\client\resample.cpp	3B9D54EA0A9C5AF8	2026-11-22 17:44:51
+E2	src\client\resample.h	B868D4149F275679	2026-11-22 01:21:47
+E2	include\rtsc\client\view.h	F06FE11B98DCF993	2026-11-28 17:30:10
+E2	tests\test_view.cpp	6C1A69196A6C2DDE	2026-11-29 04:32:30
+E2	docs\spec\scaling-evidence.md	132C549D0F7D1A99	2026-11-22 01:21:47
+E3	src\client\graphics.cpp	884331D24ADB616C	2026-11-28 22:26:54
+E3	include\rtsc\client\graphics.h	5289C853120C3E62	2026-11-27 06:55:59
+E3	tests\test_graphics.cpp	1BF9B426FFA7D8F1	2026-11-28 22:30:31
+E3	tests\test_present_path.cpp	2FCAE4C8B00D6763	2026-11-22 15:03:50
+E4	tools\rtsc_gui\main.cpp	2F177AEDBA351541	2026-11-30 11:43:36
+E4	tests\test_gui_debug.cpp	MISSING	-

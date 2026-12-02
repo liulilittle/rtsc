@@ -1,0 +1,2 @@
+﻿x-clip checks=5896275 bad=0
+y-clip checks=6241312 bad=0

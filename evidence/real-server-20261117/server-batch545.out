@@ -1,0 +1,8 @@
+rtsc_server_host 0.1.0 starting
+port=3411 enhanced=true credssp=6 account=rtsc@NTDEV desktop=1280x1024 source=test-pattern clipboard=enabled audio=off input=off input_max_sessions=1
+credentials: enforced (account rtsc@NTDEV from the Client Info PDU)
+listening on 0.0.0.0:3411
+sessions: live=1 total=1
+sessions: live=0 total=1
+run window elapsed; stopping
+server_input: malformed_pdu=0 unknown_event=0 release_failure=0 lease_denied=0

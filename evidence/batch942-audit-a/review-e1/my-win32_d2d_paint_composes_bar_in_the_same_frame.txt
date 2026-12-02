@@ -1,0 +1,5 @@
+filter: win32_d2d_paint_composes_bar_in_the_same_frame
+[ RUN  ] win32_d2d_paint_composes_bar_in_the_same_frame
+[  OK  ] win32_d2d_paint_composes_bar_in_the_same_frame
+
+1 tests, 4 checks, 0 failing tests, 0 failed checks

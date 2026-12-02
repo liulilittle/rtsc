@@ -1,0 +1,6 @@
+cross-matrix (binary x expectation -> exit code)
+  fix_binary + expect=fix -> 0  (want 0, gate green)
+  fix_binary + expect=mut -> 1  (want 1, proves probe sees pan)
+  mut_binary + expect=mut -> 0  (want 0, gate green)
+  mut_binary + expect=fix -> 1  (want 1, proves probe sees no-pan)
+DISCRIMINATING=1 (1 = not tautological)

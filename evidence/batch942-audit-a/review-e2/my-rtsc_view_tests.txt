@@ -1,0 +1,180 @@
+[ RUN  ] view_downscale_contract_literals_hand_computed
+[  OK  ] view_downscale_contract_literals_hand_computed
+[ RUN  ] view_downscale_2x2_to_1x1_averages_all_four
+[  OK  ] view_downscale_2x2_to_1x1_averages_all_four
+[ RUN  ] view_downscale_1px_stripes_average_to_half
+[  OK  ] view_downscale_1px_stripes_average_to_half
+[ RUN  ] view_downscale_checkerboard_averages_to_mid_grey
+[  OK  ] view_downscale_checkerboard_averages_to_mid_grey
+[ RUN  ] view_downscale_single_axis_also_rounds_half_up
+[  OK  ] view_downscale_single_axis_also_rounds_half_up
+[ RUN  ] view_upscale_blends_toward_the_bilinear_reference
+[  OK  ] view_upscale_blends_toward_the_bilinear_reference
+[ RUN  ] view_letterbox_1to1_does_not_read_outside_the_source
+[  OK  ] view_letterbox_1to1_does_not_read_outside_the_source
+[ RUN  ] view_downscale_ramp_matches_hand_computed_area
+[  OK  ] view_downscale_ramp_matches_hand_computed_area
+[ RUN  ] view_downscale_keeps_odd_single_pixel_line
+[  OK  ] view_downscale_keeps_odd_single_pixel_line
+[ RUN  ] view_downscale_alpha_uses_the_same_weights
+[  OK  ] view_downscale_alpha_uses_the_same_weights
+[ RUN  ] view_downscale_2d_fast_path_averages_alpha
+[  OK  ] view_downscale_2d_fast_path_averages_alpha
+[ RUN  ] view_downscale_1x2_to_1x1_tie_rounds_up
+[  OK  ] view_downscale_1x2_to_1x1_tie_rounds_up
+[ RUN  ] view_downscale_2x3_matches_reference
+[  OK  ] view_downscale_2x3_matches_reference
+[ RUN  ] view_downscale_semi_transparent_alpha_averages
+[  OK  ] view_downscale_semi_transparent_alpha_averages
+[ RUN  ] view_scale_zero_source_is_safe
+[  OK  ] view_scale_zero_source_is_safe
+[ RUN  ] view_downscale_exact_half_tie_rounds_up
+[  OK  ] view_downscale_exact_half_tie_rounds_up
+[ RUN  ] view_downscale_non_integer_08x_matches_reference
+[  OK  ] view_downscale_non_integer_08x_matches_reference
+[ RUN  ] view_upscale_non_integer_matches_bilinear_reference
+[  OK  ] view_upscale_non_integer_matches_bilinear_reference
+[ RUN  ] view_choose_resample_covers_every_axis_combination
+[  OK  ] view_choose_resample_covers_every_axis_combination
+[ RUN  ] view_integer_2x_matches_the_bilinear_reference
+[  OK  ] view_integer_2x_matches_the_bilinear_reference
+[ RUN  ] view_upscale_1x200_to_1x333_is_monotone
+[  OK  ] view_upscale_1x200_to_1x333_is_monotone
+[ RUN  ] view_upscale_1x1_replicates_the_pixel
+[  OK  ] view_upscale_1x1_replicates_the_pixel
+[ RUN  ] view_letterbox_1to1_is_bit_exact
+[  OK  ] view_letterbox_1to1_is_bit_exact
+[ RUN  ] view_zoom_2x_interpolates_like_bilinear
+[  OK  ] view_zoom_2x_interpolates_like_bilinear
+[ RUN  ] view_fit_letterboxes_and_preserves_the_source_ratio
+[  OK  ] view_fit_letterboxes_and_preserves_the_source_ratio
+[ RUN  ] view_fit_letterboxes_a_tall_source_horizontally
+[  OK  ] view_fit_letterboxes_a_tall_source_horizontally
+[ RUN  ] view_fit_upscales_with_one_ratio_when_the_aspect_matches
+[  OK  ] view_fit_upscales_with_one_ratio_when_the_aspect_matches
+[ RUN  ] view_zoom_mode_centres_the_source
+[  OK  ] view_zoom_mode_centres_the_source
+[ RUN  ] view_fit_upscales_to_fill_the_viewport
+[  OK  ] view_fit_upscales_to_fill_the_viewport
+[ RUN  ] view_map_viewport_point_round_trips
+[  OK  ] view_map_viewport_point_round_trips
+[ RUN  ] view_map_viewport_point_clamps_to_the_source_image
+[  OK  ] view_map_viewport_point_clamps_to_the_source_image
+[ RUN  ] view_map_viewport_point_uses_render_phase_3_to_5
+[  OK  ] view_map_viewport_point_uses_render_phase_3_to_5
+[ RUN  ] view_map_viewport_point_uses_render_phase_100_to_4
+[  OK  ] view_map_viewport_point_uses_render_phase_100_to_4
+[ RUN  ] view_map_viewport_point_uses_render_phase_y_axis
+[  OK  ] view_map_viewport_point_uses_render_phase_y_axis
+[ RUN  ] view_wheel_event_coordinates_map_through_viewport
+[  OK  ] view_wheel_event_coordinates_map_through_viewport
+[ RUN  ] view_fit_letterboxes_an_odd_sized_viewport
+[  OK  ] view_fit_letterboxes_an_odd_sized_viewport
+[ RUN  ] view_clamp_zoom_bounds
+[  OK  ] view_clamp_zoom_bounds
+[ RUN  ] view_empty_viewport_is_safe
+[  OK  ] view_empty_viewport_is_safe
+[ RUN  ] zoom_wheel_in_and_out
+[  OK  ] zoom_wheel_in_and_out
+[ RUN  ] zoom_ctrl_wheel_is_fine
+[  OK  ] zoom_ctrl_wheel_is_fine
+[ RUN  ] zoom_wheel_clamps_at_max
+[  OK  ] zoom_wheel_clamps_at_max
+[ RUN  ] zoom_wheel_at_both_limits_is_consumed
+[  OK  ] zoom_wheel_at_both_limits_is_consumed
+[ RUN  ] zoom_wheel_zero_delta_is_ignored
+[  OK  ] zoom_wheel_zero_delta_is_ignored
+[ RUN  ] view_map_monitor_point_clamps_into_union
+[  OK  ] view_map_monitor_point_clamps_into_union
+[ RUN  ] zoom_menu_presets
+[  OK  ] zoom_menu_presets
+[ RUN  ] zoom_smart_sizing_command_toggles_fit
+[  OK  ] zoom_smart_sizing_command_toggles_fit
+[ RUN  ] zoom_presets_cover_the_full_mstsc_range
+[  OK  ] zoom_presets_cover_the_full_mstsc_range
+[ RUN  ] zoom_presets_map_through_compute_view_transform
+[  OK  ] zoom_presets_map_through_compute_view_transform
+[ RUN  ] zoom_menu_command_selects_each_preset
+[  OK  ] zoom_menu_command_selects_each_preset
+[ RUN  ] zoom_ctrl_digit_presets
+[  OK  ] zoom_ctrl_digit_presets
+[ RUN  ] zoom_ignores_non_view_events
+[  OK  ] zoom_ignores_non_view_events
+[ RUN  ] window_title_includes_endpoint_and_zoom
+[  OK  ] window_title_includes_endpoint_and_zoom
+[ RUN  ] zoom_menu_text_matches_the_window_title_zoom
+[  OK  ] zoom_menu_text_matches_the_window_title_zoom
+[ RUN  ] graphics_defaults_to_1to1
+[  OK  ] graphics_defaults_to_1to1
+[ RUN  ] graphics_render_to_scales_2x
+[  OK  ] graphics_render_to_scales_2x
+[ RUN  ] graphics_render_to_fit_letterboxes_the_viewport
+[  OK  ] graphics_render_to_fit_letterboxes_the_viewport
+[ RUN  ] view_fit_is_separable_but_one_ratio
+[  OK  ] view_fit_is_separable_but_one_ratio
+[ RUN  ] view_fit_preserves_aspect_ratio
+  [aspect] 1080p maximized    1920x1080 -> 1815x1021 at (44,0) s=0.945370370
+  [aspect] 1440p maximized    2560x1440 -> 2455x1381 at (44,0) s=0.959027778
+  [aspect] 1920x1200          1920x1200 -> 1634x1021 at (135,0) s=0.850833333
+  [aspect] 1280x1024 windowed 1280x1024 -> 1276x1021 at (314,0) s=0.997070312
+[  OK  ] view_fit_preserves_aspect_ratio
+[ RUN  ] view_fit_does_not_use_independent_axis_ratios
+[  OK  ] view_fit_does_not_use_independent_axis_ratios
+[ RUN  ] resample_enlargement_is_bilinear
+[  OK  ] resample_enlargement_is_bilinear
+[ RUN  ] zoom_above_1_can_pan_to_far_corner
+[  OK  ] zoom_above_1_can_pan_to_far_corner
+[ RUN  ] zoom_drag_and_wheel_pan_the_view
+[  OK  ] zoom_drag_and_wheel_pan_the_view
+[ RUN  ] zoom_wheel_at_max_pans_instead_of_scrolling
+[  OK  ] zoom_wheel_at_max_pans_instead_of_scrolling
+[ RUN  ] view_fit_fills_the_real_machine_letterbox_geometry
+[  OK  ] view_fit_fills_the_real_machine_letterbox_geometry
+[ RUN  ] graphics_render_to_fit_fills_the_real_machine_letterbox_geometry
+[  OK  ] graphics_render_to_fit_fills_the_real_machine_letterbox_geometry
+[ RUN  ] view_map_viewport_point_matches_render_phase_in_fit
+[  OK  ] view_map_viewport_point_matches_render_phase_in_fit
+[ RUN  ] smartsizing_off_1to1_scale_contract
+[  OK  ] smartsizing_off_1to1_scale_contract
+[ RUN  ] smartsizing_off_1to1_pipeline_clips
+[  OK  ] smartsizing_off_1to1_pipeline_clips
+[ RUN  ] smartsizing_off_resize_keeps_semantics
+[  OK  ] smartsizing_off_resize_keeps_semantics
+[ RUN  ] view_scale_1to1_is_bit_exact
+[  OK  ] view_scale_1to1_is_bit_exact
+[ RUN  ] view_scale_integer_2x_is_bilinear
+[  OK  ] view_scale_integer_2x_is_bilinear
+[ RUN  ] view_scale_non_integer_upscale_is_bilinear
+[  OK  ] view_scale_non_integer_upscale_is_bilinear
+[ RUN  ] view_scale_benchmark_budget
+  [bench] 1:1              1280x1024 -> 1280x1024     0.16 ms (budget  1.20)
+  [bench-calls] 1:1              calls=1000 want=1000
+  [bench] 1:1 letterbox    1280x1024 -> 1280x1200     0.18 ms (budget  1.10)
+  [bench-calls] 1:1 letterbox    calls=1000 want=1000
+  [bench] 2x bilinear      1920x1080 -> 3840x2160    65.31 ms (budget 90.00)
+  [bench-calls] 2x bilinear      calls=30 want=30
+  [bench] 0.8x             1920x1080 -> 1536x864     40.44 ms (budget 150.00)
+  [bench-calls] 0.8x             calls=10 want=10
+  [bench] 0.5x 4K          3840x2160 -> 1920x1080    23.34 ms (budget 115.00)
+  [bench-calls] 0.5x 4K          calls=10 want=10
+  [bench] 1.33x bilinear   1920x1080 -> 2560x1440    46.73 ms (budget 60.00)
+  [bench-calls] 1.33x bilinear   calls=60 want=60
+  [bench] 0.4x 4K          3840x2160 -> 1536x864     58.86 ms (budget 280.00)
+  [bench-calls] 0.4x 4K          calls=10 want=10
+  [bench] real equal-fit 0.997x 1280x1024 -> 1904x1021    33.79 ms (budget 60.00)
+  [bench-calls] real equal-fit 0.997x calls=10 want=10
+[  OK  ] view_scale_benchmark_budget
+[ RUN  ] view_area_single_tap_axis_matches_the_exact_reference
+[  OK  ] view_area_single_tap_axis_matches_the_exact_reference
+[ RUN  ] view_area_single_tap_axis_clipped_matches_the_full_render
+[  OK  ] view_area_single_tap_axis_clipped_matches_the_full_render
+[ RUN  ] view_area_round_half_up_at_the_boundary
+[  OK  ] view_area_round_half_up_at_the_boundary
+[ RUN  ] view_area_wide_accumulator_at_uint32_boundary
+[  OK  ] view_area_wide_accumulator_at_uint32_boundary
+[ RUN  ] view_area_single_tap_axis_handles_the_largest_surface
+[  OK  ] view_area_single_tap_axis_handles_the_largest_surface
+[ RUN  ] reconnect_schedule_backs_off_and_gives_up
+[  OK  ] reconnect_schedule_backs_off_and_gives_up
+
+79 tests, 7889 checks, 0 failing tests, 0 failed checks

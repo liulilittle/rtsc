@@ -1,0 +1,25 @@
+﻿===== U4 executable evidence (audit B, independent rerun) =====
+command shape: rtsc_gui <host> <port> <domain> <user> <password> [width height backend zoom fit] --save-rdp <path>
+NOTE: user/password are required to bypass the modal connection dialog at main.cpp:1484-1501; without them the process blocks (this is why AI-1 saw a 25s timeout).
+
+--- u4-default.rdp ---
+screen mode id:i:1
+desktopwidth:i:1280
+desktopheight:i:1024
+smart sizing:i:1
+
+--- u4-fit0.rdp ---
+screen mode id:i:1
+desktopwidth:i:1280
+desktopheight:i:1024
+smart sizing:i:0
+
+--- u4-zoom2.rdp ---
+screen mode id:i:1
+desktopwidth:i:1280
+desktopheight:i:1024
+smart sizing:i:0
+
+usage claim (main.cpp:239): "zoom: 1.0 = 1:1 (the default)"
+default fit_arg (main.cpp:1631-1633): no .rdp -> fit_arg = true
+VERDICT: usage text contradicts the executed default (smart sizing:i:1). U4 survives as a documented-vs-behaviour mismatch.

@@ -1,0 +1,5 @@
+P9 select_null: before=00000000400522AB ret=0000000000000000 err=0 after=00000000400522AB deselected=0
+P10 delete_selected_dib: deleted=1 err=0
+P11 old_bits_after_delete: read_ok=1 first=0xAB write_ok=1
+P12 recreate_cycles=200 gdi_before=0 gdi_after=0 delta=0
+FINAL gdi=0 delta=0

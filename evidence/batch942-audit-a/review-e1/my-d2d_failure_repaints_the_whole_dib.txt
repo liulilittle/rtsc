@@ -1,0 +1,5 @@
+filter: d2d_failure_repaints_the_whole_dib
+[ RUN  ] win32_d2d_failure_repaints_the_whole_dib
+[  OK  ] win32_d2d_failure_repaints_the_whole_dib
+
+1 tests, 11 checks, 0 failing tests, 0 failed checks

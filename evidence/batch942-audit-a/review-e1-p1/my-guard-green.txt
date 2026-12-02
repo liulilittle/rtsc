@@ -1,0 +1,5 @@
+filter: win32_double_buffer_recreate_carries_the_frame
+[ RUN  ] win32_double_buffer_recreate_carries_the_frame
+[  OK  ] win32_double_buffer_recreate_carries_the_frame
+
+1 tests, 18 checks, 0 failing tests, 0 failed checks

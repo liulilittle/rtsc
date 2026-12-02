@@ -1,0 +1,224 @@
+﻿ M .opencode/discover.md
+ M .opencode/memory.md
+ M .opencode/plan.md
+ M .opencode/process.md
+ M captures/rtsc_finalization_seq_20261025.txt
+ M evidence/capabilities/redlit_walk.out.txt
+ M evidence/exec/b0-acceptance-19.3.1.txt
+ M evidence/exec/b0-s24b-probe-raw.txt
+ M evidence/exec/b0-win-build.txt
+ M evidence/exec/b0-win-tls-tests.txt
+ M evidence/exec/batch1-a-audit-citations.txt
+ M evidence/exec/batch1-a-audit-doc-consistency.txt
+ M evidence/exec/batch1-a-audit-short-nonce.txt
+ M evidence/exec/batch1-a-audit-static-check.txt
+ M evidence/gateway-factory-probe.txt
+ M evidence/gateway-indep-verify.txt
+ M evidence/gateway-probe-defects.txt
+ M evidence/gateway-probe-phase1-green.txt
+ M evidence/gateway-probe-rerun.txt
+ M evidence/gateway-probe-runtime.txt
+ M evidence/gateway-stage2-probe.txt
+ M evidence/gateway-stage2-verify.txt
+ M evidence/gateway-tlsadapt-probe.txt
+ M evidence/input-inject-mapping-harness.txt
+ M evidence/input-inject-mapping-probe.txt
+ M evidence/input-wheel-probe.txt
+ M evidence/input-wheel-range-probe.txt
+ M evidence/input-wheel-signed-probe.txt
+ M evidence/input-wheel-unit-probe.txt
+ D evidence/interaction-batch/surface-dump.view.bmp
+ M evidence/mstsc/server-3390-final-run.err
+ M evidence/mstsc/server-final.out
+ D evidence/mstsc/server-fix.out
+ M evidence/mstsc/server-fix10.err
+ D evidence/mstsc/server-fix10.out
+ M evidence/mstsc/server-fix2.err
+ M evidence/mstsc/server-fix2.out
+ D evidence/mstsc/server-fix3.out
+ D evidence/mstsc/server-fix4.out
+ D evidence/mstsc/server-fix5.out
+ D evidence/mstsc/server-fix6.out
+ M evidence/mstsc/server-fix7.err
+ D evidence/mstsc/server-fix7.out
+ M evidence/mstsc/server-fix8.err
+ D evidence/mstsc/server-fix8.out
+ M evidence/mstsc/server-fix9.err
+ D evidence/mstsc/server-fix9.out
+ M evidence/mstscax/exports.txt
+ M evidence/mstscax/headers.txt
+ M evidence/mstscax/imports.txt
+ M evidence/real-server-20261105/connect-rdp-run.txt
+ M evidence/real-server-20261105/connect-run.txt
+ M evidence/real-server-20261105/connect-strict-tls-run.txt
+ M evidence/real-server-20261105/connect-tls-version.txt
+ M evidence/real-server-20261105/gui-input-probe.txt
+ M evidence/real-server-20261105/gui-run.txt
+ M evidence/round793-wheel-anchor-table.txt
+ M evidence/s10/probe_s10.out.txt
+ M evidence/s10/probe_s10b.out.txt
+ M evidence/s10/probe_s10c.out.txt
+ M evidence/s10/probe_s10d.out.txt
+ M evidence/s10/probe_s10e.out.txt
+ M evidence/schannel-probe.txt
+ M evidence/schannel-spki-probe.txt
+ M evidence/tls-hostmatch-probe-GREEN.txt
+ M evidence/tls-hostmatch-probe-build.bat
+ M evidence/tls-hostmatch-probe.txt
+ M evidence/tls/loopback_schannel.out.txt
+ M evidence/tls/probe24.out.txt
+ M evidence/tls/probe24.rerun-consult-b.txt
+ M evidence/tls/probes/link1.cpp
+ M evidence/tls/probes/link2.cpp
+ M evidence/tls/probes/probe.cpp
+ M evidence/tls/probes/probe12.cpp
+ M evidence/tls/probes/probe3.cpp
+ M evidence/tls/probes/probe40.cpp
+ M evidence/tls/probes/probe6.cpp
+ M evidence/tls/verify_t3.out.txt
+ M evidence/tls/verify_traps.out.txt
+ D evidence/u4/final-gate-green.txt
+ M evidence/u4/probe_n1.out.txt
+ M evidence/u4/probe_u4.out.txt
+ M evidence/u4/probe_u4b.out.txt
+ M evidence/u4/probe_u4c.out.txt
+ M evidence/u4/probe_u4d.out.txt
+ M evidence/u4/probe_u4e.out.txt
+ M evidence/u4/probe_u4f.out.txt
+ M evidence/ws-accept-vector-build.bat
+ M evidence/ws-accept-vector.txt
+ M include/rtsc/channel/display_control_client.h
+ M include/rtsc/channel/drdynvc_client.h
+ M include/rtsc/channel/rdpei_client.h
+ M include/rtsc/channel/rdpgfx_client.h
+ M include/rtsc/channel/rdpusb_client.h
+ M include/rtsc/client/client.h
+ M include/rtsc/security/connection_driver.h
+ M scripts/ntlm_sspi_verify/run.ps1
+ M src/channel/display_control_client.cpp
+ M src/channel/drdynvc_client.cpp
+ M src/channel/rdpei_client.cpp
+ M src/channel/rdpgfx_client.cpp
+ M src/channel/rdpusb_client.cpp
+ M src/client/client.cpp
+ M tests/test_display_control_client.cpp
+ M tests/test_drdynvc.cpp
+ M tests/test_rdpei_client.cpp
+ M tests/test_rdpgfx_client.cpp
+ M tests/test_rdpusb.cpp
+ M tests/test_security_layer.cpp
+ M tests/test_ui.cpp
+ M tools/rtsc_gui/main.cpp
+ M verify.ps1
+?? .opencode/audit-a.md
+?? .opencode/audit-b.md
+?? .opencode/cmp_d2d.err
+?? .opencode/cmp_d2d2.err
+?? .opencode/cmp_gdi.err
+?? .opencode/cmp_gdi2.err
+?? .opencode/final2.err
+?? .opencode/final_gdi.err
+?? .opencode/latency.err
+?? .opencode/mut_M1.py
+?? .opencode/mut_M2.py
+?? .opencode/mut_M3.py
+?? .opencode/mut_M4.py
+?? .opencode/mut_M4r.py
+?? .opencode/mut_M5.py
+?? .opencode/mut_M5b.py
+?? .opencode/mut_M5r2.py
+?? .opencode/mut_restore.py
+?? .opencode/mut_restore3.py
+?? .opencode/tmp_head_resample.cpp
+?? .opencode/tmp_perf_after1.err
+?? .opencode/tmp_perf_after2.err
+?? .opencode/tmp_perf_after3.err
+?? .opencode/tmp_perf_after4.err
+?? .opencode/tmp_perf_after5.err
+?? .opencode/tmp_perf_after_run1.err
+?? .opencode/tmp_perf_after_run2.err
+?? .opencode/tmp_perf_after_run3.err
+?? .opencode/tmp_perf_after_run4.err
+?? .opencode/tmp_perf_after_run5.err
+?? .opencode/tmp_perf_before1.err
+?? .opencode/tmp_perf_before2.err
+?? .opencode/tmp_perf_before_run1.err
+?? .opencode/tmp_perf_before_run2.err
+?? .opencode/tmp_perf_before_run3.err
+?? .opencode/tmp_perf_before_run4.err
+?? .opencode/tmp_perf_before_run5.err
+?? .opencode/tmp_perf_final1.err
+?? .opencode/tmp_perf_final2.err
+?? .opencode/tmp_perf_final3.err
+?? .opencode/tmp_r770_after1.err
+?? .opencode/tmp_r770_after2.err
+?? .opencode/tmp_r770_after_samples.txt
+?? .opencode/tmp_r770_before1.err
+?? .opencode/tmp_r770_before_samples.txt
+?? bom.py
+?? chk.py
+?? dif.py
+?? dif2.py
+?? dif3.py
+?? dif4.py
+?? dif5.py
+?? docs/spec/batch941-audit-a.md
+?? docs/spec/batch941-review-1.md
+?? docs/spec/batch941-review-2.md
+?? docs/spec/batch941-rework-contract-2.md
+?? docs/spec/batch941-rework-contract.md
+?? docs/spec/batch942-execution-contract.md
+?? docs/spec/batch942-ui-render-contract.md
+?? enc.py
+?? enc2.py
+?? evidence/b770_clip_prop.cpp
+?? evidence/batch770/
+?? evidence/batch941-audit-a/
+?? evidence/batch941-audit-b.md
+?? evidence/batch941-audit-b_p_probe.py
+?? evidence/batch941-audit-b_probe.py
+?? evidence/batch942-audit-a/
+?? evidence/batch942-audit-b/
+?? evidence/connection-dialog/
+?? evidence/discover.md
+?? evidence/real-server-20261111/
+?? evidence/real-server-20261117/
+?? fix.py
+?? fix2.py
+?? fix3.py
+?? fix4.py
+?? fix5.py
+?? impl.py
+?? le.py
+?? le2.py
+?? order_engine.i
+?? rtsc-recording-20261125-021841.wav
+?? rtsc-recording-20261125-021920.wav
+?? rtsc-recording-20261125-021926.wav
+?? rtsc-recording-20261125-022005.wav
+?? rtsc-recording-20261125-075552.wav
+?? rtsc-recording-20261125-080018.wav
+?? rtsc-recording-20261126-194755.wav
+?? rtsc-recording-20261126-195408.wav
+?? rtsc-recording-20261126-200222.wav
+?? rtsc-recording-20261126-211633.wav
+?? rtsc-recording-20261126-213147.wav
+?? rtsc-recording-20261128-235926.wav
+?? rtsc-recording-20261128-235951.wav
+?? rtsc-recording-20261129-000258.wav
+?? rtsc-recording-20261129-000300.wav
+?? rtsc-recording-20261130-004931.wav
+?? rtsc-recording-20261130-005625.wav
+?? rtsc-recording-20261130-021816.wav
+?? rtsc-recording-20261130-034242.wav
+?? rtsc-recording-20261130-034319.wav
+?? rtsc-recording-20261130-034431.wav
+?? rtsc-recording-20261130-034644.wav
+?? rtsc-recording-20261130-035939.wav
+?? rtsc-recording-20261130-040056.wav
+?? rtsc-recording-20261130-041007.wav
+?? rtsc-recording-20261201-071410.wav
+?? rtsc-recording-20261201-071926.wav
+?? rtsc-recording-20261201-073109.wav
+?? rtsc-recording-20261201-073838.wav
+?? w8_tmp_838.py

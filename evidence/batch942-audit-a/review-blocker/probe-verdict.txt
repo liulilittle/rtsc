@@ -1,0 +1,12 @@
+﻿=== BLOCKER PROBE: worktree test_rdpusb.cpp ===
+worktree: exit=0 error_lines=0 C2039=0
+
+=== CONTROL: HEAD blob test_rdpusb.cpp ===
+HEAD    : exit=0 error_lines=0 C2039=0
+
+=== VERDICT ===
+[GREEN] worktree compiles; blocker not reproduced
+[GREEN] CONTROL PASS: HEAD blob compiles with 0 errors -> HEAD is NOT the cause
+
+=== PROBE VERDICT LINE ===
+BLOCKER_PROBE: INCONCLUSIVE

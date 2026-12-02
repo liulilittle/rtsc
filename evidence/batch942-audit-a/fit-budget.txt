@@ -1,0 +1,12 @@
+1080p maximized 1920x1080 -> 1904x1021
+  equal-ratio: scale=0.945370 view=1815x1021 at (44,0) resampler=area cost=18.962 ms (113.5% of 16.7)
+  current fit: sx=0.991667 sy=0.945370 view=1904x1021 resampler=area RenderTo=20.492 ms (122.7% of 16.7)
+1440p maximized 2560x1440 -> 2544x1381
+  equal-ratio: scale=0.959028 view=2455x1381 at (44,0) resampler=area cost=34.350 ms (205.7% of 16.7)
+  current fit: sx=0.993750 sy=0.959028 view=2544x1381 resampler=area RenderTo=34.797 ms (208.4% of 16.7)
+1280x1024 windowed 1280x1024 -> 1904x1021
+  equal-ratio: scale=0.997070 view=1276x1021 at (314,0) resampler=area cost=12.978 ms (77.7% of 16.7)
+  current fit: sx=1.487500 sy=0.997070 view=1904x1021 resampler=area RenderTo=9.913 ms (59.4% of 16.7)
+1:1 exact 1280x1024 -> 1280x1024
+  equal-ratio: scale=1.000000 view=1280x1024 at (0,0) resampler=exact cost=0.101 ms (0.6% of 16.7)
+  current fit: sx=1.000000 sy=1.000000 view=1280x1024 resampler=exact RenderTo=0.106 ms (0.6% of 16.7)

@@ -1,0 +1,9 @@
+filter: gui_usb_count_uses_confirmed_add_device_event
+[ RUN  ] gui_usb_count_uses_confirmed_add_device_event
+  FAIL F:\rtsc\tests\test_ui.cpp:3373  provider != std::string::npos
+  FAIL F:\rtsc\tests\test_ui.cpp:3374  construct != std::string::npos
+  FAIL F:\rtsc\tests\test_ui.cpp:3383  s.find("else if (rdpusb->AddDevice(action.info))") == std::string::npos
+[ FAIL ] gui_usb_count_uses_confirmed_add_device_event
+
+1 tests, 5 checks, 1 failing tests, 3 failed checks
+crash dumps (if any): F:\rtsc\build\ui-main\crashes

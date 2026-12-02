@@ -1,0 +1,1 @@
+cd /d F:\rtsc\build\ui-main && lib /nologo /OUT:F:\rtsc\evidence\batch942-mut-verify\urbrdc_mut.lib /REMOVE:rdpusb_client.cpp.obj rtsc_urbrdc.lib && lib /nologo F:\rtsc\evidence\batch942-mut-verify\urbrdc_mut.lib F:\rtsc\evidence\batch942-mut-verify\rdpusb_mut.obj

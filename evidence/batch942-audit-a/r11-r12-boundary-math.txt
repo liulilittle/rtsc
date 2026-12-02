@@ -1,0 +1,12 @@
+cursor 12x19: horiz_union=247 diag_union=260 r11_ok_horiz=True r11_ok_diag=True
+cursor 32x32: horiz_union=1056 diag_union=1089 r11_ok_horiz=True r11_ok_diag=True
+cursor 43x43: horiz_union=1892 diag_union=1936 r11_ok_horiz=True r11_ok_diag=True
+cursor 44x44: horiz_union=1980 diag_union=2025 r11_ok_horiz=True r11_ok_diag=False
+cursor 45x45: horiz_union=2070 diag_union=2116 r11_ok_horiz=False r11_ok_diag=False
+cursor 64x64: horiz_union=4160 diag_union=4225 r11_ok_horiz=False r11_ok_diag=False
+
+two 64x64 at d=100: bbox=10496 touched=8192 ratio=1.3x r12_ok_lt3x=True
+two 64x64 at d=163: bbox=14528 touched=8192 ratio=1.8x r12_ok_lt3x=True
+two 64x64 at d=320: bbox=24576 touched=8192 ratio=3x r12_ok_lt3x=False
+two 64x64 at d=321: bbox=24640 touched=8192 ratio=3x r12_ok_lt3x=False
+two 64x64 at d=1920: bbox=126976 touched=8192 ratio=15.5x r12_ok_lt3x=False

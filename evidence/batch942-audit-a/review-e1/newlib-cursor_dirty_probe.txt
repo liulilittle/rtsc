@@ -1,0 +1,5 @@
+one_pixel_pointer_move_dirty=[0,0,112,119] area=13328
+applied=1 surface_area=2073600
+present_rect=[0,0,112,119] area=13328
+FULL_FRAME_RENDER_MS=0.003 (1920x1080, 1% of surface)
+ASSERT pointer_move_dirty_is_small: dirty_area=13328 limit=2000 -> FAIL

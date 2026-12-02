@@ -1,0 +1,13 @@
+[ RUN  ] rgba_to_bgra_is_bit_identical_at_arbitrary_offsets_and_lengths
+[  OK  ] rgba_to_bgra_is_bit_identical_at_arbitrary_offsets_and_lengths
+[ RUN  ] present_conversion_meets_the_full_frame_budget
+  present conversion 1280x1024: scalar 2293.3 us, vectorised 264.5 us (ratio 0.12, limit 0.30)
+[  OK  ] present_conversion_meets_the_full_frame_budget
+[ RUN  ] win32_present_rect_clips_conversion_to_the_dirty_rows
+[  OK  ] win32_present_rect_clips_conversion_to_the_dirty_rows
+[ RUN  ] render_present_rect_covers_cleared_bars
+[  OK  ] render_present_rect_covers_cleared_bars
+[ RUN  ] render_scaling_is_banded_and_thread_capped
+[  OK  ] render_scaling_is_banded_and_thread_capped
+
+5 tests, 22 checks, 0 failing tests, 0 failed checks

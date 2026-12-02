@@ -1,0 +1,6 @@
+filter: win32_double_buffer_recreate_carries_the_frame
+[ RUN  ] win32_double_buffer_recreate_carries_the_frame
+  SKIP win32_double_buffer_recreate_carries_the_frame: cannot open src/ui/window_win32.cpp
+[  OK  ] win32_double_buffer_recreate_carries_the_frame
+
+1 tests, 1 checks, 0 failing tests, 0 failed checks

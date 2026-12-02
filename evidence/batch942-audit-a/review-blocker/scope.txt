@@ -1,0 +1,43 @@
+﻿nonASCII=3  utf8_lines=4118  gbk_lines=4118  delta=0
+pending_channels call sites = 18
+--- by receiver ---
+  client         4 calls  lines: 1761,1787,1820,1828
+  t             13 calls  lines: 692,841,846,1012,1015,1361,2023,2978,2995,3016,3041,3317,3326
+  transport      1 calls  lines: 1846
+--- receiver declaration type (nearest preceding decl) ---
+  test_rdpusb.cpp:692 recv=t -> L681: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:841 recv=t -> L837: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:846 recv=t -> L837: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:1012 recv=t -> L1007: rtsc::channel::DrdynvcClient t(&listener,
+  test_rdpusb.cpp:1015 recv=t -> L1007: rtsc::channel::DrdynvcClient t(&listener,
+  test_rdpusb.cpp:1361 recv=t -> L1356: rtsc::channel::DrdynvcClient t(
+  test_rdpusb.cpp:1761 recv=client -> L1750: rtsc::channel::RdpUsbClient client(&enumerator, &transport, &provider);
+  test_rdpusb.cpp:1787 recv=client -> L1773: rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+  test_rdpusb.cpp:1820 recv=client -> L1806: rtsc::channel::RdpUsbClient client(&enumerator, &transport, &provider);
+  test_rdpusb.cpp:1828 recv=client -> L1806: rtsc::channel::RdpUsbClient client(&enumerator, &transport, &provider);
+  test_rdpusb.cpp:1846 recv=transport -> L1843: rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+  test_rdpusb.cpp:2023 recv=t -> L2017: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:2978 recv=t -> L2973: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:2995 recv=t -> L2973: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:3016 recv=t -> L3000: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:3041 recv=t -> L3021: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:3317 recv=t -> L3313: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+  test_rdpusb.cpp:3326 recv=t -> L3313: rtsc::channel::DrdynvcClient t(nullptr, [&](const std::vector<uint8_t>& c) {
+
+--- compile-probe C2039 lines ---
+  tests\test_rdpusb.cpp(1761): error C2039: "pending_channels": ?? "rtsc::channel::RdpUsbClient" ???
+  tests\test_rdpusb.cpp(1761): error C2737: ?a_?: ????? const ??
+  tests\test_rdpusb.cpp(1761): error C3536: ?a_?: ?????????
+  tests\test_rdpusb.cpp(1761): error C2660: ?rtsc::test::report_failure?: ????? 2 ???
+  tests\test_rdpusb.cpp(1787): error C2039: "pending_channels": ?? "rtsc::channel::RdpUsbClient" ???
+  tests\test_rdpusb.cpp(1787): error C2737: ?a_?: ????? const ??
+  tests\test_rdpusb.cpp(1787): error C3536: ?a_?: ?????????
+  tests\test_rdpusb.cpp(1787): error C2660: ?rtsc::test::report_failure?: ????? 2 ???
+  tests\test_rdpusb.cpp(1820): error C2039: "pending_channels": ?? "rtsc::channel::RdpUsbClient" ???
+  tests\test_rdpusb.cpp(1820): error C2737: ?a_?: ????? const ??
+  tests\test_rdpusb.cpp(1820): error C3536: ?a_?: ?????????
+  tests\test_rdpusb.cpp(1820): error C2660: ?rtsc::test::report_failure?: ????? 2 ???
+  tests\test_rdpusb.cpp(1828): error C2039: "pending_channels": ?? "rtsc::channel::RdpUsbClient" ???
+  tests\test_rdpusb.cpp(1828): error C2737: ?a_?: ????? const ??
+  tests\test_rdpusb.cpp(1828): error C3536: ?a_?: ?????????
+  tests\test_rdpusb.cpp(1828): error C2660: ?rtsc::test::report_failure?: ????? 2 ???

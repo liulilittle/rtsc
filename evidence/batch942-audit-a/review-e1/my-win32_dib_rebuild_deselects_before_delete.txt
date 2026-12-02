@@ -1,0 +1,5 @@
+filter: win32_dib_rebuild_deselects_before_delete
+[ RUN  ] win32_dib_rebuild_deselects_before_delete
+[  OK  ] win32_dib_rebuild_deselects_before_delete
+
+1 tests, 11 checks, 0 failing tests, 0 failed checks

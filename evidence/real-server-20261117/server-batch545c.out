@@ -1,0 +1,7 @@
+rtsc_server_host 0.1.0 starting
+port=3413 enhanced=false credssp=6 account=rtsc@NTDEV desktop=1280x1024 source=test-pattern clipboard=enabled audio=off input=off input_max_sessions=1
+WARNING: credential validation is DISABLED (--allow-any-credentials): every client that reaches the server is accepted. Do not expose this server to an untrusted network.
+listening on 0.0.0.0:3413
+sessions: live=0 total=1
+run window elapsed; stopping
+server_input: malformed_pdu=0 unknown_event=0 release_failure=0 lease_denied=0

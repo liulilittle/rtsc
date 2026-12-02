@@ -1,0 +1,10 @@
+filter: win32_double_buffer_recreate_carries_the_frame
+[ RUN  ] win32_double_buffer_recreate_carries_the_frame
+  FAIL tests\test_ui.cpp:2672  body.find("new_back_bits") == std::string::npos
+  FAIL tests\test_ui.cpp:2673  src.find("HBITMAP back_bitmap_") == std::string::npos
+  FAIL tests\test_ui.cpp:2674  src.find("void* back_bits_") == std::string::npos
+  FAIL tests\test_ui.cpp:2690  copy < del
+[ FAIL ] win32_double_buffer_recreate_carries_the_frame
+
+1 tests, 18 checks, 1 failing tests, 4 failed checks
+crash dumps (if any): F:\rtsc\evidence\batch942-audit-a\review-e1-p1\mut-head\crashes

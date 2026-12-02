@@ -1,0 +1,10 @@
+﻿===== U4 D-group control (audit B, independent) =====
+Purpose: prove the earlier 25s block is the credential modal, not "product cannot be instrumented".
+Command: rtsc_gui.exe 127.0.0.1 3389 --save-rdp <path>   (no user/password)
+Result: TIMEOUT_KILLED_20s ; elapsed=27.1s ; file_exists=False
+stdout: (empty)
+
+With user/password supplied the same command exits 0 and writes the file (see u4-save-rdp-evidence.txt).
+Therefore main.cpp:1483-1501 (modal ShowConnectionDialog) is the sole cause of the block,
+and --save-rdp remains a valid executable instrument.
+VERDICT: D-group control reproduced -> U4 root cause confirmed.

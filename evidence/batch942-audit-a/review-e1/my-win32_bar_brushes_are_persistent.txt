@@ -1,0 +1,5 @@
+filter: win32_bar_brushes_are_persistent
+[ RUN  ] win32_bar_brushes_are_persistent
+[  OK  ] win32_bar_brushes_are_persistent
+
+1 tests, 10 checks, 0 failing tests, 0 failed checks

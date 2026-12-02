@@ -1,0 +1,18 @@
+===== DEFECT: original test + channel-swap presenter (must be red) =====
+A6_META target=F:\rtsc\evidence\batch942-audit-a\a6\a6_mut_swap_rb.exe expect=red
+A6_META child_exit=0
+ASSERT colour_regression_fails_the_test: FAIL -> the binary exited 0 although the presenter painted the wrong colour (false green: test_d2d_render_path.cpp:312-316 SKIPs a wrong colour, :326-331 only NOTEs the D2D half)
+META_EXIT=1
+
+===== CONTROL: fixed test + channel-swap presenter (must be red) =====
+A6_META target=F:\rtsc\evidence\batch942-audit-a\a6\a6_fix_test_mutswap.exe expect=red
+A6_META child_exit=1
+ASSERT colour_regression_fails_the_test: PASS
+META_EXIT=0
+
+===== CONTROL: fixed test + correct presenter (must be green) =====
+A6_META target=F:\rtsc\evidence\batch942-audit-a\a6\a6_fix_test.exe expect=green
+A6_META child_exit=0
+ASSERT control_stays_green: PASS
+META_EXIT=0
+

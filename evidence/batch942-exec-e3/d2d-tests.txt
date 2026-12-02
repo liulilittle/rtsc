@@ -1,0 +1,18 @@
+﻿[ RUN  ] d2d_renderer_selection_accepts_only_d2d
+[  OK  ] d2d_renderer_selection_accepts_only_d2d
+[ RUN  ] d2d_renderer_from_environment_defaults_to_gdi
+[  OK  ] d2d_renderer_from_environment_defaults_to_gdi
+[ RUN  ] d2d_dirty_rect_clips_like_the_gdi_present
+[  OK  ] d2d_dirty_rect_clips_like_the_gdi_present
+[ RUN  ] win32_present_path_routes_through_the_d2d_presenter
+[  OK  ] win32_present_path_routes_through_the_d2d_presenter
+[ RUN  ] win32_d2d_presenter_uses_r8g8b8a8_and_dirty_uploads
+[  OK  ] win32_d2d_presenter_uses_r8g8b8a8_and_dirty_uploads
+[ RUN  ] d2d_build_registration_is_wired_without_displacing_existing_tests
+[  OK  ] d2d_build_registration_is_wired_without_displacing_existing_tests
+[ RUN  ] win32_presenters_paint_the_surface_colours_in_the_same_order
+  stale readback: (0,0,0) for both paints
+  SKIP: GDI readback unavailable (stale DC): content unchanged
+[  OK  ] win32_presenters_paint_the_surface_colours_in_the_same_order
+
+7 tests, 66 checks, 0 failing tests, 0 failed checks

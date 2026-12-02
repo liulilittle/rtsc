@@ -1,0 +1,2126 @@
+﻿rtsc_gui: connecting to 192.168.1.7:3389 (1280x1024, external security)
+window backend: win32
+static channels: rdpdr cliprdr rdpsnd
+rdpdr: no drives redirected (set RTSC_REDIRECT_DRIVES=C,E or ALL, or drivestoredirect in the .rdp file)
+rdpdr: redirecting 1 printer(s): Microsoft Print to PDF
+rdpdr: smart card redirection enabled; the local smart card readers are shared with the remote session
+rtsc_gui.exe : [GCC] static channels: 1004 1005 1006
+所在位置 行:1 字符: 97
++ ... | Out-Null; & .\build\Release\rtsc_gui.exe 192.168.1.7 3389 "Microsof ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([GCC] static channels: 1004 1005 1006:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[GCC] server security data len=8: 00 00 00 00 00 00 00 00
+monitor layout: 1 monitor(s)
+  monitor 0: 1280x1024 at (0,0) primary
+session active; desktop 1280x1024; entering the render loop
+fps: 64.9 loop, 1.0 rendered over 1.0 s (15.4 ms/frame; render 0.34 ms present 0.77 ms dirty 1280x1024)
+DIAG: Apply number_orders=322 size=2065
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=38 size=65422
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=32 size=63084
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=26 size=64500
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=20 size=63757
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=22 size=59159
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=14 size=59767
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=16 size=63438
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=16 size=60102
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=57848
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=14 size=61620
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=14 size=65175
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=62669
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=65375
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=55515
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=61022
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=65371
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=63558
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=60234
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=63499
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=64952
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=54290
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=61274
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=60078
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=59204
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=60780
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=56157
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=59989
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=57632
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=59116
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=60820
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=55426
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=14 size=61177
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=61135
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=54906
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=59354
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=55264
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=53599
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=61687
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=14 size=54728
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=54598
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=64675
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=16 size=54798
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=12 size=62772
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52852
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=16 size=63220
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=14 size=62654
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53460
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=18 size=62812
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=4 size=8126
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+fps: 279.8 loop, 11.0 rendered over 1.0 s (3.6 ms/frame; render 0.35 ms present 0.48 ms dirty 1280x1024)
+DIAG: Apply number_orders=320 size=1011
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52382
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53295
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53259
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53296
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53468
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53124
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53442
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53316
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53493
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53421
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52582
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53498
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53524
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53504
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=65135
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53456
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53484
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53459
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53448
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53378
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53457
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53491
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53459
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53423
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53066
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53425
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53483
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53541
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53405
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52833
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53476
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53459
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53391
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53403
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52251
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53399
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53281
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53512
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53121
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=64016
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53286
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53434
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53536
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53075
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53035
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52943
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53481
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53490
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53143
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53197
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52592
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53559
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53554
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52494
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53185
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52734
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53569
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53563
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=65289
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52760
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53348
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53563
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53569
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=65083
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=52578
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53566
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53563
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+fps: 421.0 loop, 7.0 rendered over 1.0 s (2.4 ms/frame; render 0.38 ms present 0.51 ms dirty 1280x1024)
+DIAG: Apply number_orders=8 size=53547
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=64883
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53134
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53368
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53560
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=8 size=53446
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=64633
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=65055
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=60173
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=10 size=64845
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=6 size=39161
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+DIAG: Apply number_orders=2 size=13041
+DIAG: secondary parse st=0 orderType=0x05
+DIAG: reaching switch orderType=0x0D
+fps: 124.4 loop, 1.0 rendered over 1.0 s (8.0 ms/frame; render 0.49 ms present 0.54 ms dirty 1280x1024)
+fps: 63.1 loop, 0.0 rendered over 1.0 s (15.9 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.6 loop, 0.0 rendered over 1.0 s (15.7 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.4 loop, 0.0 rendered over 1.0 s (15.8 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.4 loop, 0.0 rendered over 1.0 s (15.8 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.0 loop, 0.0 rendered over 1.0 s (15.9 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.9 loop, 0.0 rendered over 1.0 s (15.7 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.4 loop, 0.0 rendered over 1.0 s (15.8 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.7 loop, 0.0 rendered over 1.0 s (15.7 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 63.6 loop, 0.0 rendered over 1.0 s (15.7 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+fps: 62.9 loop, 0.0 rendered over 1.0 s (15.9 ms/frame; render 0.00 ms present 0.00 ms dirty 1280x1024)
+surface: 1280x1024, 1310720 pixels, 1310648 non-black, 310082 distinct colours
+quadrants: BBCFF8 769FE3 455883 6C8BB8
+diff-from-bg: 81919 sampled pixels
+black: 72 pixels, bbox x[9..1024] y[67..1006]
+black row 67: 3
+black row 68: 1
+black row 70: 1
+black row 174: 1
+black row 275: 1
+black row 276: 2
+black row 278: 1
+black row 279: 1
+black row 382: 1
+black row 383: 2
+black row 384: 2
+black row 385: 2
+black runs: single=45 2-4=12 5+=0
+view: 1280x1024 -> 1280x1024 at (0,0), scale 1.000 (fit), 1310648 non-black
+pdus: fast=519/133 fp_parse_fail=0 reasm_fail=0 slow=0/0 slow_parse_fail=0 nongraphics=0 ops=1284
+graphics updates: bitmap=0(bitmap_reject=0) orders=130(orders_parse_fail=0) palette=0(palette_reject=0) pointer=2(ptr_decode_fail=0)
+virtual channel chunks: rdpdr=2 cliprdr=3 rail=0
+rdpdr io: create=0 read=0 write=0 close=0 querydir=0 queryvol=0 queryinfo=0 setinfo=0 notify=0 lock=0 control=0(printer=0 serial=0 unknown=0) printer_io=0/0 serial_io=0/0 scard=0 reasm_fail=0 scard_reject=0 root_invalid=0
+rdpdr announce: server_caps=0 announce=2 name=2 set_volume=0 query_volume=0 server_announce=2 client_capability=0 device_list=0 device_reply=0 device_remove=0
+drdynvc: ready=0 caps_req=0 caps_rsp=0 created_req=0 created_rsp=0 pending=0; rdpgfx: channel_opened=0 ready=0 advertise=0 confirm=0
+drdynvc: reasm_fail=0 compressed_data=0 compressed_fail=0 refused_data=0 refused_close=0
+drdynvc: server_create_req=0
+rdpgfx: channel_data=0 confirm_parse_fail=0 ready=0 cap_version=0x00000000 frames_decoded=0 frame_ack=0 cache_import_offer=0 qoe_frame_ack=0
+rdpusb: off, devices added=0 skipped=0 channel_created=0 add_vchannel=0 add_device=0 xfer_in=0 xfer_out=0 urb_done=0 urb_no_ack=0 ioctl=0 ioctl_done=0 ioctl_overflow=0 retract=0
+application sends: input=0 channel=7
+input gates: dropped_hwheel=0 dropped_relative=0 dropped_extended_button=0 dropped_wheel_units=0
+input gates unicode: dropped_unicode=0
+data-plane: fastpath_pdus=519 fastpath_updates=133 slowpath_pdus=0 slowpath_updates=0 rdpgfx_landed_ops=0 graphics_applied_ops=1284 renders=20
+outbound-ch: user_channel=1008 wire_empty=0 write_failed=0 wire_ok=7 unrouted=0
+rail: pdus=0 window_moves=0 minmax=0 taskbar=0 langbar=0 exec=0 exec_results=0 appid_req=0 appid_resp=0 appid_resp_ex=0 handshake=0 handshake_ex=0 client_status=0 syscommand=0 sysmenu=0 incomplete=0 sent=0
+clipboard: long_names=yes remote_formats=0 caps_sent=1 server_caps=1 remote_lists=0 local_lists=1 resp_sent=0 resp_recv=1 resp_ok=yes data_req=0 data_resp_sent=0 data_resp=0 file_list_recv=0 timeouts=0 cap_rejects=0 temp_dir= locks=0/0
+clipboard rejects: malformed=0 monitor_ready=0 temp_dir_sent=1 deleted_ctx=0 monitor_ready_recv=1 temp_dir_recv=0
+audio: server_formats=0 client_formats=0 quality_mode=0 wave2=0 confirms=0 training=0 close=0 played=0 received=no
+audio rejects: format_reject=0 wave_reject=0
+audio: backend unavailable, server version 0, selected format 0 Hz 0 ch 0-bit PCM
+bitmap_cache: save failed or no directory configured
+rtsc_gui: 1589 loop frames, 20 rendered (105.0 fps loop)

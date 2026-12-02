@@ -1,0 +1,25 @@
+﻿BATCH942 E2 scope tests (affected suites) -- FINAL
+Build: vcvars64 + F:\rtsc\build\ui-main (Ninja Release, /W4 /WX, zero warnings)
+
+rtsc_view_tests          79 tests, 7889 checks, 0 failing   EXIT=0  (primary, rewritten)
+rtsc_graphics_tests     175 tests, 6544 checks, 0 failing   EXIT=0  (E3 concurrent)
+rtsc_present_path_tests   5 tests,   22 checks, 0 failing   EXIT=0
+rtsc_surface_tests       20 tests,  945 checks, 0 failing   EXIT=0
+rtsc_ui_tests           140 tests,  812 checks, 1 failing   EXIT=1  (batch941 C2 residue)
+whole tree build        215/215 targets                    BUILD_EXIT=0
+
+NOTE rtsc_ui_tests failing case: gui_usb_count_uses_confirmed_add_device_event
+  batch941 C2 residue (contract section F baseline: ui 133/748/1 fail before this
+  batch). Owned by the batch941 C2 main.cpp wiring item, not this E2 view task.
+  Read-only: E2 did not edit tools/rtsc_gui/main.cpp, src/ui/**, tests/test_ui.cpp.
+
+Coverage rationale (impact mapping):
+  - src/client/view.cpp        -> rtsc_view_tests (ComputeViewTransform/ScaleSurface/
+                                  ApplyZoomInput), rtsc_graphics_tests (RenderTo ->
+                                  view_transform), rtsc_present_path_tests (present).
+  - src/client/resample.{h,cpp}-> rtsc_view_tests (all ScaleSurface shapes),
+                                  rtsc_graphics_tests (RenderTo composites via ScaleSurface).
+  - include/rtsc/client/view.h -> every consumer of ViewTransform/ZoomState/Resample:
+                                  view_tests, graphics_tests, present_path_tests.
+  - tests/test_view.cpp        -> rtsc_view_tests only.
+  - docs/spec/scaling-evidence.md -> documentation only (no runtime).
