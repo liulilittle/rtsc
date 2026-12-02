@@ -37,6 +37,7 @@
 #include "connection_info_dialog_win32.h"
 #include "connect_dialog_win32.h"
 #include "diag_format.h"
+#include "error_dialog_win32.h"
 #include "help_dialog_win32.h"
 #include "file_trace.h"
 #include "mstsc_args.h"
@@ -773,10 +774,7 @@ std::string usb_spec_arg;
             {
                 const std::u16string wide =
                     rtsc::proto::Utf8ToUtf16Lossy(path);
-                MessageBoxW(nullptr,
-                            reinterpret_cast<const wchar_t*>(wide.c_str()),
-                            L"RTSC: cannot open connection file",
-                            MB_OK | MB_ICONERROR);
+                rtsc::gui::ReportFailure("RTSC: cannot open connection file", path, false);
             }
 #endif
             return 2;
@@ -1322,16 +1320,32 @@ if (std::strcmp(a, "--no-usb") == 0) {
         }
     }
 
+    // ---- Failure reporting -------------------------------------------------
+    // A failure must reach the user when the program was launched from a
+    // desktop, but must NEVER block an automated run: under --ui-debug-port
+    // there is nobody to dismiss a modal box, and a box that waits forever is
+    // indistinguishable from a hang. ReportFailure prints to stdout always and
+    // shows the themed box only when modal reports are allowed.
+    //
+    // batch928: the box is the themed dialog (error_dialog_win32.cpp), not the
+    // native MessageBoxW. The native box ignores the dark UI and reads its own
+    // colours from the system theme, which produced a bright white panel in the
+    // middle of a dark session.
+    rtsc::gui::SetModalReportsAllowed(ui_debug_port == 0);
+    const auto ReportError = [](const char* title, const std::string& detail,
+                                bool warning) {
+        rtsc::gui::ReportFailure(title, detail, warning);
+    };
+
     if (!have_endpoint) {
         if (have_rdp_file && !rdp_file.full_address.empty()) {
             std::printf("rtsc_gui: invalid 'full address' in the RDP file\n");
 #if defined(_WIN32)
-            MessageBoxW(nullptr,
-                        L"The connection file has no usable 'full "
-                        L"address' value. Add full address:s:host or pass "
-                        L"a host on the command line.",
-                        L"RTSC: invalid connection file",
-                        MB_OK | MB_ICONERROR);
+            rtsc::gui::ReportFailure(
+                "RTSC: invalid connection file",
+                "The connection file has no usable 'full address' value. Add "
+                "full address:s:host or pass a host on the command line.",
+                false);
 #endif
             return 2;
         }
@@ -1571,13 +1585,12 @@ if (std::strcmp(a, "--no-usb") == 0) {
             std::printf("rtsc_gui: credentials are missing and the RDP file "
                         "sets 'prompt for credentials:i:0'\n");
 #if defined(_WIN32)
-            MessageBoxW(nullptr,
-                        L"No credentials were supplied and the connection "
-                        L"file sets 'prompt for credentials:i:0', so the "
-                        L"unattended run cannot continue. Supply a user "
-                        L"and password, or allow prompting.",
-                        L"RTSC: credentials are missing",
-                        MB_OK | MB_ICONERROR);
+            rtsc::gui::ReportFailure(
+                "RTSC: credentials are missing",
+                "No credentials were supplied and the connection file sets "
+                "'prompt for credentials:i:0', so the unattended run cannot "
+                "continue. Supply a user and password, or allow prompting.",
+                false);
 #endif
             return 2;
         }
@@ -1773,11 +1786,11 @@ if (std::strcmp(a, "--no-usb") == 0) {
         const std::string text = rtsc::config::WriteRdpFile(saved);
         if (text.empty()) {
             std::printf("rtsc_gui: cannot encode the RDP file\n");
-            MessageBoxW(nullptr,
-                        L"The connection settings cannot be encoded, so "
-                        L"no file was written.",
-                        L"RTSC: connection file not saved",
-                        MB_OK | MB_ICONWARNING);
+            rtsc::gui::ReportFailure(
+                "RTSC: connection file not saved",
+                "The connection settings cannot be encoded, so no file was "
+                "written.",
+                true);
             return 2;
         }
         std::ofstream out(save_rdp_path, std::ios::binary | std::ios::trunc);
@@ -1787,10 +1800,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
             {
                 const std::u16string wide =
                     rtsc::proto::Utf8ToUtf16Lossy(save_rdp_path);
-                MessageBoxW(nullptr,
-                            reinterpret_cast<const wchar_t*>(wide.c_str()),
-                            L"RTSC: connection file not saved",
-                            MB_OK | MB_ICONWARNING);
+                rtsc::gui::ReportFailure("RTSC: connection file not saved",
+                                         save_rdp_path, true);
             }
             return 2;
         }
@@ -1801,10 +1812,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
             {
                 const std::u16string wide =
                     rtsc::proto::Utf8ToUtf16Lossy(save_rdp_path);
-                MessageBoxW(nullptr,
-                            reinterpret_cast<const wchar_t*>(wide.c_str()),
-                            L"RTSC: connection file not saved",
-                            MB_OK | MB_ICONWARNING);
+                rtsc::gui::ReportFailure("RTSC: connection file not saved",
+                                         save_rdp_path, true);
             }
             return 2;
         }
@@ -1878,10 +1887,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
         // an unreachable target (wrong port, firewall, server down) would make
         // the window vanish with no explanation. Surface the transport error
         // exactly like the later Client::Connect failure path does.
-        const std::u16string wide_msg = rtsc::proto::Utf8ToUtf16Lossy(error);
-        MessageBoxW(nullptr,
-                    reinterpret_cast<const wchar_t*>(wide_msg.c_str()),
-                    L"RTSC: connection failed", MB_OK | MB_ICONERROR);
+        ReportError("RTSC: connection failed", error, false);
         return 1;
     }
 
@@ -2337,10 +2343,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
         // Console output is invisible when launched from the desktop/double
         // click, so surface the real reason in a modal box instead of letting
         // the window flash black and vanish. Batch 823 (feedback on failure).
-        const std::u16string wide_msg = rtsc::proto::Utf8ToUtf16Lossy(error);
-        MessageBoxW(nullptr,
-                    reinterpret_cast<const wchar_t*>(wide_msg.c_str()),
-                    L"RTSC: connection failed", MB_OK | MB_ICONERROR);
+        ReportError("RTSC: connection failed", error, false);
         // batch796: this return skips the end-of-session summary, so the license
         // phase would never be reported -- the one failure where it matters most
         // (a server that demands a CAL the client refuses). Report it here.
@@ -3033,9 +3036,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
             printer_missing, usb_missing, drives_missing, usb_none_matched);
         const std::u16string note_wide =
             rtsc::proto::Utf8ToUtf16Lossy(note);
-        MessageBoxW(nullptr,
-                    reinterpret_cast<const wchar_t*>(note_wide.c_str()),
-                    L"RTSC: resources unavailable", MB_OK | MB_ICONWARNING);
+        rtsc::gui::ReportFailure("RTSC: resources unavailable", note, true);
 #else
         if (audio_redirect && !audio_sink->ok())
             std::printf("audio redirection on but no playback device; running silently\n");
@@ -3387,9 +3388,7 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                             : last_reconnect_error;
                     const std::u16string wide =
                         rtsc::proto::Utf8ToUtf16Lossy(lost_reason);
-                    MessageBoxW(nullptr,
-                                reinterpret_cast<const wchar_t*>(wide.c_str()),
-                                L"RTSC: connection lost", MB_OK | MB_ICONWARNING);
+                    rtsc::gui::ReportFailure("RTSC: connection lost", lost_reason, true);
 #endif
                     break;
                 }
@@ -3457,11 +3456,8 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                     {
                         const std::u16string wide =
                             rtsc::proto::Utf8ToUtf16Lossy(error);
-                        MessageBoxW(nullptr,
-                                    reinterpret_cast<const wchar_t*>(
-                                        wide.c_str()),
-                                    L"RTSC: reconnection failed",
-                                    MB_OK | MB_ICONWARNING);
+                        rtsc::gui::ReportFailure("RTSC: reconnection failed",
+                                                error, true);
                     }
 #endif
                     break;
@@ -3481,11 +3477,8 @@ reconnecting = false;
                     {
                         const std::u16string wide =
                             rtsc::proto::Utf8ToUtf16Lossy(error);
-                        MessageBoxW(nullptr,
-                                    reinterpret_cast<const wchar_t*>(
-                                        wide.c_str()),
-                                    L"RTSC: reconnection failed",
-                                    MB_OK | MB_ICONWARNING);
+                        rtsc::gui::ReportFailure("RTSC: reconnection failed",
+                                                error, true);
                     }
 #endif
                     break;
@@ -3578,9 +3571,7 @@ reconnecting = false;
                     last_reconnect_error.empty() ? error : last_reconnect_error;
                 const std::u16string wide =
                     rtsc::proto::Utf8ToUtf16Lossy(reason);
-                MessageBoxW(nullptr,
-                            reinterpret_cast<const wchar_t*>(wide.c_str()),
-                            L"RTSC: connection lost", MB_OK | MB_ICONWARNING);
+                rtsc::gui::ReportFailure("RTSC: connection lost", reason, true);
             }
 #endif
             break;
@@ -3859,11 +3850,8 @@ reconnecting = false;
                         {
                             const std::u16string wide =
                                 rtsc::proto::Utf8ToUtf16Lossy(cmd_error);
-                            MessageBoxW(nullptr,
-                                        reinterpret_cast<const wchar_t*>(
-                                            wide.c_str()),
-                                        L"RTSC: input write failed",
-                                        MB_OK | MB_ICONWARNING);
+                            rtsc::gui::ReportFailure("RTSC: input write failed",
+                                                    cmd_error, true);
                         }
 #endif
                         for (auto& w : windows) w->Close();
@@ -3967,11 +3955,8 @@ reconnecting = false;
                                         shot_error.c_str());
                             const std::u16string wide =
                                 rtsc::proto::Utf8ToUtf16Lossy(shot_error);
-                            MessageBoxW(nullptr,
-                                        reinterpret_cast<const wchar_t*>(
-                                            wide.c_str()),
-                                        L"RTSC: screenshot not saved",
-                                        MB_OK | MB_ICONWARNING);
+                            rtsc::gui::ReportFailure("RTSC: screenshot not saved",
+                                                    shot_error, true);
                         }
                     }
 #else
@@ -4066,11 +4051,10 @@ reconnecting = false;
                         if (text.empty()) {
                             std::printf("rdp file: cannot encode the "
                                         "settings\n");
-                            MessageBoxW(nullptr,
-                                        L"The connection settings cannot be "
-                                        L"encoded, so no file was written.",
-                                        L"RTSC: connection file not saved",
-                                        MB_OK | MB_ICONWARNING);
+                            rtsc::gui::ReportFailure("RTSC: connection file not saved",
+                                "The connection settings cannot be encoded, so no "
+                                "file was written.",
+                                true);
                         } else {
                             std::ofstream out(path, std::ios::binary |
                                                       std::ios::trunc);
@@ -4079,11 +4063,8 @@ reconnecting = false;
                                             path.c_str());
                                 const std::u16string wide =
                                     rtsc::proto::Utf8ToUtf16Lossy(path);
-                                MessageBoxW(nullptr,
-                                            reinterpret_cast<const wchar_t*>(
-                                                wide.c_str()),
-                                            L"RTSC: connection file not saved",
-                                            MB_OK | MB_ICONWARNING);
+                                rtsc::gui::ReportFailure("RTSC: connection file not saved",
+                                                         path, true);
                             } else {
                                 out.write(text.data(),
                                           static_cast<std::streamsize>(
@@ -4094,12 +4075,8 @@ reconnecting = false;
                                         path.c_str());
                                     const std::u16string wide =
                                         rtsc::proto::Utf8ToUtf16Lossy(path);
-                                    MessageBoxW(
-                                        nullptr,
-                                        reinterpret_cast<const wchar_t*>(
-                                            wide.c_str()),
-                                        L"RTSC: connection file not saved",
-                                        MB_OK | MB_ICONWARNING);
+                                    rtsc::gui::ReportFailure("RTSC: connection file not saved",
+                                                             path, true);
                                 } else {
                                     std::printf("rdp file: saved %s\n",
                                                 path.c_str());
@@ -4140,13 +4117,11 @@ reconnecting = false;
                                 "smartcard: cannot enable redirection; the "
                                 "smart card service (winscard.dll) is "
                                 "unavailable\n");
-                            MessageBoxW(
-                                nullptr,
-                                L"Smart card redirection could not be enabled:"
-                                L" the smart card service (winscard.dll) is"
-                                L" unavailable on this machine.",
-                                L"RTSC: smart card redirection",
-                                MB_OK | MB_ICONWARNING);
+                            rtsc::gui::ReportFailure("RTSC: smart card redirection",
+                                "Smart card redirection could not be enabled: the smart "
+                                "card service (winscard.dll) is unavailable on this "
+                                "machine.",
+                                true);
                         }
                     }
                     menu_state.smart_card = rdpdr.smartcard_enabled();

@@ -3603,7 +3603,53 @@ RTSC_TEST(gui_connection_failure_shows_a_message_box) {
     const size_t end = s.find("return 1", pos);
     const size_t span = (end == std::string::npos) ? s.size() : end;
     const std::string block = s.substr(pos, span - pos);
-    CHECK(block.find("MessageBoxW(nullptr,") != std::string::npos);
+    // batch928: the report now goes through ReportError, which suppresses the
+    // modal box under --ui-debug-port (an automation session must never block
+    // on a dialog nobody dismisses) and uses the dark themed box otherwise.
+    CHECK(block.find("ReportError(") != std::string::npos);
+}
+
+// batch928: a failure report must never block an automated run. Under
+// --ui-debug-port the box is suppressed for BOTH failure paths (transport and
+// handshake), and the suppression lives in one place rather than being
+// duplicated per call site.
+RTSC_TEST(gui_error_report_does_not_block_automation) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_error_report_does_not_block_automation",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    // One reporter, and it takes the capture mode as its gate.
+    CHECK(s.find("gui::ReportFailure") != std::string::npos);
+    // The gate must be derived from the debug port, not hardcoded: a literal
+    // "true" would block every automated run on a box nobody can dismiss.
+    const size_t gate = s.find("SetModalReportsAllowed(");
+    CHECK(gate != std::string::npos);
+    if (gate != std::string::npos) {
+        const size_t close = s.find(");", gate);
+        CHECK(close != std::string::npos);
+        if (close != std::string::npos) {
+            const std::string arg = s.substr(gate, close - gate);
+            CHECK(arg.find("ui_debug_port") != std::string::npos);
+            CHECK(arg.find("true") == std::string::npos);
+        }
+    }
+    // Every connection-failure path uses it.
+    size_t paths = 0;
+    for (size_t at = s.find("connection failed");
+         at != std::string::npos; at = s.find("connection failed", at + 1)) {
+        const size_t end = s.find("return 1", at);
+        if (end == std::string::npos) continue;
+        const std::string block = s.substr(at, end - at);
+        if (block.find("ReportError(") != std::string::npos) ++paths;
+    }
+    CHECK(paths >= 2);
+    // No raw MessageBoxW may remain anywhere: every report goes through the
+    // themed dialog, and the automation gate lives inside ReportFailure.
+    CHECK(s.find("MessageBoxW(") == std::string::npos);
 }
 
 // batch823-P2: WM_CLOSE clears the member HWND before DefWindowProc destroys

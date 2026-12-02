@@ -806,3 +806,10 @@ Checks run against the whole batch, not only this turn:
 - 独立探针(/MD 链接 rtsc_relay+rtsc_net+rtsc_tls+rtsc_tls_schannel)证明产品代码 round-trip 正常:insert=1/1、file 含 [100][200]、loaded size=2、find 非空。缺陷只在测试。
 - 证据链:红(改回不可写路径 → 3 checks FAIL);绿(14 tests/87 checks/0);C0 0/0;全量 ctest 116/116 通过。
 - 我的操作错误复现了 memory 里记过的陷阱:Copy-Item 恢复源码保留了旧 mtime,ninja 报 "no work to do",我因此两次把变异版二进制当成修复版结果。正确做法:恢复源码后显式 touch 文件并确认日志里出现 Building/Linking,才可信。
+## batch928 失败上报（2026-11-20）
+
+- 用户实测指出两个真缺陷：(1) --ui-debug-port 自动化下 MessageBoxW 永久阻塞 = 挂死；(2) 原生 MessageBox 深色会话里是刺眼白框。
+- 修复：新增 error_dialog_win32.{h,cpp}（深色自绘框 + ReportFailure 统一入口 + SetModalReportsAllowed 开关）；启动时按 ui_debug_port==0 设开关；17 处 MessageBoxW 全部清除。
+- 证据：红 5 checks；绿 ui 143/847/0 与 connection_dialog 85/482/0；变异（开关写死 true）2 checks FAIL；实测 debug 模式错误密码连接零模态窗口；C0 0/0；ctest 116/116。
+- 同步更新 12 处旧断言（原本要求必须有 MessageBoxW，正是用户否决的形态）。
+- 又踩了一次 Copy-Item/ninja 旧 mtime：必须 touch + 确认日志出现 Building 才可信。

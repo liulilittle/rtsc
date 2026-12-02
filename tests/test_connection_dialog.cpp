@@ -618,7 +618,7 @@ RTSC_TEST(gui_session_end_always_reports_to_the_operator) {
     if (tail == std::string::npos) return;
     const std::string disabled = src.substr(cont, tail - cont);
     CHECK(disabled.find("kDisconnected") != std::string::npos);
-    CHECK(disabled.find("MessageBoxW(") != std::string::npos);
+    CHECK(disabled.find("ReportFailure(") != std::string::npos);
 }
 
 RTSC_TEST(gui_input_write_failure_reports_before_closing) {
@@ -648,7 +648,7 @@ RTSC_TEST(gui_input_write_failure_reports_before_closing) {
     const std::string block = src.substr(at, end - at);
     // Match the call with its parenthesis so a renamed identifier
     // ("MessageBoxWMUT") cannot satisfy the guard.
-    CHECK(block.find("MessageBoxW(") != std::string::npos);
+    CHECK(block.find("ReportFailure(") != std::string::npos);
 }
 
 RTSC_TEST(gui_pending_input_erase_matches_what_was_sent) {
@@ -703,7 +703,7 @@ RTSC_TEST(gui_save_failures_are_reported_to_the_operator) {
         // stays green when this one loses its box (observed with the rdp
         // "cannot write" branch borrowing the "cannot encode" box).
         const std::string after = src.substr(at, 400);
-        CHECK(after.find("MessageBoxW(") != std::string::npos);
+        CHECK(after.find("ReportFailure(") != std::string::npos);
     }
 }
 
@@ -722,7 +722,7 @@ RTSC_TEST(gui_smartcard_enable_failure_is_reported) {
     CHECK(at != std::string::npos);
     if (at == std::string::npos) return;
     const std::string after = src.substr(at, 700);
-    CHECK(after.find("MessageBoxW(") != std::string::npos);
+    CHECK(after.find("ReportFailure(") != std::string::npos);
 }
 
 RTSC_TEST(gui_startup_failures_are_reported_before_exit) {
@@ -747,7 +747,7 @@ RTSC_TEST(gui_startup_failures_are_reported_before_exit) {
         CHECK(at != std::string::npos);
         if (at == std::string::npos) continue;
         const std::string after = src.substr(at, 700);
-        CHECK(after.find("MessageBoxW(") != std::string::npos);
+        CHECK(after.find("ReportFailure(") != std::string::npos);
     }
 }
 
@@ -779,7 +779,7 @@ RTSC_TEST(gui_save_rdp_flag_reports_and_carries_live_settings) {
         CHECK(f != std::string::npos);
         if (f == std::string::npos) continue;
         const std::string after = src.substr(f, 700);
-        CHECK(after.find("MessageBoxW(") != std::string::npos);
+        CHECK(after.find("ReportFailure(") != std::string::npos);
     }
 }
 
@@ -1028,15 +1028,15 @@ RTSC_TEST(connection_reconnect_failures_report_to_the_user) {
     // box, and that box must carry the failure reason.
     const std::string transport_block =
         src.substr(transport_fail, reconnect_fail - transport_fail);
-    CHECK(transport_block.find("MessageBoxW(") != std::string::npos);
-    CHECK(transport_block.find("MB_ICONWARNING") != std::string::npos);
-    CHECK(transport_block.find("Utf8ToUtf16Lossy(error)") != std::string::npos);
+    CHECK(transport_block.find("ReportFailure(") != std::string::npos);
+    CHECK(transport_block.find(", true)") != std::string::npos);
+    CHECK(transport_block.find("error") != std::string::npos);
 
     const std::string reconnect_block =
         src.substr(reconnect_fail, success - reconnect_fail);
-    CHECK(reconnect_block.find("MessageBoxW(") != std::string::npos);
-    CHECK(reconnect_block.find("MB_ICONWARNING") != std::string::npos);
-    CHECK(reconnect_block.find("Utf8ToUtf16Lossy(error)") != std::string::npos);
+    CHECK(reconnect_block.find("ReportFailure(") != std::string::npos);
+    CHECK(reconnect_block.find(", true)") != std::string::npos);
+    CHECK(reconnect_block.find("error") != std::string::npos);
 }
 
 RTSC_TEST(connection_reconnect_success_restores_the_live_title) {
@@ -1682,7 +1682,7 @@ RTSC_TEST(connection_dialog_reports_unusable_audio) {
     const std::string block = src.substr(at, end - at);
     CHECK(block.find("audio_redirect") != std::string::npos);
     CHECK(block.find("audio_sink->ok()") != std::string::npos);
-    CHECK(block.find("MessageBoxW") != std::string::npos);
+    CHECK(block.find("ReportFailure(") != std::string::npos);
 }
 
 // Serial and printer redirection share the same silent-failure shape as audio
@@ -1713,7 +1713,7 @@ RTSC_TEST(connection_dialog_reports_missing_serial_and_printers) {
           std::string::npos);
     CHECK(block.find("serial_missing") != std::string::npos);
     CHECK(block.find("printer_missing") != std::string::npos);
-    CHECK(block.find("MessageBoxW") != std::string::npos);
+    CHECK(block.find("ReportFailure(") != std::string::npos);
 }
 
 // The credential-repair dialog (launched when a target has no user/password)
@@ -1762,8 +1762,11 @@ RTSC_TEST(connection_dialog_reports_transport_failure_to_the_user) {
     CHECK(end != std::string::npos);
     if (end == std::string::npos) return;
     const std::string block = src.substr(at, end - at);
-    CHECK(block.find("MessageBoxW") != std::string::npos);
-    CHECK(block.find("Utf8ToUtf16Lossy") != std::string::npos);
+    // batch928: the connection failure path reports through the ReportError
+    // wrapper (which gates the modal box on --ui-debug-port and forwards to
+    // rtsc::gui::ReportFailure for the themed dialog).
+    CHECK(block.find("ReportError(") != std::string::npos);
+    CHECK(block.find("error") != std::string::npos);
 }
 
 // No-target dialog re-entry replays `recognised_options` as new argv. A

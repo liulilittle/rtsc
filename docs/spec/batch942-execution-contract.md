@@ -236,3 +236,16 @@ void clear_dirty() noexcept;                               // 清空集合与包
 - V1（谁等刷新）、V2（每帧等几次）、V3（每条消息等几次）是同一根因的三层，逐轮发现而非一次枚举，代价是三轮返工。
 - **V3 是假绿**：断言只数了直接调用点，没进入被调函数内部。教训：断言"某函数只被调用 N 次"时，必须先确认被调用函数自身不产生该副作用。
 - 正确做法（本批已固化为记忆）：给阻塞型操作引入契约后，画一张"所有可达该操作的调用路径图"，逐路径核验，而非只修触发问题的那一条。
+## T. batch928 失败上报：自动化不阻塞 + 深色主题框（2026-11-20，E4 写域 tools/rtsc_gui）
+
+- **缺陷（用户实测指出）**：所有失败路径直接 MessageBoxW 弹原生模态框。两个问题：
+  1. --ui-debug-port 自动化运行时无人点"确定"，进程被永久阻塞，表现为挂死；
+  2. 原生 MessageBox 用系统主题，在深色会话里弹出刺眼白框，与连接对话框深色风格割裂。
+- **修复**：
+  - 新增 	ools/rtsc_gui/error_dialog_win32.{h,cpp}：ShowThemedMessage 自绘深色框（复用连接对话框调色板 kRgbBackground/kRgbCard/kRgbPrimary + 错误红/警告琥珀色强调条、DWM 圆角、DPI 缩放），ReportFailure 为唯一上报入口（总是写 stdout，按开关决定是否弹框），SetModalReportsAllowed(bool) 全局开关注入。
+  - main.cpp 启动时 SetModalReportsAllowed(ui_debug_port == 0)：debug 端口开启即禁止模态框；17 处 MessageBoxW 全部替换为 tsc::gui::ReportFailure(...)，源码已无 MessageBoxW(。
+- **断言**：gui_error_report_does_not_block_automation（tests/test_ui.cpp）+ 更新 gui_connection_failure_shows_a_message_box；	ests/test_connection_dialog.cpp 12 处旧断言由"必须有 MessageBoxW"改为"必须走 ReportFailure/ReportError"。
+- **红证**：改码前 5 checks FAIL。**绿证**：ui 143 tests / 847 checks / 0 fail；connection_dialog 85/482/0。
+- **变异**：把开关实参改为字面 	rue → 2 checks FAIL（断言检查实参必须含 ui_debug_port 且不含 	rue）；恢复后全绿。
+- **实测**：--ui-debug-port 8766 下用错误密码连接，进程退出且**零模态窗口**（Get-Process 无 "RTSC: connection failed"）。
+- **C0**：0 error / 0 warning。**C10**：全量 ctest 116/116 通过。

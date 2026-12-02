@@ -938,3 +938,5 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [Batch942-V4][MUT-V4b 删整帧短路仍绿][RepaintStaged 的 has_frame_ && !needs_full_upload_ 只影响重复上传，属性能冗余；当前无上传计数探针，不能声称覆盖。Next: 若要覆盖性能类断言，需在上传路径埋计数器，而非断言源码字符串。]
 [Batch942-V5][测试把临时文件写进 build/Release][该目录被清理后 ofstream 静默失败，round-trip 测试读到空文件，断言 size 0。Next: 临时文件必须用 std::filesystem::temp_directory_path，禁止写构建树。]
 [Batch942-V5][Copy-Item 恢复后 ninja no work to do][我两次把变异版二进制当成修复版结果，误判"修复无效"。Next: 恢复源码后 touch + 确认日志出现 Building/Linking 才算有效重建。]
+[batch928][--ui-debug-port 下 MessageBoxW 永久阻塞][自动化运行时无人点确定，进程挂死，表现为无响应。Next: 失败上报必须有唯一入口，按自动化标志抑制模态框；禁止在失败路径直接调用 MessageBoxW。]
+[batch928][原生 MessageBox 深色会话中是白框][系统主题固定，与自绘深色 UI 割裂，用户判定"丑到炸"。Next: 失败框必须用应用自己的主题对话框。]

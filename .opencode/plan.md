@@ -251,3 +251,7 @@
 - [x] Repaint split into staged/presenting forms; WM_PAINT stages only. Red 3 checks, green 142/840, MUT-V4 red, C0 0/0, C10 582/17078/0.
 - [ ] Known gap: the frame-skip short-circuit in RepaintStaged has no probe.
 - [ ] W5: live visual confirmation on a real remote desktop.
+## batch928 (2026-11-20)
+
+- [x] Failure reports: single ReportFailure entry, --ui-debug-port suppresses the modal box, dark themed dialog replaces MessageBoxW (17 sites cleared).
+- [ ] W5: verify the themed dialog's appearance visually in a normal (non-debug) run.
