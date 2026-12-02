@@ -162,6 +162,29 @@ RTSC_TEST(rdpgfx_client_advertises_after_create) {
     CHECK_EQ(pdu[1], static_cast<uint8_t>(0x00));
 }
 
+RTSC_TEST(rdpgfx_client_reports_caps_advertise_send_failure_after_server_create) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr, [&](const std::vector<uint8_t>& c) {
+        cap.Add(c);
+    });
+    RdpGfxClient client(transport);
+    CHECK(client.Start());
+    FeedDvcCaps(transport);
+    unsigned sends = 0;
+    transport.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        return ++sends == 1;  // accept CREATE_RSP, reject CAPS_ADVERTISE
+    });
+
+    FeedDvc(transport, ServerGraphicsCreateReq(7));
+
+    CHECK(client.channel_opened());
+    CHECK_EQ(client.channel_id(), static_cast<uint32_t>(7));
+    CHECK(client.transport_send_failed());
+    CHECK_EQ(client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(client.advertise_count(), static_cast<unsigned>(0));
+    CHECK(!client.ready());
+}
+
 RTSC_TEST(rdpgfx_client_confirm_enables_ready) {
     CapturedSend cap;
     DrdynvcClient transport(nullptr, [&](const std::vector<uint8_t>& c) {
@@ -498,6 +521,30 @@ RTSC_TEST(rdpgfx_client_sends_frame_acknowledge) {
     CHECK_EQ(pdu[0], static_cast<uint8_t>(0x0D));  // FRAMEACKNOWLEDGE
     CHECK_EQ(pdu[1], static_cast<uint8_t>(0x00));
     CHECK_EQ(pdu[4], static_cast<uint8_t>(20));    // pduLength = 20
+}
+
+RTSC_TEST(rdpgfx_client_reports_end_frame_acknowledge_send_failure) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr, [&](const std::vector<uint8_t>& c) {
+        cap.Add(c);
+    });
+    RdpGfxClient client(transport);
+    MakeReady(transport, client);
+    transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+    const std::vector<uint8_t> end = {
+        0x0C, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00,
+        0x05, 0x00, 0x00, 0x00};
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           client.channel_id(), end));
+
+    CHECK(client.transport_send_failed());
+    CHECK_EQ(client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(client.frame_acknowledge_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.total_frames_decoded(), static_cast<uint32_t>(1));
+    CHECK_EQ(client.last_frame_id(), static_cast<uint32_t>(5));
 }
 
 RTSC_TEST(rdpgfx_client_frame_acknowledge_before_open_fails) {

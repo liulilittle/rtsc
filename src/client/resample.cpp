@@ -307,6 +307,135 @@ void ResampleNearest(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
     }
 }
 
+void ResampleBilinear(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
+                      int dst_stride_px) {
+    // D-5: destination index g samples source coordinate
+    //     s = (g + 0.5) * S / D - 0.5 = ((2g + 1) * S - D) / (2D)
+    // clamped to [0, S-1], with the two neighbouring pixels weighted by the
+    // fractional part. Both axes use an integer denominator 2D, so the joint
+    // denominator is exactly (2Dx) * (2Dy) and the result is rounded half up
+    // ONCE against it; that makes the output independent of which axis ran
+    // first and removes the double-rounding skew a float implementation has.
+    //
+    // Horizontal interpolation runs once per SOURCE row and is cached across
+    // destination rows (the row indices are monotone), so an enlargement pays
+    // ~8 multiplies per destination pixel horizontally amortised plus 8
+    // vertically, not 16 per pixel.
+    struct AxisTap {
+        int i0 = 0;
+        int i1 = 0;
+        uint32_t w1 = 0;  // weight of i1 in units of 1/(2D); w0 = den - w1
+    };
+    const int nw = r.x1 - r.x0;
+    const int nh = r.y1 - r.y0;
+    if (nw <= 0 || nh <= 0) return;
+
+    const long long den_x = 2LL * r.dw;
+    const long long den_y = 2LL * r.dh;
+    const long long total = den_x * den_y;  // <= 2.68e8 for 8192x8192
+    ExactDivider div;
+    div.Reset(static_cast<uint64_t>(total));
+    // Horizontal sums are at most 255 * (2Dx) = 4.18e6, so the vertical product
+    // with (2Dy) reaches 6.85e10: the accumulator stays 64-bit.
+    const auto make_tap = [](int g, int S, int D, long long den) {
+        AxisTap t;
+        long long n = (2LL * g + 1) * S - D;
+        long long q = n / den;
+        long long rem = n - q * den;
+        if (rem < 0) {
+            q -= 1;
+            rem += den;
+        }
+        if (q < 0) {
+            q = 0;
+            rem = 0;
+        }
+        if (q >= S) {
+            q = S - 1;
+            rem = 0;
+        }
+        t.i0 = static_cast<int>(q);
+        t.i1 = (q + 1 < S) ? static_cast<int>(q + 1) : static_cast<int>(q);
+        t.w1 = static_cast<uint32_t>(rem);
+        return t;
+    };
+
+    const int cx = r.x0 - r.dx;  // first visible destination column
+    std::vector<AxisTap> xt(static_cast<size_t>(nw));
+    for (int i = 0; i < nw; ++i) {
+        xt[static_cast<size_t>(i)] =
+            make_tap(cx + i, r.sw, r.dw, den_x);
+    }
+
+    // Two-slot cache of horizontally interpolated source rows. The destination
+    // rows walk the source monotonically, so each source row is computed at
+    // most once (LRU keeps the row that is still needed for the next row).
+    struct Row {
+        int src = -1;
+        uint64_t last_use = 0;
+        std::vector<uint32_t> sum;  // nw * 4, weights in 1/(2Dx) units
+    };
+    Row rows[2];
+    rows[0].sum.resize(static_cast<size_t>(nw) * 4);
+    rows[1].sum.resize(static_cast<size_t>(nw) * 4);
+    uint64_t use_counter = 0;
+    const uint32_t den_x32 = static_cast<uint32_t>(den_x);
+
+    const auto horiz_row = [&](int sy) -> const uint32_t* {
+        int slot = 0;
+        for (int k = 0; k < 2; ++k) {
+            if (rows[k].src == sy) {
+                rows[k].last_use = ++use_counter;
+                return rows[k].sum.data();
+            }
+        }
+        slot = (rows[0].last_use <= rows[1].last_use) ? 0 : 1;
+        Row& row = rows[slot];
+        row.src = sy;
+        row.last_use = ++use_counter;
+        const uint8_t* srow = src + static_cast<size_t>(sy) * r.sw * 4;
+        for (int i = 0; i < nw; ++i) {
+            const AxisTap& t = xt[static_cast<size_t>(i)];
+            const uint8_t* p0 = srow + static_cast<size_t>(t.i0) * 4;
+            const uint8_t* p1 = srow + static_cast<size_t>(t.i1) * 4;
+            const uint32_t w1 = t.w1;
+            const uint32_t w0 = den_x32 - w1;
+            uint32_t* out = row.sum.data() + static_cast<size_t>(i) * 4;
+            out[0] = static_cast<uint32_t>(p0[0]) * w0 +
+                     static_cast<uint32_t>(p1[0]) * w1;
+            out[1] = static_cast<uint32_t>(p0[1]) * w0 +
+                     static_cast<uint32_t>(p1[1]) * w1;
+            out[2] = static_cast<uint32_t>(p0[2]) * w0 +
+                     static_cast<uint32_t>(p1[2]) * w1;
+            out[3] = static_cast<uint32_t>(p0[3]) * w0 +
+                     static_cast<uint32_t>(p1[3]) * w1;
+        }
+        return row.sum.data();
+    };
+
+    for (int y = r.y0; y < r.y1; ++y) {
+        const int gy = y - r.dy;
+        const AxisTap ty = make_tap(gy, r.sh, r.dh, den_y);
+        const uint32_t wy1 = ty.w1;
+        const uint32_t wy0 = static_cast<uint32_t>(den_y) - wy1;
+        const uint32_t* h0 = horiz_row(ty.i0);
+        const uint32_t* h1 = (ty.i1 == ty.i0) ? h0 : horiz_row(ty.i1);
+        uint8_t* drow =
+            dst + (static_cast<size_t>(y) * dst_stride_px + r.x0) * 4;
+        for (int i = 0; i < nw; ++i) {
+            const uint32_t* a = h0 + static_cast<size_t>(i) * 4;
+            const uint32_t* b = h1 + static_cast<size_t>(i) * 4;
+            uint8_t* o = drow + static_cast<size_t>(i) * 4;
+            for (int c = 0; c < 4; ++c) {
+                const uint64_t acc =
+                    static_cast<uint64_t>(a[c]) * wy0 +
+                    static_cast<uint64_t>(b[c]) * wy1;
+                o[c] = static_cast<uint8_t>(div.RoundDiv(acc));
+            }
+        }
+    }
+}
+
 void ResampleArea(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
                   int dst_stride_px) {
     // Exact coverage box on each axis (D-1: GDI's own box is approximate) with

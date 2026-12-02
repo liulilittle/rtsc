@@ -126,13 +126,33 @@ class GraphicsPipeline {
     // those is what makes a naive client flicker while mstsc does not: the
     // window only needs the changed rectangle, and a frame that changes
     // nothing needs no paint at all.
+    //
+    // batch942: the changed pixels are kept as a small set of rectangles
+    // (dirty_regions()) instead of one box. Two small updates 1700 px apart
+    // union into a box covering almost the whole desktop, so every frame
+    // between them re-scales and re-uploads nearly a full screen. The box is
+    // still reported for callers that only need "something changed and
+    // roughly where"; the per-rectangle set is what keeps a far-apart pair of
+    // carets cheap.
+    static constexpr size_t kMaxDirtyRegions = 8;
+
     const Rect& dirty_region() const noexcept { return dirty_region_; }
+    // The merged, clipped update rectangles (never more than
+    // kMaxDirtyRegions). Empty when nothing changed.
+    const std::vector<Rect>& dirty_regions() const noexcept {
+        return dirty_regions_;
+    }
     bool dirty() const noexcept { return !dirty_region_.empty(); }
-    void clear_dirty() noexcept { dirty_region_ = Rect(); }
+    void clear_dirty() noexcept {
+        dirty_regions_.clear();
+        dirty_region_ = Rect();
+    }
 
     // Marks the whole surface dirty (a fresh surface has unknown contents).
     void mark_all_dirty() noexcept {
-        dirty_region_ = Rect{0, 0, surface_.width(), surface_.height()};
+        dirty_regions_.assign(
+            1, Rect{0, 0, surface_.width(), surface_.height()});
+        dirty_region_ = dirty_regions_.front();
     }
 
     // Applies one parsed fast-path output PDU (bitmap / palette / synchronize /
@@ -409,6 +429,15 @@ class GraphicsPipeline {
     void set_fit(bool fit) noexcept { fit_ = fit; }
     bool fit() const noexcept { return fit_; }
 
+    // batch942 (H2/R15): pan the zoomed view. Ignored in fit mode (the whole
+    // image is always visible). Clamped inside ComputeViewTransform.
+    void set_pan(int x, int y) noexcept {
+        pan_x_ = x;
+        pan_y_ = y;
+    }
+    int pan_x() const noexcept { return pan_x_; }
+    int pan_y() const noexcept { return pan_y_; }
+
     // The destination rectangle for a viewport of view_w x view_h.
     ViewTransform view_transform(int view_w, int view_h) const;
 
@@ -416,6 +445,17 @@ class GraphicsPipeline {
     // state. Bars outside the image are black; fit fills the viewport exactly, so
     // it leaves none.
     void RenderTo(ui::Surface& dst) const;
+
+    // batch942 (R14): RenderTo splits the scale pass into destination-row bands
+    // and resamples them on parallel threads (each band writes disjoint rows;
+    // the resampler's scratch buffers are thread_local, so the output is
+    // bit-identical to one band). `bands` 0 selects the automatic count:
+    // clamp(hardware_concurrency, 4, 16). A dirty rectangle below the parallel
+    // threshold still runs single-threaded, because the wake-up cost exceeds
+    // the work. Tests set 1 to compare against a single-threaded reference.
+    static void set_render_band_count_for_test(unsigned bands) noexcept {
+        render_band_count_for_test_ = bands;
+    }
 
     // Same compositing, restricted to the destination pixels that the given
     // surface rectangle maps onto. Callers pass dirty_region() so a caret or a
@@ -448,6 +488,13 @@ class GraphicsPipeline {
     // is what lets the render loop repaint a window drag without touching
     // the rest of the desktop.
     void MarkSurfaceRectDirty(int dst_x, int dst_y, int w, int h);
+
+    // Adds one already-clipped, non-empty surface rectangle to the dirty set:
+    // merges it into an existing rectangle when they intersect or when the
+    // union grows the covered area by less than the merge threshold, appends
+    // it otherwise, and collapses the cheapest pair when the set is full. A
+    // rectangle covering the whole surface collapses the set to that one.
+    void MarkDirtyRect(const Rect& r);
 
     // Same, for a write into an offscreen surface that the current Surface to
     // Output mapping displays. The rectangle is given in that surface's own
@@ -641,7 +688,12 @@ class GraphicsPipeline {
     static constexpr int kArrowHeight = 19;
 
     // Composites the remote pointer over the rendered viewport when visible.
-    void DrawCursor(ui::Surface& dst, const ViewTransform& vt) const;
+    // Only pixels inside `clip` are written: RenderTo presents exactly the
+    // rectangle it reports, and a cursor drawn outside that rectangle would
+    // either never reach the window (leaving the arrow missing) or, worse,
+    // modify a front buffer region the caller was told was untouched.
+    void DrawCursor(ui::Surface& dst, const ViewTransform& vt,
+                    const Rect& clip) const;
 
     // Decodes a TS_COLORPOINTERATTRIBUTE / TS_POINTERATTRIBUTE update into
     // cached_pointer_. `has_xor_bpp` distinguishes the two structures: the color
@@ -685,6 +737,9 @@ class GraphicsPipeline {
     // Bounding box of pixels changed since clear_dirty(). Empty == idle.
     // The constructor marks the whole surface (see GraphicsPipeline::GraphicsPipeline).
     Rect dirty_region_;
+    // The merged update rectangles the box bounds. Always a subset of the
+    // surface and never more than kMaxDirtyRegions; empty when clean.
+    std::vector<Rect> dirty_regions_;
     bool has_pointer_ = false;
     uint16_t pointer_x_ = 0;
     uint16_t pointer_y_ = 0;
@@ -700,6 +755,12 @@ class GraphicsPipeline {
     // Smart sizing (fit to window) is off by default: the default view is 1:1
     // (contract view.h:86-87 / tools/rtsc_gui/main.cpp:304-306).
     bool fit_ = false;
+    // R15 pan offset (zoom mode only; fit ignores it).
+    int pan_x_ = 0;
+    int pan_y_ = 0;
+    // R14: 0 = automatic band count; tests pin 1 for a single-threaded
+    // reference and >=2 to exercise the parallel path deterministically.
+    static unsigned render_band_count_for_test_;
 };
 
 }  // namespace rtsc::client

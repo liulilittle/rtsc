@@ -25,25 +25,33 @@ struct ViewTransform {
     int y = 0;
     int width = 0;
     int height = 0;
-    // Requested zoom factor (fit == false). In fit mode the two axes scale
-    // independently, so no single factor describes the painted geometry; this
-    // field then holds the smaller of the two ratios. Exactness is judged on
-    // the integer sizes and on scale_x/scale_y, never on `scale`
-    // (docs/spec/scaling-evidence.md E5).
+    // Requested zoom factor (fit == false). In fit mode the two axes share one
+    // factor (the smaller of the two ratios), so `scale`, `scale_x` and
+    // `scale_y` are all that factor (docs/spec/scaling-evidence.md D-5/R9).
     double scale = 1.0;
-    // Actual per-axis ratios (width/src_w, height/src_h). In fit they are
-    // dst_w/src_w and dst_h/src_h; in zoom mode they differ from `zoom` only by
-    // the rounding of the integer destination size.
+    // Actual per-axis ratios (width/src_w, height/src_h). In fit they are both
+    // the single fitted ratio and are NOT recomputed from the rounded integer
+    // size, so scale_x == scale_y exactly (error 0, well inside the 1e-9
+    // contract). In zoom mode they differ from `zoom` only by the rounding of
+    // the integer destination size.
     double scale_x = 1.0;
     double scale_y = 1.0;
+    // Pan offset added to the centred zoom origin (zoom > 1 only). The value is
+    // clamped inside ComputeViewTransform so the image always covers the
+    // viewport: x is kept within [min(0, dst_w - width), max(0, (dst_w - width)/2)].
+    // Fit ignores it (the whole image is always visible).
+    int pan_x = 0;
+    int pan_y = 0;
 };
 
-// Which resampling rule a view uses. The three cases mirror the measured
-// reference behaviour (docs/spec/scaling-evidence.md section 2):
-//   kExact  - destination size equals source size: pixel-exact copy.
-//   kNearest- enlargement: every destination pixel is a copy of a source pixel.
-//   kArea   - reduction: coverage-weighted area average.
-enum class Resample { kExact, kNearest, kArea };
+// Which resampling rule a view uses. The cases mirror the contract in
+// docs/spec/scaling-evidence.md section 2 (as amended by D-5):
+//   kExact   - destination size equals source size: pixel-exact copy.
+//   kNearest - legacy point-sampling rule, retained for reference; the product
+//              no longer selects it for enlargement.
+//   kArea    - reduction: coverage-weighted area average.
+//   kBilinear- enlargement: 2x2 weighted interpolation (D-5, owner decision).
+enum class Resample { kExact, kNearest, kArea, kBilinear };
 
 // Picks the rule for a transform. `sw`/`sh` are the source dimensions. A view
 // whose size matches the source is exact even when it is offset: the criterion
@@ -69,29 +77,35 @@ inline int ZoomPresetIndex(double zoom) {
 // Computes the destination rectangle for a source image (src_w x src_h) inside
 // a dst_w x dst_h viewport.
 //
-//   fit == true : the source is stretched into the whole viewport with one
-//                 factor per axis, scale_x = dst_w/src_w and
-//                 scale_y = dst_h/src_h; the destination rectangle is the
-//                 viewport at (0,0). This is mstsc's smart sizing: StretchBlt's
-//                 target rectangle is the window client area, whose two axes
-//                 are independent (docs/spec/scaling-evidence.md E1), so the
-//                 aspect ratio is not preserved.
+//   fit == true : the source is letterboxed into the viewport with ONE factor
+//                 on both axes, scale_x = scale_y = min(dst_w/src_w,
+//                 dst_h/src_h); the destination rectangle is centred and the
+//                 surrounding bars are left for the presenter to clear. The
+//                 aspect ratio is preserved (docs/spec/scaling-evidence.md R9);
+//                 `pan_x`/`pan_y` are ignored.
 //   fit == false: the source is scaled by `zoom` on both axes (1.0 == 1:1) and
-//                 the result is centred.
+//                 the result is centred. At zoom > 1 the centred origin is
+//                 shifted by pan_x/pan_y, then clamped to
+//                 [min(0, dst_w - width), max(0, (dst_w - width)/2)] (same for
+//                 y), so the view can reach all four corners without bars.
 ViewTransform ComputeViewTransform(int src_w, int src_h, int dst_w, int dst_h,
-                                   double zoom, bool fit);
+                                   double zoom, bool fit, int pan_x = 0,
+                                   int pan_y = 0);
 
 // Scales an RGBA8888 source into `dst` at (vt.x, vt.y) with size
-// vt.width x vt.height, following the sampling behaviour measured for mstsc:
+// vt.width x vt.height, following the contract in
+// docs/spec/scaling-evidence.md (section 2 + deviations):
 //   1:1 (destination size == source size)      -> exact row copy (no loss);
-//   scale > 1 (any factor, incl. 2x/3x/1.37x)  -> nearest-neighbour block copy;
+//   scale > 1 (any factor, incl. 2x/3x/1.37x)  -> bilinear interpolation
+//                                                 (D-5, owner decision);
 //   scale < 1                                  -> area average (coverage weighted,
 //                                                 half-pixel centred).
-// The 1:1 case is the BitBlt(SRCCOPY) branch of mstscax!FUN_18003444c; the
-// upscale case is the nearest-neighbour behaviour of GDI HALFTONE measured at
-// 2x/3x/1.37x. Downscale area averaging is an intentional improvement over
-// GDI's approximate box (deviation D-1), and alpha is averaged with the same
-// weight as R/G/B (deviation D-2). See docs/spec/scaling-evidence.md.
+// The 1:1 case is the BitBlt(SRCCOPY) branch of mstscax!FUN_18003444c.
+// Enlargement used to be nearest-neighbour (the measured GDI HALFTONE rule);
+// it is now bilinear by owner decision (deviation D-5) and the two are no
+// longer byte-identical at integer factors. Downscale area averaging is an
+// intentional improvement over GDI's approximate box (deviation D-1), and alpha
+// is resampled with the same weight as R/G/B (deviations D-2/D-5).
 // Destination pixels outside the viewport are clipped. The default view is 1:1,
 // so the common path is the exact copy.
 void ScaleSurface(const ui::Surface& src, ui::Surface& dst,
@@ -140,12 +154,31 @@ struct ZoomState {
     // (contract view.h:86-87 / tools/rtsc_gui/main.cpp:304-306).
     bool fit = false;
     bool ctrl = false;  // Ctrl is held (VK_CONTROL); enables fine wheel zoom.
+    // Pan offset carried into ComputeViewTransform when zoom > 1 (H1/R15).
+    // Always <= 0 after clamping: 0 shows the top-left source corner, the
+    // most negative value shows the bottom-right one. Reset when fit is on or
+    // the view is not enlarged.
+    int pan_x = 0;
+    int pan_y = 0;
+    // Left-button drag state: allowed only while zoom > 1, and only while the
+    // front-end has not asked us to forward the button to the remote desktop.
+    // `drag_last_x/y` are the last viewport position seen during the drag; a
+    // kMouseMove with the button held moves pan by the delta. These fields are
+    // public so the front-end can reset a stranded drag after a lost release.
+    bool dragging = false;
+    int drag_last_x = 0;
+    int drag_last_y = 0;
 };
 
 // Applies one input event to `state`. Returns true when the event was consumed
 // by the view (so the caller must not forward it to the server). Wheel zooms in
 // / out (Ctrl held = finer step) and leaves fit mode; Ctrl+digit and the UI
 // command events select a preset (see kCmdZoomPresetFirst) or fit to window.
+// While zoom > 1 a left-button drag (press, move, release) pans the view: the
+// press starts a drag, each move shifts pan_x/pan_y by the pointer delta, and
+// the release ends it. All three are consumed while dragging so the remote
+// desktop does not also see a click-drag. A kMouseMove without a drag pans
+// nothing and is not consumed.
 // The window-only commands (fullscreen, connection info, smart card) are not
 // handled here because they need the window/dialog, not the zoom state.
 bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state);

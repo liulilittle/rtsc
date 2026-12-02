@@ -1192,6 +1192,42 @@ RTSC_TEST(client_register_channel_forwards_to_driver) {
     CHECK_EQ(vc_calls, 1);
 }
 
+RTSC_TEST(client_unregister_channel_removes_old_id_and_routes_new_id) {
+    auto driver = MakeDriver();
+    rtsc::client::Client client(std::move(driver), 16, 16);
+    CHECK(DriveToActive(client.driver()));
+    CHECK(client.active());
+
+    constexpr uint16_t old_id = 1004;
+    constexpr uint16_t new_id = 2004;
+    int old_calls = 0;
+    int new_calls = 0;
+    client.RegisterChannel(old_id,
+                           [&](const uint8_t*, size_t) { ++old_calls; });
+    CHECK(client.UnregisterChannel(old_id));
+    // A second erase must report that the old map key is already absent.
+    CHECK(!client.UnregisterChannel(old_id));
+    CHECK(!client.driver().HasChannelHandlerForTest(old_id));
+    client.RegisterChannel(new_id,
+                           [&](const uint8_t*, size_t) { ++new_calls; });
+
+    const std::vector<uint8_t> payload = {0x0C, 0x00};
+    const auto old_pdu = rtsc::proto::McsSendData::build_indication(
+        0x03EA, old_id, payload);
+    auto step = client.driver().OnData(old_pdu.data(), old_pdu.size());
+    CHECK(!step.failed);
+    CHECK_EQ(old_calls, 0);
+    CHECK_EQ(new_calls, 0);
+    CHECK_EQ(client.driver().unrouted_channel_count(), static_cast<size_t>(1));
+
+    const auto new_pdu = rtsc::proto::McsSendData::build_indication(
+        0x03EA, new_id, payload);
+    step = client.driver().OnData(new_pdu.data(), new_pdu.size());
+    CHECK(!step.failed);
+    CHECK_EQ(old_calls, 0);
+    CHECK_EQ(new_calls, 1);
+}
+
 // ---- ConnectionDriver: post-active application send path -------------------
 
 RTSC_TEST(connection_driver_sends_application_and_channel_pdus_over_tls) {

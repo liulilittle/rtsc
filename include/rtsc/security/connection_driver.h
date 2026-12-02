@@ -142,6 +142,12 @@ class ConnectionDriver {
         channel_handlers_[channel_id] = std::move(handler);
     }
 
+    // Removes a static virtual-channel handler and its map entry. Returns true
+    // only when a registered channel id was erased.
+    bool EraseChannelHandler(uint16_t channel_id) {
+        return channel_handlers_.erase(channel_id) != 0;
+    }
+
     // Test hook: deliver one static virtual-channel message to the registered
     // handler, exactly as OnData does for a post-active MCS Send Data PDU.
     void DeliverChannelPduForTest(uint16_t channel_id,
@@ -158,6 +164,12 @@ class ConnectionDriver {
         machine_.state().static_virtual_channels = std::move(ids);
     }
     size_t unrouted_channel_count() const { return unrouted_channel_count_; }
+
+    // Test hook: observe whether a map key exists independently of whether its
+    // callable is empty. This distinguishes true unregister from a tombstone.
+    bool HasChannelHandlerForTest(uint16_t channel_id) const {
+        return channel_handlers_.find(channel_id) != channel_handlers_.end();
+    }
 
     // Maps a static virtual channel name (as advertised in the Client Network
     // Data, in order) to the MCS channel id the server assigned in the Server

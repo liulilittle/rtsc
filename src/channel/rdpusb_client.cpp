@@ -93,7 +93,7 @@ void RdpUsbClient::OnChannelCreated(uint32_t channel_id) {
                 rtsc::proto::RdpUsbStreamId::kProxy);
             cc.header.function_id =
                 static_cast<uint32_t>(rtsc::proto::RdpUsbFunction::kChannelCreated);
-            SendControl(cc.encode());
+            if (!SendControl(cc.encode())) return;
             state_ = State::kReady;
         }
         return;
@@ -101,7 +101,6 @@ void RdpUsbClient::OnChannelCreated(uint32_t channel_id) {
     const auto it = channel_to_device_.find(channel_id);
     if (it == channel_to_device_.end()) return;
     Device& d = devices_[it->second];
-    d.channel_open = true;
 
     rtsc::proto::RdpUsbAddDevice add;
     add.header.interface_id = rtsc::proto::RdpUsbHeader::MakeInterfaceId(
@@ -119,8 +118,20 @@ void RdpUsbClient::OnChannelCreated(uint32_t channel_id) {
         add.capabilities.supported_usb_version = info.supported_usb_version;
         add.capabilities.device_is_high_speed = info.high_speed ? 1 : 0;
     }
-    SendOnChannel(channel_id, add.encode());
+    if (!SendOnChannel(channel_id, add.encode())) {
+        // The channel was opened by DVC, but the device announcement was not
+        // accepted by the reliable sender. Do not leave a local device that
+        // the peer never learned about, and do not notify the provider.
+        const uint32_t usb_device = it->second;
+        channel_to_device_.erase(it);
+        devices_.erase(usb_device);
+        if (last_device_channel_ == channel_id) last_device_channel_ = 0;
+        transport_->CloseChannel(channel_id);
+        return;
+    }
+    d.channel_open = true;
     ++add_device_count_;
+    if (provider_ != nullptr) provider_->OnDeviceAdded(d.usb_device, d.device->info());
 }
 
 void RdpUsbClient::OnChannelData(uint32_t channel_id,
@@ -200,7 +211,7 @@ void RdpUsbClient::OnControlMessage(const std::vector<uint8_t>& msg) {
         rsp.header.message_id = header.message_id;
         rsp.capability = rtsc::proto::kRdpUsbRimCapabilityVersion01;
         rsp.result = 0;
-        SendControl(rsp.encode(true));
+        if (!SendControl(rsp.encode(true))) return;
         return;
     }
     if (iface == static_cast<uint32_t>(
@@ -303,15 +314,15 @@ void RdpUsbClient::OnDeviceMessage(uint32_t channel_id,
     }
 }
 
-void RdpUsbClient::SendControl(const std::vector<uint8_t>& msg) {
-    if (control_channel_ == 0 || transport_ == nullptr) return;
-    transport_->SendChannelData(control_channel_, msg);
+bool RdpUsbClient::SendControl(const std::vector<uint8_t>& msg) {
+    if (control_channel_ == 0 || transport_ == nullptr) return false;
+    return transport_->SendChannelData(control_channel_, msg);
 }
 
-void RdpUsbClient::SendOnChannel(uint32_t channel_id,
+bool RdpUsbClient::SendOnChannel(uint32_t channel_id,
                                  const std::vector<uint8_t>& msg) {
-    if (transport_ == nullptr) return;
-    transport_->SendChannelData(channel_id, msg);
+    if (transport_ == nullptr) return false;
+    return transport_->SendChannelData(channel_id, msg);
 }
 
 bool RdpUsbClient::AddDevice(const usb::UsbDeviceInfo& info) {
@@ -321,12 +332,16 @@ bool RdpUsbClient::AddDevice(const usb::UsbDeviceInfo& info) {
     std::unique_ptr<usb::UsbDevice> device =
         enumerator_->Open(info.instance_id);
     if (device == nullptr) return false;
-    SendControl(rtsc::proto::BuildRdpUsbAddVirtualChannel());
+    if (!SendControl(rtsc::proto::BuildRdpUsbAddVirtualChannel())) {
+        return false;
+    }
     ++add_virtual_channel_count_;
 
-    const uint32_t usb_device = next_usb_device_++;
+    const uint32_t usb_device = next_usb_device_;
     const uint32_t channel_id =
         transport_->CreateChannel(rtsc::proto::kRdpUsbChannelName);
+    if (channel_id == 0) return false;
+    ++next_usb_device_;
 
     Device d;
     d.usb_device = usb_device;
@@ -336,8 +351,20 @@ bool RdpUsbClient::AddDevice(const usb::UsbDeviceInfo& info) {
     devices_[usb_device] = std::move(d);
     channel_to_device_[channel_id] = usb_device;
     last_device_channel_ = channel_id;
-    if (provider_ != nullptr) provider_->OnDeviceAdded(usb_device, info);
     return true;
+}
+
+size_t RdpUsbClient::pending_channels() const {
+    size_t pending = 0;
+    for (const auto& entry : devices_) {
+        // A tracked device whose DYNVC_CREATE_RSP has not arrived yet: the
+        // CREATE was accepted, but ADD_DEVICE cannot be sent until the
+        // channel opens. DrdynvcClient::pending_channels() counts the same
+        // transport-level request; this mirrors it for the channels this
+        // handler owns.
+        if (!entry.second.channel_open) ++pending;
+    }
+    return pending;
 }
 
 bool RdpUsbClient::IsDeviceTracked(const std::string& instance_id) const {
@@ -465,7 +492,13 @@ void RdpUsbClient::HandleIoControl(
         // [MS-RDPEUSB] 2.2.6.3: the device returned more data than the server
         // allowed, so the client MUST terminate the dynamic virtual channel.
         ++io_control_overflow_count_;
-        if (transport_ != nullptr) transport_->CloseChannel(channel_id);
+        // The close is the observable recovery action: when the reliable
+        // sender refuses it the channel stays open with an unserviceable
+        // device, so the refusal is counted exactly like the RemoveDevice
+        // path rather than silently dropped.
+        if (transport_ == nullptr || !transport_->CloseChannel(channel_id)) {
+            ++close_failure_count_;
+        }
         return;
     }
     if (ok) {
@@ -491,8 +524,9 @@ void RdpUsbClient::HandleIoControl(
     c.hresult = hresult;
     c.information = information;
     c.output_buffer = output;
-    SendOnChannel(channel_id, c.encode());
-    ++io_control_completion_count_;
+    if (SendOnChannel(channel_id, c.encode())) {
+        ++io_control_completion_count_;
+    }
 }
 
 void RdpUsbClient::ExecuteUrb(Device& d, const rtsc::proto::RdpUsbTsUrb& urb,
@@ -844,7 +878,7 @@ void RdpUsbClient::CompleteUrb(uint32_t channel_id, uint32_t interface_id,
         c.ts_urb_result = result;
         c.hresult = 0;
         c.output_buffer = output;
-        SendOnChannel(channel_id, c.encode());
+        if (!SendOnChannel(channel_id, c.encode())) return;
     } else {
         rtsc::proto::RdpUsbUrbCompletionNoData c;
         c.header.interface_id = interface_id;
@@ -853,7 +887,7 @@ void RdpUsbClient::CompleteUrb(uint32_t channel_id, uint32_t interface_id,
         c.request_id = request_id;
         c.ts_urb_result = result;
         c.hresult = 0;
-        SendOnChannel(channel_id, c.encode());
+        if (!SendOnChannel(channel_id, c.encode())) return;
     }
     ++urb_completion_count_;
 }

@@ -147,6 +147,51 @@ RTSC_TEST(display_control_flushes_pending_layout_after_caps) {
     CHECK_EQ(pdu[12], static_cast<uint8_t>(0x01));  // NumMonitors = 1
 }
 
+RTSC_TEST(display_control_pending_layout_send_failure_preserves_request) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr,
+                            [&](const std::vector<uint8_t>& c) {
+                                cap.Add(c);
+                            });
+    DisplayControlClient client(transport);
+    CHECK(client.Start());
+    CHECK(!client.SetMonitors({Monitor1024x768()}));
+    transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kCreate, 0,
+                           client.channel_id(), {0, 0, 0, 0}));
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           client.channel_id(), CapsPdu(4, 8192, 8192)));
+
+    CHECK(client.ready());
+    CHECK(client.transport_send_failed());
+    CHECK_EQ(client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK(client.has_pending());
+    CHECK_EQ(client.layout_count(), static_cast<unsigned>(0));
+}
+
+RTSC_TEST(display_control_ready_layout_send_failure_preserves_request) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr,
+                            [&](const std::vector<uint8_t>& c) {
+                                cap.Add(c);
+                            });
+    DisplayControlClient client(transport);
+    MakeReady(transport, client, 4, 8192, 8192);
+    transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+
+    CHECK(!client.SetMonitors({Monitor1024x768()}));
+
+    CHECK(client.transport_send_failed());
+    CHECK_EQ(client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK(client.has_pending());
+    CHECK_EQ(client.layout_count(), static_cast<unsigned>(0));
+}
+
 RTSC_TEST(display_control_sends_layout_when_ready) {
     CapturedSend cap;
     DrdynvcClient transport(nullptr,

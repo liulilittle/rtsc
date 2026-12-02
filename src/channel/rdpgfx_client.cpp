@@ -38,6 +38,8 @@ void RdpGfxClient::Reset() {
     // session, so the counters restart with it (the other clients already do
     // this for their counters).
     advertise_count_ = 0;
+    transport_send_failed_ = false;
+    transport_send_fail_count_ = 0;
     frame_acknowledge_count_ = 0;
     cache_import_offer_count_ = 0;
     cache_import_reply_count_ = 0;
@@ -54,7 +56,10 @@ bool RdpGfxClient::SendCapsAdvertise() {
     const std::vector<uint8_t> pdu = advertise_minimal_
         ? rtsc::proto::WriteRdpGfxCapsAdvertiseMinimal()
         : rtsc::proto::WriteRdpGfxCapsAdvertiseFull(v10_flags_);
-    if (!transport_.SendChannelData(channel_id_, pdu)) return false;
+    if (!transport_.SendChannelData(channel_id_, pdu)) {
+        MarkTransportSendFailure();
+        return false;
+    }
     ++advertise_count_;
     return true;
 }
@@ -66,7 +71,10 @@ bool RdpGfxClient::SendFrameAcknowledge(uint32_t queue_depth, uint32_t frame_id,
     if (!channel_opened_ || channel_id_ == 0 || !ready_) return false;
     const std::vector<uint8_t> pdu = rtsc::proto::WriteRdpGfxFrameAcknowledge(
         queue_depth, frame_id, total_frames_decoded);
-    if (!transport_.SendChannelData(channel_id_, pdu)) return false;
+    if (!transport_.SendChannelData(channel_id_, pdu)) {
+        MarkTransportSendFailure();
+        return false;
+    }
     ++frame_acknowledge_count_;
     return true;
 }
@@ -82,7 +90,10 @@ bool RdpGfxClient::SendCacheImportOffer(
     // list that cannot be described. Sending that as a DYNVC_DATA payload put a
     // zero-length graphics PDU on the wire and reported success.
     if (pdu.empty()) return false;
-    if (!transport_.SendChannelData(channel_id_, pdu)) return false;
+    if (!transport_.SendChannelData(channel_id_, pdu)) {
+        MarkTransportSendFailure();
+        return false;
+    }
     ++cache_import_offer_count_;
     return true;
 }
@@ -96,7 +107,10 @@ bool RdpGfxClient::SendQoeFrameAcknowledge(uint32_t frame_id,
     if (!channel_opened_ || channel_id_ == 0 || !ready_) return false;
     const std::vector<uint8_t> pdu = rtsc::proto::WriteRdpGfxQoeFrameAcknowledge(
         frame_id, timestamp, time_diff_se, time_diff_edr);
-    if (!transport_.SendChannelData(channel_id_, pdu)) return false;
+    if (!transport_.SendChannelData(channel_id_, pdu)) {
+        MarkTransportSendFailure();
+        return false;
+    }
     ++qoe_frame_acknowledge_count_;
     return true;
 }
@@ -566,6 +580,13 @@ void RdpGfxClient::OnChannelClosed(uint32_t channel_id) {
     cache_import_offer_count_ = 0;
     qoe_frame_acknowledge_count_ = 0;
     confirm_count_ = 0;
+    transport_send_failed_ = false;
+    transport_send_fail_count_ = 0;
+}
+
+void RdpGfxClient::MarkTransportSendFailure() {
+    transport_send_failed_ = true;
+    ++transport_send_fail_count_;
 }
 
 }  // namespace rtsc::channel

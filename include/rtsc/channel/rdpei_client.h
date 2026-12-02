@@ -139,6 +139,10 @@ class RdpeiClient : public IDrdynvcListener {
     unsigned malformed_pdu_count() const { return malformed_pdu_count_; }
     unsigned dropped_blocks() const { return dropped_blocks_; }
     size_t bytes_captured() const { return bytes_captured_; }
+    bool transport_send_failed() const { return transport_send_failed_; }
+    unsigned transport_send_fail_count() const {
+        return transport_send_fail_count_;
+    }
 
     // ---- IDrdynvcListener --------------------------------------------------
     void OnCapsResponse(uint16_t version) override;
@@ -149,7 +153,7 @@ class RdpeiClient : public IDrdynvcListener {
 
  private:
     void OnMessage(const std::vector<uint8_t>& message);
-    void SendSndin(rtsc::proto::SndinMsg msg,
+    bool SendSndin(rtsc::proto::SndinMsg msg,
                    const std::vector<uint8_t>& body);
     // Builds the client's Sound Formats answer: the local device's formats
     // filtered down to what the server offered (a subset, as required by
@@ -190,6 +194,8 @@ class RdpeiClient : public IDrdynvcListener {
     unsigned malformed_pdu_count_ = 0;
     unsigned dropped_blocks_ = 0;
     size_t bytes_captured_ = 0;
+    bool transport_send_failed_ = false;
+    unsigned transport_send_fail_count_ = 0;
 };
 
 }  // namespace rtsc::channel

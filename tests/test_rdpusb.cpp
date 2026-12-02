@@ -1277,6 +1277,106 @@ RTSC_TEST(drdynvc_send_refused_for_unknown_channel) {
     CHECK_EQ(t.refused_data_count(), static_cast<unsigned>(1));
 }
 
+RTSC_TEST(drdynvc_reliable_sender_failure_is_reported) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    const uint32_t id = t.CreateChannel("URBDRC");
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kCreate, 0, id, {0, 0, 0, 0}));
+    t.SetReliableSendFn([](const std::vector<uint8_t>&) { return false; });
+
+    const size_t before = cap.chunks.size();
+    CHECK(!t.SendChannelData(id, {0x41, 0x42}));
+    CHECK_EQ(cap.chunks.size(), before);
+}
+
+RTSC_TEST(drdynvc_reliable_caps_failure_does_not_mark_transport_ready) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    t.SetReliableSendFn([](const std::vector<uint8_t>&) { return false; });
+
+    FeedDvc(t, {0x50, 0x00, 0x01, 0x00});
+    CHECK(!t.ready());
+    CHECK_EQ(t.caps_response_count(), static_cast<unsigned>(0));
+    CHECK_EQ(cap.chunks.size(), static_cast<size_t>(0));
+}
+
+RTSC_TEST(drdynvc_reliable_server_create_failure_does_not_open_channel) {
+    struct Listener final : rtsc::channel::IDrdynvcListener {
+        unsigned data = 0;
+        bool OnChannelCreateRequest(const std::string&) override { return true; }
+        void OnChannelData(uint32_t, const std::vector<uint8_t>&) override {
+            ++data;
+        }
+    } listener;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(&listener,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    t.SetReliableSendFn([](const std::vector<uint8_t>&) { return false; });
+
+    FeedDvc(t, {0x10, 0x07, 'U', 'R', 'B', 'D', 'R', 'C', 0});
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kDataFirst, 0, 7, {0x41}));
+    CHECK_EQ(listener.data, static_cast<unsigned>(0));
+    CHECK_EQ(cap.chunks.size(), static_cast<size_t>(0));
+}
+
+RTSC_TEST(drdynvc_partial_reliable_send_failure_is_not_success) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    const uint32_t id = t.CreateChannel("URBDRC");
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kCreate, 0, id, {0, 0, 0, 0}));
+    unsigned attempts = 0;
+    unsigned accepted = 0;
+    t.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        ++attempts;
+        if (attempts == 1) ++accepted;
+        return attempts == 1;
+    });
+
+    const std::vector<uint8_t> payload(3000, 0x5A);
+    CHECK(!t.SendChannelData(id, payload));
+    CHECK_EQ(attempts, static_cast<unsigned>(2));
+    CHECK_EQ(accepted, static_cast<unsigned>(1));
+}
+
+RTSC_TEST(drdynvc_reliable_create_failure_does_not_leave_pending_channel) {
+    rtsc::channel::DrdynvcClient t(
+        nullptr, [](const std::vector<uint8_t>&) {});
+    t.SetReliableSendFn([](const std::vector<uint8_t>&) { return false; });
+
+    CHECK_EQ(t.CreateChannel("URBDRC"), static_cast<uint32_t>(0));
+    CHECK_EQ(t.pending_channels(), static_cast<size_t>(0));
+}
+
+RTSC_TEST(drdynvc_reliable_close_failure_preserves_open_channel) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient t(nullptr,
+                                   [&](const std::vector<uint8_t>& c) {
+                                       cap.Add(c);
+                                   });
+    const uint32_t id = t.CreateChannel("URBDRC");
+    FeedDvc(t, rtsc::proto::BuildDynvcPdu(
+                   rtsc::proto::DynvcCmd::kCreate, 0, id, {0, 0, 0, 0}));
+    t.SetReliableSendFn([](const std::vector<uint8_t>&) { return false; });
+
+    CHECK(!t.CloseChannel(id));
+    t.SetReliableSendFn([](const std::vector<uint8_t>&) { return true; });
+    CHECK(t.SendChannelData(id, {0x43}));
+}
+
 RTSC_TEST(drdynvc_send_refused_after_local_close) {
     CapturedSend cap;
     rtsc::channel::DrdynvcClient t(nullptr,
@@ -1634,6 +1734,105 @@ std::vector<uint8_t> SendTransferIn(rtsc::channel::DrdynvcClient& transport,
 
 }  // namespace
 
+RTSC_TEST(rdpusb_client_add_device_rejects_control_send_failure) {
+    struct Provider final : rtsc::channel::ITvcProvider {
+        unsigned added = 0;
+        void OnDeviceAdded(uint32_t, const rtsc::usb::UsbDeviceInfo&) override {
+            ++added;
+        }
+    } provider;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport, &provider);
+    MakeUsbClientReady(transport, client);
+    transport.SetReliableSendFn([](const std::vector<uint8_t>&) {
+        return false;
+    });
+
+    rtsc::usb::UsbDeviceInfo info;
+    info.instance_id = "USB\\VID_C2&PID_0001\\CONTROL_FAIL";
+    CHECK(!client.AddDevice(info));
+    CHECK_EQ(client.device_count(), static_cast<size_t>(0));
+    CHECK_EQ(client.add_virtual_channel_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.pending_channels(), static_cast<size_t>(0));
+    CHECK_EQ(client.last_device_channel(), static_cast<uint32_t>(0));
+    CHECK_EQ(provider.added, static_cast<unsigned>(0));
+}
+
+RTSC_TEST(rdpusb_client_add_device_rejects_create_send_failure) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    MakeUsbClientReady(transport, client);
+    unsigned attempts = 0;
+    transport.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        ++attempts;
+        return attempts == 1;  // ADD_VIRTUAL_CHANNEL only.
+    });
+
+    rtsc::usb::UsbDeviceInfo info;
+    info.instance_id = "USB\\VID_C2&PID_0001\\CREATE_FAIL";
+    CHECK(!client.AddDevice(info));
+    CHECK_EQ(attempts, static_cast<unsigned>(2));
+    CHECK_EQ(client.device_count(), static_cast<size_t>(0));
+    CHECK_EQ(client.add_virtual_channel_count(), static_cast<unsigned>(1));
+    CHECK_EQ(client.pending_channels(), static_cast<size_t>(0));
+    CHECK_EQ(client.last_device_channel(), static_cast<uint32_t>(0));
+}
+
+RTSC_TEST(rdpusb_client_add_device_send_failure_rolls_back_open_channel) {
+    struct Provider final : rtsc::channel::ITvcProvider {
+        unsigned added = 0;
+        unsigned removed = 0;
+        void OnDeviceAdded(uint32_t, const rtsc::usb::UsbDeviceInfo&) override {
+            ++added;
+        }
+        void OnDeviceRemoved(uint32_t) override { ++removed; }
+    } provider;
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    FakeEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport, &provider);
+    MakeUsbClientReady(transport, client);
+    unsigned attempts = 0;
+    transport.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        ++attempts;
+        return attempts <= 2;  // control announce and CREATE request.
+    });
+
+    rtsc::usb::UsbDeviceInfo info;
+    info.instance_id = "USB\\VID_C2&PID_0001\\ADD_FAIL";
+    CHECK(client.AddDevice(info));
+    const uint32_t device_channel = client.last_device_channel();
+    CHECK(device_channel != static_cast<uint32_t>(0));
+    CHECK_EQ(client.device_count(), static_cast<size_t>(1));
+    CHECK_EQ(client.pending_channels(), static_cast<size_t>(1));
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kCreate, 0, device_channel,
+                           {0, 0, 0, 0}));
+    CHECK_EQ(attempts, static_cast<unsigned>(4));
+    CHECK_EQ(client.device_count(), static_cast<size_t>(0));
+    CHECK_EQ(client.add_device_count(), static_cast<unsigned>(0));
+    CHECK_EQ(client.pending_channels(), static_cast<size_t>(0));
+    CHECK_EQ(client.last_device_channel(), static_cast<uint32_t>(0));
+    CHECK_EQ(provider.added, static_cast<unsigned>(0));
+    CHECK_EQ(provider.removed, static_cast<unsigned>(0));
+    CHECK_EQ(client.FindDeviceByInstanceId(info.instance_id),
+             static_cast<uint32_t>(0));
+}
+
 RTSC_TEST(rdpusb_client_start_opens_control_channel_and_becomes_ready) {
     CapturedSend cap;
     rtsc::channel::DrdynvcClient transport(nullptr,
@@ -1862,6 +2061,10 @@ RTSC_TEST(rdpusb_client_provider_notified_on_add_and_remove) {
     rtsc::usb::UsbDeviceInfo info;
     info.instance_id = "USB\\VID_1&PID_1\\0A";
     CHECK(client.AddDevice(info));
+    const uint32_t device_channel = client.last_device_channel();
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kCreate, 0, device_channel,
+                           {0, 0, 0, 0}));
     CHECK_EQ(provider.added, static_cast<unsigned>(1));
     CHECK_EQ(provider.last_added, static_cast<uint32_t>(1));
     client.RemoveDevice(1);
@@ -2282,6 +2485,43 @@ RTSC_TEST(rdpusb_client_io_control_overflow_terminates_channel) {
               close) == Status::Ok);
     CHECK(close.header.cmd == rtsc::proto::DynvcCmd::kClose);
     CHECK_EQ(close.channel_id, device_channel);
+}
+
+RTSC_TEST(rdpusb_client_io_control_overflow_close_failure_is_observable) {
+    CapturedSend cap;
+    rtsc::channel::DrdynvcClient transport(nullptr,
+                                           [&](const std::vector<uint8_t>& c) {
+                                               cap.Add(c);
+                                           });
+    RecordingEnumerator enumerator;
+    rtsc::channel::RdpUsbClient client(&enumerator, &transport);
+    MakeUsbClientReady(transport, client);
+    const uint32_t device_channel =
+        OpenRecordingDevice(transport, client, "USB\\VID_C2&PID_0001\\OVERFLOW_CLOSE_FAIL");
+    CHECK(enumerator.last_device != nullptr);
+    if (enumerator.last_device == nullptr) return;
+    enumerator.last_device->io_control_output_ = {1, 2, 3, 4, 5};
+    transport.SetReliableSendFn([](const std::vector<uint8_t>&) { return false; });
+
+    rtsc::proto::RdpUsbIoControl req;
+    req.header.interface_id = rtsc::proto::RdpUsbHeader::MakeInterfaceId(
+        rtsc::proto::RdpUsbInterface::kClientDeviceSink,
+        rtsc::proto::RdpUsbStreamId::kProxy);
+    req.header.function_id =
+        static_cast<uint32_t>(rtsc::proto::RdpUsbFunction::kIoControl);
+    req.io_control_code = 0x00220004;
+    req.output_buffer_size = 4;
+    req.request_id = 11;
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           device_channel, req.encode()));
+
+    CHECK_EQ(client.io_control_overflow_count(), static_cast<unsigned>(1));
+    CHECK_EQ(client.close_failure_count(), static_cast<unsigned>(1));
+    CHECK_EQ(client.device_count(), static_cast<size_t>(1));
+    CHECK_EQ(client.FindDeviceByInstanceId(
+                  "USB\\VID_C2&PID_0001\\OVERFLOW_CLOSE_FAIL"),
+             static_cast<uint32_t>(1));
 }
 
 // [MS-RDPEUSB] 2.2.9.9: GET_DESCRIPTOR is synthesized as

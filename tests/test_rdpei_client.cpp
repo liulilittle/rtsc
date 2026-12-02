@@ -118,8 +118,8 @@ struct FakeDevice final : public rtsc::channel::IAudioCaptureDevice {
                supported_.end();
     }
     bool Open(const SndinAudioFormat&) override {
-        open = true;
-        return true;
+        open = open_result;
+        return open_result;
     }
     void Close() override { open = false; }
     bool Read(std::vector<uint8_t>& pcm) override {
@@ -129,6 +129,7 @@ struct FakeDevice final : public rtsc::channel::IAudioCaptureDevice {
     }
 bool ok() const override { return open; }
     bool open = false;
+    bool open_result = true;
     std::vector<uint8_t> block_;
     std::vector<SndinAudioFormat> supported_;
 };
@@ -366,6 +367,7 @@ RTSC_TEST(rdpei_client_rejects_an_out_of_range_initial_format) {
 
     CHECK(h.client.phase() == RdpeiClient::Phase::kReady);
     CHECK_EQ(h.client.open_reply_failed(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.open_count(), static_cast<unsigned>(1));
     CHECK_EQ(h.client.open_reply_ok(), static_cast<unsigned>(0));
     CHECK_EQ(h.client.data_count(), static_cast<unsigned>(0));
 }
@@ -555,6 +557,146 @@ RTSC_TEST(rdpei_recording_sink_writes_the_streamed_pcm) {
 
     rec.Close();
     CHECK(!rec.ok());
+}
+
+RTSC_TEST(rdpei_client_version_send_failure_does_not_commit_negotiation) {
+    Harness h;
+    h.StartReady();
+    h.transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+
+    h.ServerVersion(2);
+
+    CHECK(h.client.transport_send_failed());
+    CHECK_EQ(h.client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.negotiated_version(), static_cast<uint32_t>(0));
+    CHECK_EQ(h.client.formats_sent(), static_cast<unsigned>(0));
+}
+
+RTSC_TEST(rdpei_client_formats_send_failure_does_not_advertise_formats) {
+    Harness h;
+    h.StartReady();
+    h.ServerVersion(2);
+    h.transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+    SndinFormatsPdu formats;
+    formats.num_formats = 1;
+    formats.formats.push_back(Pcm(2, 44100));
+
+    h.ServerFormats(formats);
+    h.ServerOpen(SndinOpenPdu{});
+
+    CHECK(h.client.transport_send_failed());
+    CHECK_EQ(h.client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.formats_sent(), static_cast<unsigned>(0));
+    CHECK_EQ(h.client.open_count(), static_cast<unsigned>(0));
+    CHECK(h.client.phase() == RdpeiClient::Phase::kReady);
+    CHECK(!h.device->open);
+}
+
+RTSC_TEST(rdpei_client_success_open_reply_send_failure_keeps_capture_closed) {
+    Harness h;
+    h.StartReady();
+    h.ServerVersion(2);
+    SndinFormatsPdu formats;
+    formats.num_formats = 1;
+    formats.formats.push_back(Pcm(2, 44100));
+    h.ServerFormats(formats);
+    h.transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+    SndinOpenPdu open;
+    open.frames_per_packet = 2;
+    open.initial_format = 0;
+    open.capture_format = Pcm(2, 44100);
+
+    h.ServerOpen(open);
+
+    CHECK(h.client.transport_send_failed());
+    CHECK_EQ(h.client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.open_reply_ok(), static_cast<unsigned>(0));
+    CHECK(h.client.phase() == RdpeiClient::Phase::kReady);
+    CHECK(!h.device->open);
+}
+
+RTSC_TEST(rdpei_client_failed_open_reply_send_is_observable) {
+    Harness h;
+    h.StartReady();
+    h.ServerVersion(2);
+    SndinFormatsPdu formats;
+    formats.num_formats = 1;
+    formats.formats.push_back(Pcm(2, 44100));
+    h.ServerFormats(formats);
+    h.device->open_result = false;
+    h.transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+    SndinOpenPdu open;
+    open.frames_per_packet = 2;
+    open.initial_format = 0;
+    open.capture_format = Pcm(2, 44100);
+
+    h.ServerOpen(open);
+
+    CHECK(h.client.transport_send_failed());
+    CHECK_EQ(h.client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.open_reply_failed(), static_cast<unsigned>(0));
+    CHECK_EQ(h.client.open_count(), static_cast<unsigned>(1));
+    CHECK(h.client.phase() == RdpeiClient::Phase::kReady);
+    CHECK(!h.device->open);
+}
+
+RTSC_TEST(rdpei_client_data_incoming_send_failure_stops_poll_progress) {
+    Harness h;
+    h.StartReady();
+    h.ServerVersion(2);
+    SndinFormatsPdu formats;
+    formats.num_formats = 1;
+    formats.formats.push_back(Pcm(2, 44100));
+    h.ServerFormats(formats);
+    SndinOpenPdu open;
+    open.frames_per_packet = 2;
+    open.initial_format = 0;
+    open.capture_format = Pcm(2, 44100);
+    h.ServerOpen(open);
+    h.transport.SetReliableSendFn(
+        [](const std::vector<uint8_t>&) { return false; });
+
+    h.client.Poll();
+
+    CHECK(h.client.transport_send_failed());
+    CHECK_EQ(h.client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.data_incoming_count(), static_cast<unsigned>(0));
+    CHECK_EQ(h.client.data_count(), static_cast<unsigned>(0));
+    CHECK_EQ(h.client.bytes_captured(), static_cast<size_t>(0));
+    CHECK_EQ(h.sink->blocks, static_cast<unsigned>(0));
+}
+
+RTSC_TEST(rdpei_client_data_send_failure_does_not_report_capture) {
+    Harness h;
+    h.StartReady();
+    h.ServerVersion(2);
+    SndinFormatsPdu formats;
+    formats.num_formats = 1;
+    formats.formats.push_back(Pcm(2, 44100));
+    h.ServerFormats(formats);
+    SndinOpenPdu open;
+    open.frames_per_packet = 2;
+    open.initial_format = 0;
+    open.capture_format = Pcm(2, 44100);
+    h.ServerOpen(open);
+    unsigned attempts = 0;
+    h.transport.SetReliableSendFn([&](const std::vector<uint8_t>&) {
+        ++attempts;
+        return attempts == 1;
+    });
+
+    h.client.Poll();
+
+    CHECK(h.client.transport_send_failed());
+    CHECK_EQ(h.client.transport_send_fail_count(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.data_incoming_count(), static_cast<unsigned>(1));
+    CHECK_EQ(h.client.data_count(), static_cast<unsigned>(0));
+    CHECK_EQ(h.client.bytes_captured(), static_cast<size_t>(0));
+    CHECK_EQ(h.sink->blocks, static_cast<unsigned>(0));
 }
 
 int main() { return rtsc::test::run_all("rtsc_rdpei_client_tests"); }

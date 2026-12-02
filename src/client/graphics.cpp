@@ -1,4 +1,4 @@
-﻿// Graphics pipeline: applies decoded RDP graphics updates to a UI surface.
+// Graphics pipeline: applies decoded RDP graphics updates to a UI surface.
 
 #include "rtsc/client/graphics.h"
 #include "graphics_detail.h"
@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <thread>
 
 #include "rtsc/proto/bitmap.h"
 #include "rtsc/proto/nsc.h"
@@ -19,6 +20,9 @@
 #include "rtsc/proto/surface.h"
 
 namespace rtsc::client {
+
+// R14: 0 = automatic band count (see set_render_band_count_for_test).
+unsigned GraphicsPipeline::render_band_count_for_test_ = 0;
 
 namespace {
 
@@ -32,6 +36,13 @@ std::vector<uint8_t> DefaultPalette() {
         p[i * 3 + 2] = static_cast<uint8_t>(i);
     }
     return p;
+}
+
+// True when a destination pixel lies inside `r`. DrawCursor uses it to keep the
+// pointer inside the rectangle RenderTo reports as painted, because the front-
+// end uploads exactly that rectangle.
+bool ClipContains(const Rect& r, int x, int y) {
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 }
 
 // originX/originY place a mapped surface inside the Graphics Output Buffer
@@ -207,7 +218,7 @@ void GraphicsPipeline::RenderMonitorTo(size_t index, ui::Surface& dst) const {
         vt.y = -sy;
         vt.width = surface_.width();
         vt.height = surface_.height();
-        DrawCursor(dst, vt);
+        DrawCursor(dst, vt, Rect{0, 0, dst.width(), dst.height()});
     }
 }
 
@@ -249,7 +260,7 @@ bool GraphicsPipeline::RenderMonitorTo(size_t index, ui::Surface& dst,
         vt.y = -sy;
         vt.width = surface_.width();
         vt.height = surface_.height();
-        DrawCursor(dst, vt);
+        DrawCursor(dst, vt, Rect{0, 0, dst.width(), dst.height()});
     }
     // The GUI presents exactly `dst_dirty`, so it has to cover everything this
     // call repainted: the memcpy'd band and the mapping composite.
@@ -370,12 +381,26 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
                         const int ch = cached_pointer_.valid_shape
                                            ? cached_pointer_.height
                                            : kArrowHeight;
-                        MarkSurfaceRectDirty(static_cast<int>(pointer_x_),
-                                             static_cast<int>(pointer_y_), cw,
-                                             ch);
-                        MarkSurfaceRectDirty(static_cast<int>(nx),
-                                             static_cast<int>(ny), cw, ch);
-                        coarse_dirty = true;
+                        // The pointer is drawn by DrawCursor at
+                        // (pointer - origin - hotspot), so the dirty rectangle
+                        // must use that same draw-space origin. Marking the
+                        // raw primary-relative position skipped the virtual-
+                        // desktop origin and the hotspot, and the old
+                        // `coarse_dirty = true` below hid it behind a whole-
+                        // surface repaint.
+                        const int hot_x = cached_pointer_.valid_shape
+                                              ? cached_pointer_.hot_x
+                                              : 0;
+                        const int hot_y = cached_pointer_.valid_shape
+                                              ? cached_pointer_.hot_y
+                                              : 0;
+                        MarkSurfaceRectDirty(
+                            static_cast<int>(pointer_x_) - origin_x_ - hot_x,
+                            static_cast<int>(pointer_y_) - origin_y_ - hot_y, cw,
+                            ch);
+                        MarkSurfaceRectDirty(
+                            static_cast<int>(nx) - origin_x_ - hot_x,
+                            static_cast<int>(ny) - origin_y_ - hot_y, cw, ch);
                         ++drawn;  // the move is a visible pixel change
                     }
                     pointer_x_ = nx;
@@ -643,6 +668,113 @@ int GraphicsPipeline::ApplySlowPathUpdate(
     }
 }
 
+void GraphicsPipeline::MarkDirtyRect(const Rect& r) {
+    if (r.empty()) return;
+    // A rectangle covering the whole surface makes every other entry
+    // redundant: keeping them would only re-scale the same pixels.
+    const Rect full{0, 0, surface_.width(), surface_.height()};
+    if (r.left <= full.left && r.top <= full.top && r.right >= full.right &&
+        r.bottom >= full.bottom) {
+        dirty_regions_.assign(1, full);
+        dirty_region_ = full;
+        return;
+    }
+    // Try to absorb the new rectangle into existing entries: intersect or
+    // "union grows the covered area by less than a quarter". The loop is
+    // bounded by the entry count: each pass either consumes an entry into the
+    // accumulator or stops, and an absorbed entry is removed from the set.
+    Rect acc = r;
+    const long long merge_slack = 1;  // guards the exact-quarter boundary
+    for (size_t i = 0; i < dirty_regions_.size();) {
+        const Rect a = dirty_regions_[i];
+        const Rect u = Rect::Union(a, acc);
+        const long long a_area = static_cast<long long>(a.width()) *
+                                 static_cast<long long>(a.height());
+        const long long r_area = static_cast<long long>(acc.width()) *
+                                 static_cast<long long>(acc.height());
+        const long long u_area = static_cast<long long>(u.width()) *
+                                 static_cast<long long>(u.height());
+        const bool intersects =
+            a.left < acc.right && acc.left < a.right && a.top < acc.bottom &&
+            acc.top < a.bottom;
+        // Fold in when the union stays within 25% of the sum of the two areas:
+        // the covered-area amplification of two far-apart rectangles must stay
+        // below 3x (contract R5/R12), and a strictly local cluster of updates
+        // is cheaper as one present. `u_area == a_area` means `a` already
+        // contains `r`; there is nothing to do and no entry to consume.
+        const bool cheap = u_area * 4 <= (a_area + r_area) * 5 + merge_slack;
+        if (u_area == a_area) {
+            ++i;  // `r` is inside `a`; keep the entry and move on
+            continue;
+        }
+        if (intersects || cheap) {
+            acc = u;
+            // Remove the absorbed entry (swap-pop; order is irrelevant).
+            dirty_regions_[i] = dirty_regions_.back();
+            dirty_regions_.pop_back();
+            continue;  // re-test the entry swapped into slot i
+        }
+        ++i;
+    }
+    if (dirty_regions_.size() < kMaxDirtyRegions) {
+        dirty_regions_.push_back(acc);
+        dirty_region_ = Rect::Union(dirty_region_, acc);
+        return;
+    }
+    // A full set must absorb `acc` somewhere: pick the cheapest union over all
+    // entries (if the loop above did not already fold it in).
+    size_t best = 0;
+    long long best_growth = 0;
+    bool have_best = false;
+    for (size_t i = 0; i < dirty_regions_.size(); ++i) {
+        const Rect u = Rect::Union(dirty_regions_[i], acc);
+        const long long ai = static_cast<long long>(dirty_regions_[i].width()) *
+                             static_cast<long long>(dirty_regions_[i].height());
+        const long long growth =
+            static_cast<long long>(u.width()) *
+                static_cast<long long>(u.height()) -
+            ai;
+        if (!have_best || growth < best_growth) {
+            have_best = true;
+            best_growth = growth;
+            best = i;
+        }
+    }
+    size_t pa = 0;
+    size_t pb = 1;
+    long long pair_cost = 0;
+    bool have_pair = false;
+    for (size_t i = 0; i < dirty_regions_.size(); ++i) {
+        for (size_t j = i + 1; j < dirty_regions_.size(); ++j) {
+            const Rect u = Rect::Union(dirty_regions_[i], dirty_regions_[j]);
+            const long long ai =
+                static_cast<long long>(dirty_regions_[i].width()) *
+                static_cast<long long>(dirty_regions_[i].height());
+            const long long aj =
+                static_cast<long long>(dirty_regions_[j].width()) *
+                static_cast<long long>(dirty_regions_[j].height());
+            const long long growth =
+                static_cast<long long>(u.width()) *
+                    static_cast<long long>(u.height()) - ai - aj;
+            if (!have_pair || growth < pair_cost) {
+                have_pair = true;
+                pair_cost = growth;
+                pa = i;
+                pb = j;
+            }
+        }
+    }
+    // Compare the cheapest old pair with merging the newcomer into `best`.
+    if (have_best && have_pair && pair_cost <= best_growth) {
+        dirty_regions_[pa] = Rect::Union(dirty_regions_[pa], dirty_regions_[pb]);
+        dirty_regions_[pb] = acc;
+    } else if (have_best) {
+        dirty_regions_[best] = Rect::Union(dirty_regions_[best], acc);
+    }
+    dirty_region_ = Rect();
+    for (const Rect& d : dirty_regions_) dirty_region_ = Rect::Union(dirty_region_, d);
+}
+
 void GraphicsPipeline::MarkSurfaceRectDirty(int dst_x, int dst_y, int w,
                                             int h) {
     if (w <= 0 || h <= 0) return;
@@ -656,7 +788,7 @@ void GraphicsPipeline::MarkSurfaceRectDirty(int dst_x, int dst_y, int w,
     const int y1 = dst_y + h < surface_.height() ? dst_y + h
                                                 : surface_.height();
     if (x0 >= x1 || y0 >= y1) return;  // nothing landed
-    dirty_region_ = Rect::Union(dirty_region_, Rect{x0, y0, x1, y1});
+    MarkDirtyRect(Rect{x0, y0, x1, y1});
 }
 
 void GraphicsPipeline::MarkOffscreenRectDirty(uint16_t surface_id, int x, int y,
@@ -703,7 +835,7 @@ void GraphicsPipeline::MarkOffscreenRectDirty(uint16_t surface_id, int x, int y,
         oy + static_cast<int>(std::ceil((y + h) * sy)),
         static_cast<int>(surface_.height()));
     if (x0 >= x1 || y0 >= y1) return;  // landed outside the output buffer
-    dirty_region_ = Rect::Union(dirty_region_, Rect{x0, y0, x1, y1});
+    MarkDirtyRect(Rect{x0, y0, x1, y1});
 }
 
 void GraphicsPipeline::MarkTargetRectDirty(const ui::Surface* target, int x,
@@ -2222,7 +2354,7 @@ int GraphicsPipeline::ApplyRemoteFxStream(const uint8_t* data, size_t size,
 
 ViewTransform GraphicsPipeline::view_transform(int view_w, int view_h) const {
     return ComputeViewTransform(surface_.width(), surface_.height(), view_w,
-                                view_h, zoom_, fit_);
+                                view_h, zoom_, fit_, pan_x_, pan_y_);
 }
 
 void GraphicsPipeline::RenderTo(ui::Surface& dst) const {
@@ -2282,35 +2414,72 @@ void GraphicsPipeline::RenderTo(ui::Surface& dst, const Rect& dirty,
                                                     vt.height);
     if (cx0 >= cx1 || cy0 >= cy1) return;  // nothing to repaint
 
-    // Clear the bars outside the scaled image, when there are any. Fit fills the
-    // viewport exactly (destination == viewport), so in fit mode this clears
-    // nothing and a frame costs one blit instead of a full-screen fill plus a
-    // blit; a zoomed view larger than the source still leaves bars.
+    // Image destination rectangle inside the viewport. Bars are the viewport
+    // minus this rectangle.
     const int ix0 = std::max(0, vt.x);
     const int iy0 = std::max(0, vt.y);
     const int ix1 = std::min<int>(dst.width(), vt.x + vt.width);
     const int iy1 = std::min<int>(dst.height(), vt.y + vt.height);
-    // A bar only changes when the view geometry changes, which a full repaint
-    // always covers. Clearing it is still clipped to the dirty rectangle so a
-    // partial frame does not repaint the bars.
-    const auto clear_if_hit = [&](int bx, int by, int bw, int bh) {
-        const int x0 = std::max(bx, cx0);
-        const int y0 = std::max(by, cy0);
-        const int x1 = std::min(bx + bw, cx1);
-        const int y1 = std::min(by + bh, cy1);
-        if (x0 < x1 && y0 < y1) {
-            dst.FillRect(x0, y0, x1 - x0, y1 - y0, 0, 0, 0, 255);
+
+    // Clear the bars outside the scaled image. The four bars lie outside the
+    // image rectangle by construction -- a left bar is [0,ix0) x full height,
+    // a top bar is the centred column band above the image -- so intersecting
+    // each one with the image destination rectangle (as the old helper did)
+    // always yielded an empty rectangle and cleared nothing. A bar only
+    // changes when the view geometry changes, and a change of geometry is a
+    // full-source repaint, so it is correct to clear them all whenever a frame
+    // is drawn at all.
+    //
+    // A full-source frame paints every bar and the image; a partial frame
+    // repaints the mapped dirty rectangle only and leaves the bars (which do
+    // not change for an update) alone.
+    const bool full_source_frame =
+        dirty.left <= 0 && dirty.top <= 0 && dirty.right >= surface_.width() &&
+        dirty.bottom >= surface_.height();
+    if (full_source_frame) {
+        if (ix0 > 0) dst.FillRect(0, 0, ix0, dst.height(), 0, 0, 0, 255);
+        if (ix1 < dst.width()) {
+            dst.FillRect(ix1, 0, dst.width() - ix1, dst.height(), 0, 0, 0, 255);
         }
-    };
-    if (ix0 > 0) clear_if_hit(0, 0, ix0, dst.height());
-    if (ix1 < dst.width()) {
-        clear_if_hit(ix1, 0, dst.width() - ix1, dst.height());
+        if (iy0 > 0) dst.FillRect(ix0, 0, ix1 - ix0, iy0, 0, 0, 0, 255);
+        if (iy1 < dst.height()) {
+            dst.FillRect(ix0, iy1, ix1 - ix0, dst.height() - iy1, 0, 0, 0, 255);
+        }
     }
-    if (iy0 > 0) clear_if_hit(ix0, 0, ix1 - ix0, iy0);
-    if (iy1 < dst.height()) {
-        clear_if_hit(ix0, iy1, ix1 - ix0, dst.height() - iy1);
+    // R14: resample the destination rows of the dirty band in parallel. Each
+    // band owns a disjoint destination-row range, so no two threads write the
+    // same pixel; the resampler's scratch buffers are thread_local (see
+    // resample.cpp), so the per-band output is bit-identical to one call.
+    // A small dirty rectangle stays single-threaded: waking threads for a
+    // caret-sized repaint costs more than the resample.
+    const long long dirty_pixels =
+        static_cast<long long>(cx1 - cx0) * static_cast<long long>(cy1 - cy0);
+    constexpr long long kParallelMinPixels = 128 * 128;
+    unsigned bands = render_band_count_for_test_;
+    if (bands == 0) {
+        const unsigned hw = std::thread::hardware_concurrency();
+        bands = hw < 4u ? 4u : (hw > 16u ? 16u : hw);
     }
-    ScaleSurfaceClipped(surface_, dst, vt, cx0, cy0, cx1, cy1);
+    if (dirty_pixels < kParallelMinPixels) bands = 1;
+    if (bands <= 1) {
+        ScaleSurfaceClipped(surface_, dst, vt, cx0, cy0, cx1, cy1);
+    } else {
+        if (bands > static_cast<unsigned>(cy1 - cy0)) {
+            bands = static_cast<unsigned>(cy1 - cy0);
+        }
+        std::vector<std::thread> workers;
+        workers.reserve(bands);
+        const int rows = cy1 - cy0;
+        for (unsigned b = 0; b < bands; ++b) {
+            const int y0 = cy0 + rows * static_cast<int>(b) / static_cast<int>(bands);
+            const int y1 = cy0 + rows * static_cast<int>(b + 1) /
+                                    static_cast<int>(bands);
+            workers.emplace_back([&, y0, y1] {
+                ScaleSurfaceClipped(surface_, dst, vt, cx0, y0, cx1, y1);
+            });
+        }
+        for (std::thread& t : workers) t.join();
+    }
     // [MS-RDPEGFX] 3.3.1.8 / 2.2.2.15: when the server mapped an offscreen
     // surface onto the Graphics Output Buffer, that surface -- not the primary
     // -- is what the output shows, placed at the mapping's origin. Rendering
@@ -2358,13 +2527,25 @@ void GraphicsPipeline::RenderTo(ui::Surface& dst, const Rect& dirty,
     }
     // The pointer is an overlay: it must be redrawn whenever any part of
     // the frame is, because it sits on top of whatever was just painted.
-    DrawCursor(dst, vt);
+    // Clipped to the rectangle this call actually presents: RenderTo reports
+    // that rectangle as present_out, and a cursor pixel outside it is never
+    // uploaded (a missing arrow) or lands on a front-buffer area the caller
+    // was told is untouched. On a full-source frame the bars are painted too,
+    // so the presentation -- and the cursor's room -- is the whole viewport.
+    const Rect painted{cx0, cy0, cx1, cy1};
+    const Rect presented = full_source_frame
+                               ? Rect{0, 0, dst.width(), dst.height()}
+                               : painted;
+    DrawCursor(dst, vt, presented);
     // Report the destination rectangle actually painted so the front-end can
     // present exactly that -- the source dirty rect mapped through the view
     // transform, not the raw source rect. Off by the view scale, the latter
-    // left the trailing edge stale under zoom/fit.
+    // left the trailing edge stale under zoom/fit. A full-source frame also
+    // cleared the letterbox bars, so the presented rectangle is the whole
+    // viewport: presenting only the image mapping left stale bar pixels on
+    // screen after a resize (A-2).
     if (present_out != nullptr) {
-        *present_out = Rect{cx0, cy0, cx1, cy1};
+        *present_out = presented;
     }
 }
 
@@ -2736,7 +2917,8 @@ bool GraphicsPipeline::DecodeLargePointerUpdate(
 }
 
 void GraphicsPipeline::DrawCursor(ui::Surface& dst,
-                                  const ViewTransform& vt) const {
+                                  const ViewTransform& vt,
+                                  const Rect& clip) const {
     if (cursor_style_ != kArrow || !has_pointer_) return;
     // The pointer position uses the same primary-monitor-relative coordinates
     // as bitmap destLeft/destTop ([MS-RDPBCGR] 2.2.9.1.1.4.1), so it is
@@ -2766,6 +2948,7 @@ void GraphicsPipeline::DrawCursor(ui::Surface& dst,
                                   cached_pointer_.width + x) * 4;
                 const uint8_t a = cached_pointer_.rgba[i + 3];
                 if (a == 0) continue;
+                if (!ClipContains(clip, ox + x, oy + y)) continue;
                 // batch468: an AND-masked white pixel is inverted against the
                 // destination ([MS-RDPBCGR] T.128 8.14.3). Read the existing
                 // pixel, flip its colour channels, keep the source alpha.
@@ -2819,6 +3002,7 @@ void GraphicsPipeline::DrawCursor(ui::Surface& dst,
         for (int x = 0; x < kArrowW; ++x) {
             const char c = kArrow[y][x];
             if (c == '.') continue;
+            if (!ClipContains(clip, cx + x, cy + y)) continue;
             if (c == '#') {
                 dst.SetPixel(cx + x, cy + y, 0, 0, 0, 255);
             } else {

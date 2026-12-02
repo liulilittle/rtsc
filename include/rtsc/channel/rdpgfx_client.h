@@ -197,6 +197,10 @@ class RdpGfxClient final : public IDrdynvcListener {
     bool ready() const { return ready_; }
     bool channel_opened() const { return channel_opened_; }
     uint32_t channel_id() const { return channel_id_; }
+    bool transport_send_failed() const { return transport_send_failed_; }
+    unsigned transport_send_fail_count() const {
+        return transport_send_fail_count_;
+    }
     // The capability set confirmed by the server, if any.
     const rtsc::proto::RdpGfxCapSet& caps() const { return caps_; }
     unsigned advertise_count() const { return advertise_count_; }
@@ -299,6 +303,7 @@ class RdpGfxClient final : public IDrdynvcListener {
     // ([MS-RDPEDYC] 2.2.2) and the server would never open the Graphics
     // channel, leaving the RDPGFX surface black.
     void EnsureChannel();
+    void MarkTransportSendFailure();
 
     DrdynvcClient& transport_;
     // Defer the DVC CREATE_REQ until the DVC caps exchange completed (批377):
@@ -314,6 +319,8 @@ class RdpGfxClient final : public IDrdynvcListener {
     rtsc::proto::BulkDecompressor bulk_decompressor_;
     rtsc::proto::RdpGfxCapSet caps_;
     unsigned advertise_count_ = 0;
+    bool transport_send_failed_ = false;
+    unsigned transport_send_fail_count_ = 0;
     unsigned confirm_count_ = 0;
     unsigned frame_acknowledge_count_ = 0;
     unsigned cache_import_offer_count_ = 0;

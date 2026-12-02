@@ -250,7 +250,7 @@ void DrdynvcClient::OnChannelData(const uint8_t* data, size_t size) {
             if (negotiated_version_ >= 2) {
                 for (int i = 0; i < 4; ++i) caps.u16le(0);
             }
-            SendPdu(caps.take());
+            if (!SendPdu(caps.take())) return;
             ++caps_response_count_;
             caps_done_ = true;
             for (IDrdynvcListener* listener : listeners_) {
@@ -322,8 +322,10 @@ void DrdynvcClient::OnCreateRequest(const rtsc::proto::DynvcPdu& pdu) {
     rtsc::proto::ByteWriter w;
     w.u32le(accepted ? rtsc::proto::kDynvcCreationStatusOk
                      : rtsc::proto::kDynvcCreationStatusNoListener);
-    SendPdu(rtsc::proto::BuildDynvcPdu(rtsc::proto::DynvcCmd::kCreate, 0,
-                                       pdu.channel_id, w.take()));
+    if (!SendPdu(rtsc::proto::BuildDynvcPdu(
+            rtsc::proto::DynvcCmd::kCreate, 0, pdu.channel_id, w.take()))) {
+        return;
+    }
     // A rejected id must never enter the active set: the server may reuse it
     // for another channel without a DYNVC_CLOSE ([MS-RDPEDYC] 2.2.2.2).
     if (accepted) {
@@ -460,7 +462,10 @@ uint32_t DrdynvcClient::CreateChannel(const ChannelDef& def) {
     const std::vector<uint8_t> pdu =
         rtsc::proto::BuildDynvcPdu(rtsc::proto::DynvcCmd::kCreate, 0, id,
                                    w.take());
-    SendPdu(pdu);
+    if (!SendPdu(pdu)) {
+        pending_.erase(id);
+        return 0;
+    }
     ++create_request_count_;
     return id;
 }
@@ -490,12 +495,12 @@ bool DrdynvcClient::SendChannelData(uint32_t channel_id,
         return false;
     }
     for (const auto& pdu : pdus) {
-        SendPdu(pdu);
+        if (!SendPdu(pdu)) return false;
     }
     return true;
 }
 
-void DrdynvcClient::CloseChannel(uint32_t channel_id) {
+bool DrdynvcClient::CloseChannel(uint32_t channel_id) {
     // Sending DYNVC_CLOSE for an id that is neither open nor pending would be a
     // protocol violation: the server never created it, so it has nothing to
     // close. Mirror the SendChannelData guard (unknown or closed ids are
@@ -504,10 +509,12 @@ void DrdynvcClient::CloseChannel(uint32_t channel_id) {
     if (open_channels_.count(channel_id) == 0 &&
         pending_.count(channel_id) == 0) {
         ++refused_close_count_;
-        return;
+        return false;
     }
-    SendPdu(rtsc::proto::BuildDynvcPdu(rtsc::proto::DynvcCmd::kClose, 0,
-                                       channel_id, {}));
+    if (!SendPdu(rtsc::proto::BuildDynvcPdu(
+            rtsc::proto::DynvcCmd::kClose, 0, channel_id, {}))) {
+        return false;
+    }
     // Sending DYNVC_CLOSE closes the channel locally: no further inbound data
     // is delivered. The listeners are notified when the server answers with its
     // own CLOSE (OnClose), so a caller may close the channel from inside one of
@@ -526,17 +533,19 @@ void DrdynvcClient::CloseChannel(uint32_t channel_id) {
         pending_.erase(channel_id);
         abandoned_creates_.insert(channel_id);
     }
+    return true;
 }
 
-void DrdynvcClient::SendPdu(const std::vector<uint8_t>& dvc_pdu) {
-    if (!send_ && !reliable_send_) return;
+bool DrdynvcClient::SendPdu(const std::vector<uint8_t>& dvc_pdu) {
+    if (!send_ && !reliable_send_) return false;
     const std::vector<std::vector<uint8_t>> chunks =
         rtsc::proto::FragmentChannelMessage(
             dvc_pdu, rtsc::proto::kDefaultChannelChunkSize);
     for (const auto& chunk : chunks) {
-        if (reliable_send_ && !reliable_send_(chunk)) return;
+        if (reliable_send_ && !reliable_send_(chunk)) return false;
         if (!reliable_send_) send_(chunk);
     }
+    return true;
 }
 
 }  // namespace rtsc::channel

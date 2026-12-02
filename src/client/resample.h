@@ -31,12 +31,22 @@ struct ScaleRect {
 void CopyExact(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
                int dst_stride_px);
 
-// Enlargement of either axis: nearest-neighbour. Every destination pixel is an
-// exact copy of one source pixel, chosen by the measured phase rule (E8). An
-// integer factor additionally takes a k x k block fast path with identical
-// output.
+// Enlargement of either axis: nearest-neighbour. Retained as the documented
+// point-sampling reference (E7/E8) and for callers that explicitly want it;
+// since deviation D-5 the product's enlargement path is ResampleBilinear.
 void ResampleNearest(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
                      int dst_stride_px);
+
+// Enlargement: 2x2 bilinear interpolation (deviation D-5, owner decision).
+// The source coordinate of destination index g is
+//     s = (g + 0.5) * S / D - 0.5
+// clamped to [0, S-1]; the four surrounding pixels are weighted by the
+// fractional offsets on both axes, all four channels alike, and the result is
+// rounded half up once against the joint denominator (2D_x * 2D_y), so it can
+// never drift from the documented single-rounding rule. Edges clamp instead of
+// mirroring, so a constant source stays exactly constant.
+void ResampleBilinear(const uint8_t* src, const ScaleRect& r, uint8_t* dst,
+                      int dst_stride_px);
 
 // Reduction of either axis: separable coverage-weighted area average over all
 // four channels, integer weights normalised to 2^16, round half up. Documented

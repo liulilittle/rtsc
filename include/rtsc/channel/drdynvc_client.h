@@ -108,7 +108,9 @@ class DrdynvcClient {
     void OnChannelData(const uint8_t* data, size_t size);
 
     // Opens a named dynamic virtual channel and returns its channel id. The
-    // id is assigned locally and confirmed by DYNVC_CREATE_RSP.
+    // id is assigned locally and confirmed by DYNVC_CREATE_RSP. Returns 0 when
+    // the CREATE PDU was not accepted by the sender; zero is not a valid DVC
+    // channel id.
     uint32_t CreateChannel(const ChannelDef& def);
     uint32_t CreateChannel(const std::string& name) {
         return CreateChannel(ChannelDef{name, 0});
@@ -121,10 +123,10 @@ class DrdynvcClient {
     bool SendChannelData(uint32_t channel_id,
                          const std::vector<uint8_t>& data);
 
-    // Closes a dynamic virtual channel. Refuses (sends nothing, counts the
-    // refusal) when the id is neither open nor pending: a CLOSE for an unknown
-    // id is a protocol violation, and a closed id may already be reused.
-    void CloseChannel(uint32_t channel_id);
+    // Closes a dynamic virtual channel. Returns false when the id is neither
+    // open nor pending, or when the CLOSE PDU was not accepted by the sender.
+    // In either failure case no local-close state is committed.
+    bool CloseChannel(uint32_t channel_id);
 
     // ---- diagnostics -------------------------------------------------------
     bool ready() const { return caps_done_; }
@@ -165,7 +167,7 @@ class DrdynvcClient {
     void OnCompressedData(const rtsc::proto::DynvcPdu& pdu);
     void OnClose(const rtsc::proto::DynvcPdu& pdu);
 
-    void SendPdu(const std::vector<uint8_t>& dvc_pdu);
+    bool SendPdu(const std::vector<uint8_t>& dvc_pdu);
 
     std::vector<IDrdynvcListener*> listeners_;
     SendFn send_;

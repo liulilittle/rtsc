@@ -3,8 +3,11 @@
 #include "rtsc/client/graphics.h"
 #include "graphics_detail.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "rtsc/proto/output.h"
@@ -1176,8 +1179,13 @@ RTSC_TEST(graphics_dirty_render_maps_source_rect_onto_a_scaled_view) {
     uint8_t r = 0, gg = 0, b = 0, a = 0;
     CHECK(dst.GetPixel(0, 0, r, gg, b, a));
     CHECK(r == 0 && gg == 0 && b == 0xFF);
-    CHECK(dst.GetPixel(3, 3, r, gg, b, a));
+    // Bilinear enlargement (D-5) blends the update's far edge with the black
+    // source it borders, so (3,3) is blue-ish rather than pure; (2,2) is still
+    // inside the update and keeps the source colour exactly.
+    CHECK(dst.GetPixel(2, 2, r, gg, b, a));
     CHECK(r == 0 && gg == 0 && b == 0xFF);
+    CHECK(dst.GetPixel(3, 3, r, gg, b, a));
+    CHECK(b > 0x40);  // the mapped block reaches (3,3), not left magenta
 
     // Nothing outside the mapped rectangle may be repainted, and nothing inside
     // it may be left as the magenta sentinel.
@@ -1252,6 +1260,497 @@ RTSC_TEST(graphics_dirty_render_covers_every_source_pixel_at_a_fractional_scale)
             }
         }
     }
+}
+
+// ---- A-2: letterbox bars --------------------------------------------------
+//
+// Fit/1:1 views leave black bars around the scaled image. The bars are outside
+// the image rectangle by definition, so clearing them with a helper clipped to
+// the image's destination rectangle can never execute: a viewport that comes
+// from an earlier frame keeps its stale (non-black) bar pixels forever. A full
+// source repaint is the only frame that can change the bars (they do not change
+// when only part of the desktop updates), so it must clear all four of them and
+// present_out must cover them.
+
+RTSC_TEST(letterbox_bars_cleared_and_presented) {
+    GraphicsPipeline g(8, 8);
+    g.surface().Fill(0x00, 0x00, 0xFF, 0xFF);  // solid blue desktop
+
+    // 1:1 centred in a 16x16 viewport: the image is [4,12) x [4,12); the four
+    // bars are the rest of the viewport.
+    rtsc::ui::Surface dst(16, 16);
+    dst.Fill(0xFF, 0, 0xFF, 0xFF);  // magenta sentinel
+
+    Rect present(999, 999, -1, -1);
+    g.RenderTo(dst, Rect{0, 0, 8, 8}, &present);
+
+    // No bar pixel may keep the sentinel: every one must have been painted.
+    int sentinels = 0;
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            uint8_t r = 0, gg = 0, b = 0, a = 0;
+            CHECK(dst.GetPixel(x, y, r, gg, b, a));
+            if (r == 0xFF && gg == 0 && b == 0xFF) ++sentinels;
+        }
+    }
+    CHECK_EQ(sentinels, 0);
+
+    // The bars are black, including all four corners.
+    const int corners[4][2] = {{0, 0}, {15, 0}, {0, 15}, {15, 15}};
+    for (int i = 0; i < 4; ++i) {
+        uint8_t r = 0xFF, gg = 0xFF, b = 0xFF, a = 0;
+        CHECK(dst.GetPixel(corners[i][0], corners[i][1], r, gg, b, a));
+        CHECK(r == 0 && gg == 0 && b == 0);
+    }
+
+    // The presented rectangle must cover the image AND every bar.
+    CHECK_EQ(present.left, 0);
+    CHECK_EQ(present.top, 0);
+    CHECK_EQ(present.right, 16);
+    CHECK_EQ(present.bottom, 16);
+}
+
+RTSC_TEST(present_rect_covers_every_painted_pixel) {
+    GraphicsPipeline g(8, 8);
+    g.surface().Fill(0x00, 0x00, 0xFF, 0xFF);
+
+    rtsc::ui::Surface dst(16, 16);
+    dst.Fill(0xFF, 0, 0xFF, 0xFF);  // sentinel: any surviving pixel is pending
+
+    Rect present(999, 999, -1, -1);
+    g.RenderTo(dst, Rect{0, 0, 8, 8}, &present);
+
+    // Every pixel that differs from the sentinel is a painted pixel; it must be
+    // inside `present`. A painted pixel outside would never reach the window
+    // (PresentRect uploads exactly the reported rectangle).
+    int painted = 0;
+    int missed = 0;
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            uint8_t r = 0, gg = 0, b = 0, a = 0;
+            CHECK(dst.GetPixel(x, y, r, gg, b, a));
+            const bool sentinel = (r == 0xFF && gg == 0 && b == 0xFF);
+            if (sentinel) continue;
+            ++painted;
+            const bool in_present =
+                x >= present.left && x < present.right && y >= present.top &&
+                y < present.bottom;
+            if (!in_present) ++missed;
+        }
+    }
+    CHECK_EQ(missed, 0);
+    CHECK(painted > 64);  // guard: the frame really painted more than the image
+}
+
+// The pointer is an overlay drawn by RenderTo itself. On a partial frame it
+// must be clipped to the presented rectangle; painting it outside would leave
+// pixels that the front-end never uploads (and on a stale front buffer, a
+// cursor fragment from a previous frame that the caller cannot see it fix).
+RTSC_TEST(render_cursor_pixels_are_inside_present) {
+    GraphicsPipeline g(64, 64);
+    g.surface().Fill(0x11, 0x11, 0x11, 0xFF);
+
+    // Default arrow at (40,40).
+    FastPathOutputPdu parsed;
+    const auto def = FastPathPointerStylePdu(0x06);
+    CHECK(FastPathOutputPdu::parse(def.data(), def.size(), parsed) == Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+    ByteWriter w;
+    w.u8(0x00);
+    w.u8(0x09);
+    w.u8(0x08);
+    w.u16le(4);
+    w.u16le(40);
+    w.u16le(40);
+    const auto pos = w.take();
+    CHECK(FastPathOutputPdu::parse(pos.data(), pos.size(), parsed) == Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+
+    // Only a 2x2 bitmap at the origin is dirty. The cursor at (40,40) is
+    // outside that rectangle and must not be painted into an unpresented area.
+    g.clear_dirty();
+    const auto pdu = FastPathBitmapPdu({SolidRect(2, 2, 2, 2, 0xFF0000FF)});
+    CHECK(FastPathOutputPdu::parse(pdu.data(), pdu.size(), parsed) == Status::Ok);
+    CHECK(g.ApplyFastPathOutput(parsed) > 0);
+    const Rect dirty = g.dirty_region();
+    CHECK(dirty.left == 2 && dirty.top == 2 && dirty.right == 4 &&
+          dirty.bottom == 4);
+
+    rtsc::ui::Surface dst(64, 64);
+    dst.Fill(0xFF, 0, 0xFF, 0xFF);
+    Rect present(999, 999, -1, -1);
+    g.RenderTo(dst, dirty, &present);
+
+    int missed = 0;
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            uint8_t r = 0, gg = 0, b = 0, a = 0;
+            CHECK(dst.GetPixel(x, y, r, gg, b, a));
+            const bool sentinel = (r == 0xFF && gg == 0 && b == 0xFF);
+            if (sentinel) continue;
+            if (!(x >= present.left && x < present.right && y >= present.top &&
+                  y < present.bottom)) {
+                ++missed;
+            }
+        }
+    }
+    CHECK_EQ(missed, 0);
+    // The caret update itself landed.
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(dst.GetPixel(2, 2, r, gg, b, a));
+    CHECK(r == 0 && gg == 0 && b == 0xFF);
+}
+
+// ---- H2: pointer dirty rectangles are in DRAW space -----------------------
+//
+// MarkSurfaceRectDirty expects surface (virtual-desktop) coordinates, the same
+// space DrawCursor draws in: pointer_x - origin_x - hotspot. Marking the
+// primary-relative pointer position without the origin/hotspot produced a dirty
+// rectangle that missed the pixels DrawCursor composites. The old code hid the
+// mistake by also forcing a whole-surface repaint (coarse_dirty); deleting the
+// coarse fallback without fixing the coordinates then leaves the arrow stale.
+
+RTSC_TEST(pointer_move_dirty_is_small) {
+    GraphicsPipeline g(1920, 1080);
+
+    FastPathOutputPdu parsed;
+    const auto def = FastPathPointerStylePdu(0x06);
+    CHECK(FastPathOutputPdu::parse(def.data(), def.size(), parsed) == Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+    ByteWriter w;
+    w.u8(0x00);
+    w.u8(0x09);
+    w.u8(0x08);
+    w.u16le(4);
+    w.u16le(100);
+    w.u16le(100);
+    const auto start = w.take();
+    CHECK(FastPathOutputPdu::parse(start.data(), start.size(), parsed) ==
+          Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+
+    g.clear_dirty();
+    ByteWriter w2;
+    w2.u8(0x00);
+    w2.u8(0x09);
+    w2.u8(0x08);
+    w2.u16le(4);
+    w2.u16le(300);
+    w2.u16le(300);
+    const auto move = w2.take();
+    CHECK(FastPathOutputPdu::parse(move.data(), move.size(), parsed) ==
+          Status::Ok);
+    CHECK_EQ(g.ApplyFastPathOutput(parsed), 1);
+
+    const Rect d = g.dirty_region();
+    // Guard: a whole-surface fallback makes every "small" assertion vacuous.
+    CHECK(!(d.left == 0 && d.top == 0 && d.right == 1920 && d.bottom == 1080));
+    const long long area =
+        static_cast<long long>(d.width()) * static_cast<long long>(d.height());
+    CHECK(area < 400 * 400);  // two 12x19 arrows and the gap between them
+    // It must cover the new arrow (old + new position, half-open).
+    CHECK(d.left <= 300);
+    CHECK(d.top <= 300);
+    CHECK(d.right >= 300 + 12);
+    CHECK(d.bottom >= 300 + 19);
+    // Two far-apart arrow positions are separate dirty rectangles, so the box
+    // is big but the actual repaint set is not: the set must stay small.
+    const std::vector<Rect>& rects = g.dirty_regions();
+    CHECK(rects.size() >= 2);
+    long long covered = 0;
+    for (const Rect& r : rects) {
+        covered += static_cast<long long>(r.width()) * r.height();
+    }
+    // Area amplification of the real set, not the box. "Small" means the
+    // actual re-scaled area stays close to the two arrows (allow 3x slack).
+    CHECK(covered < 3 * (12 * 19 * 2));
+}
+
+// ---- R5/R12: multi-rectangle dirty set ------------------------------------
+//
+// The contract's acceptance: two 64x64 updates 1736 px apart (the 1-D
+// separation written into the audit baseline) must amplify the dirty area by
+// less than 3x. A single bounding box gives (1736+64)*64 / (2*64*64) = 14x.
+
+RTSC_TEST(two_far_small_rects_dirty_amplification_below_3x) {
+    GraphicsPipeline g(1920, 1080);
+    g.clear_dirty();
+
+    const auto pa = FastPathFillPdu(64, 64, 0x11, 10, 500);
+    const auto pb = FastPathFillPdu(64, 64, 0x22, 1746, 500);
+    FastPathOutputPdu a;
+    FastPathOutputPdu b;
+    CHECK(FastPathOutputPdu::parse(pa.data(), pa.size(), a) == Status::Ok);
+    CHECK(FastPathOutputPdu::parse(pb.data(), pb.size(), b) == Status::Ok);
+    CHECK(g.ApplyFastPathOutput(a) > 0);
+    CHECK(g.ApplyFastPathOutput(b) > 0);
+
+    // 1-D separation: 1746 - (10 + 64) = 1672. Contract writes 1736; both are
+    // far beyond the 3x bound (the exact gap only changes the box size).
+    const std::vector<Rect>& rects = g.dirty_regions();
+    CHECK(rects.size() >= 2);  // not collapsed into one 1800x64 box
+    long long covered = 0;
+    for (const Rect& r : rects) {
+        covered += static_cast<long long>(r.width()) * r.height();
+    }
+    // Each rect is clipped to the surface and covers its 64x64 update.
+    CHECK(covered >= 2 * 64 * 64);
+    // Amplification below 3x of the changed pixel area.
+    CHECK(covered < 3 * (2 * 64 * 64));
+
+    // The bounding box is still available and covers both (backward compat).
+    const Rect box = g.dirty_region();
+    CHECK(box.left <= 10);
+    CHECK(box.right >= 1746 + 64);
+    CHECK(box.top <= 500);
+    CHECK(box.bottom >= 564);
+}
+
+// Property: for any pair of 64x64 updates whose gap is at least 200 px in one
+// axis, the merged area stays under 3x. This is the guarantee the merge
+// threshold has to provide -- a threshold tuned to one distance would fail
+// here.
+RTSC_TEST(dirty_amplification_bound_holds_across_gaps) {
+    const int gaps[] = {200, 400, 800, 1736};
+    for (int gap : gaps) {
+        GraphicsPipeline g(4096, 1024);
+        g.clear_dirty();
+        const auto pa = FastPathFillPdu(64, 64, 0x11, 10, 300);
+        const auto pb = FastPathFillPdu(64, 64, 0x22, 10 + 64 + gap, 300);
+        FastPathOutputPdu a;
+        FastPathOutputPdu b;
+        CHECK(FastPathOutputPdu::parse(pa.data(), pa.size(), a) == Status::Ok);
+        CHECK(FastPathOutputPdu::parse(pb.data(), pb.size(), b) == Status::Ok);
+        g.ApplyFastPathOutput(a);
+        g.ApplyFastPathOutput(b);
+        long long covered = 0;
+        for (const Rect& r : g.dirty_regions()) {
+            covered += static_cast<long long>(r.width()) * r.height();
+        }
+        const long long changed = 2ll * 64 * 64;
+        if (covered >= 3 * changed) {
+            std::printf("  gap %d amplified to %lld (changed %lld)\n", gap,
+                        covered, changed);
+        }
+        CHECK(covered < 3 * changed);
+        CHECK(g.dirty_regions().size() >= 2);
+    }
+}
+RTSC_TEST(dirty_regions_merge_intersecting_rects) {
+    GraphicsPipeline g(1920, 1080);
+    g.clear_dirty();
+    // Two overlapping 64x64 updates: one rect, not two overlapping ones.
+    const auto pa = FastPathFillPdu(64, 64, 0x11, 100, 100);
+    const auto pb = FastPathFillPdu(64, 64, 0x22, 132, 132);
+    FastPathOutputPdu a;
+    FastPathOutputPdu b;
+    CHECK(FastPathOutputPdu::parse(pa.data(), pa.size(), a) == Status::Ok);
+    CHECK(FastPathOutputPdu::parse(pb.data(), pb.size(), b) == Status::Ok);
+    g.ApplyFastPathOutput(a);
+    g.ApplyFastPathOutput(b);
+    const std::vector<Rect>& rects = g.dirty_regions();
+    CHECK_EQ(rects.size(), size_t{1});
+    const Rect box = g.dirty_region();
+    CHECK(box.left == 100 && box.top == 100);
+    CHECK(box.right == 196 && box.bottom == 196);
+}
+
+// A new update that overlaps several existing rectangles at once: the merge
+// must cascade (the union can then overlap a third entry), or the set keeps
+// overlapping rectangles that are each presented separately.
+RTSC_TEST(dirty_regions_merge_cascades_across_multiple_overlaps) {
+    GraphicsPipeline g(1024, 1024);
+    g.clear_dirty();
+    // Three disjoint 10x10 rectangles in a row, 20 px pitch: (0,0), (20,0),
+    // (40,0). A wide 50x10 update overlaps all three; they must collapse to
+    // one rectangle covering [0,50)x[0,10).
+    const int xs[] = {0, 20, 40};
+    for (int x : xs) {
+        const auto pdu = FastPathFillPdu(10, 10, 0x11, x, 0);
+        FastPathOutputPdu parsed;
+        CHECK(FastPathOutputPdu::parse(pdu.data(), pdu.size(), parsed) ==
+              Status::Ok);
+        g.ApplyFastPathOutput(parsed);
+    }
+    CHECK_EQ(g.dirty_regions().size(), size_t{3});
+
+    const auto wide = FastPathFillPdu(50, 10, 0x22, 0, 0);
+    FastPathOutputPdu wp;
+    CHECK(FastPathOutputPdu::parse(wide.data(), wide.size(), wp) == Status::Ok);
+    g.ApplyFastPathOutput(wp);
+    CHECK_EQ(g.dirty_regions().size(), size_t{1});
+    const Rect box = g.dirty_region();
+    CHECK(box.left == 0 && box.top == 0 && box.right == 50 && box.bottom == 10);
+    const Rect only = g.dirty_regions().front();
+    CHECK(only.left == 0 && only.top == 0 && only.right == 50 &&
+          only.bottom == 10);
+}
+RTSC_TEST(dirty_regions_cap_at_eight_and_collapse_a_full_surface) {
+    GraphicsPipeline g(1920, 1080);
+    g.clear_dirty();
+    // Ten far-apart 8x8 updates: the set is bounded at kMaxDirtyRegions.
+    for (int i = 0; i < 10; ++i) {
+        const auto pdu = FastPathFillPdu(8, 8, 0x33, 40 + i * 180, 40);
+        FastPathOutputPdu parsed;
+        CHECK(FastPathOutputPdu::parse(pdu.data(), pdu.size(), parsed) ==
+              Status::Ok);
+        g.ApplyFastPathOutput(parsed);
+        CHECK(g.dirty_regions().size() <= GraphicsPipeline::kMaxDirtyRegions);
+    }
+    CHECK(g.dirty_regions().size() <= GraphicsPipeline::kMaxDirtyRegions);
+    CHECK(g.dirty_regions().size() >= 2);
+
+    // A rectangle covering everything collapses the set to a single rect.
+    g.mark_all_dirty();
+    CHECK_EQ(g.dirty_regions().size(), size_t{1});
+    const Rect box = g.dirty_region();
+    CHECK(box.left == 0 && box.top == 0 && box.right == 1920 &&
+          box.bottom == 1080);
+}
+
+RTSC_TEST(multimon_cursor_dirty_matches_draw_space) {
+    GraphicsPipeline g(200, 50);
+    std::vector<MonitorDef> monitors;
+    MonitorDef left;
+    left.left = -100;
+    left.top = 0;
+    left.right = -1;
+    left.bottom = 49;
+    MonitorDef right;
+    right.left = 0;
+    right.top = 0;
+    right.right = 99;
+    right.bottom = 49;
+    right.flags = MonitorDef::kPrimary;
+    monitors.push_back(left);
+    monitors.push_back(right);
+    g.set_monitor_layout(monitors);
+    CHECK_EQ(g.origin_x(), -100);
+
+    FastPathOutputPdu parsed;
+    const auto def = FastPathPointerStylePdu(0x06);
+    CHECK(FastPathOutputPdu::parse(def.data(), def.size(), parsed) == Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+    // Primary-relative (30,5) = virtual desktop (130,5).
+    ByteWriter w;
+    w.u8(0x00);
+    w.u8(0x09);
+    w.u8(0x08);
+    w.u16le(4);
+    w.u16le(30);
+    w.u16le(5);
+    const auto start = w.take();
+    CHECK(FastPathOutputPdu::parse(start.data(), start.size(), parsed) ==
+          Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+
+    g.clear_dirty();
+    // Move to primary-relative (50,5) = virtual desktop (150,5).
+    ByteWriter w2;
+    w2.u8(0x00);
+    w2.u8(0x09);
+    w2.u8(0x08);
+    w2.u16le(4);
+    w2.u16le(50);
+    w2.u16le(5);
+    const auto move = w2.take();
+    CHECK(FastPathOutputPdu::parse(move.data(), move.size(), parsed) ==
+          Status::Ok);
+    CHECK_EQ(g.ApplyFastPathOutput(parsed), 1);
+
+    const Rect d = g.dirty_region();
+    CHECK(!(d.left == 0 && d.top == 0 && d.right == 200 && d.bottom == 50));
+    // DrawCursor draws the arrow at virtual-desktop 150, not at primary-relative
+    // 50, so the dirty rectangle must be around 150.
+    CHECK(d.left <= 150);
+    CHECK(d.right >= 150 + 12);
+
+    rtsc::ui::Surface dst(200, 50);
+    dst.Fill(0xFF, 0, 0xFF, 0xFF);
+    Rect present(999, 999, -1, -1);
+    g.RenderTo(dst, d, &present);
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(dst.GetPixel(151, 7, r, gg, b, a));  // arrow interior (tip+1,+2)
+    CHECK((r == 0xFF) && (gg == 0xFF) && (b == 0xFF));
+    // The primary-relative position is not where the arrow is drawn.
+    CHECK(dst.GetPixel(51, 7, r, gg, b, a));
+    CHECK((r == 0xFF) && (gg == 0) && (b == 0xFF));
+}
+
+// A cached colour pointer is drawn at its hotspot; the dirty rectangle must
+// subtract it, or the top-left of the cursor is never repainted.
+RTSC_TEST(pointer_dirty_uses_the_pointer_hotspot) {
+    GraphicsPipeline g(64, 64);
+    g.surface().Fill(0x22, 0x22, 0x22, 0xFF);
+
+    // 2x2 opaque white cursor with hotspot (1,1).
+    ByteWriter b;
+    b.u16le(16);  // xorBpp
+    b.u16le(0);   // cacheIndex
+    b.u16le(1);   // hotSpot x
+    b.u16le(1);   // hotSpot y
+    b.u16le(2);   // width
+    b.u16le(2);   // height
+    b.u16le(4);   // lengthAndMask = align2((2+7)/8)=2 per row * 2 rows
+    b.u16le(8);   // lengthXorMask = align2((2*16+7)/8)=4 per row * 2 rows
+    // xorMaskData first (bottom-up rows), then andMaskData ([MS-RDPBCGR]
+    // 2.2.9.1.1.4.5: the two masks are separate runs, not interleaved rows).
+    for (int i = 0; i < 8; ++i) b.u8(0xFF);  // 2x2 white XOR mask
+    for (int i = 0; i < 4; ++i) b.u8(0x00);  // AND mask: every pixel opaque
+    FastPathUpdate upd;
+    upd.code = FastPathUpdateCode::kPointer;
+    upd.data = b.take();
+    FastPathOutputPdu pdu;
+    pdu.flags = 0;
+    pdu.updates.push_back(upd);
+    CHECK_EQ(g.ApplyFastPathOutput(pdu), 1);
+
+    FastPathOutputPdu parsed;
+    ByteWriter w;
+    w.u8(0x00);
+    w.u8(0x09);
+    w.u8(0x08);
+    w.u16le(4);
+    w.u16le(20);
+    w.u16le(20);
+    const auto start = w.take();
+    CHECK(FastPathOutputPdu::parse(start.data(), start.size(), parsed) ==
+          Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+
+    g.clear_dirty();
+    ByteWriter w2;
+    w2.u8(0x00);
+    w2.u8(0x09);
+    w2.u8(0x08);
+    w2.u16le(4);
+    w2.u16le(40);
+    w2.u16le(40);
+    const auto move = w2.take();
+    CHECK(FastPathOutputPdu::parse(move.data(), move.size(), parsed) ==
+          Status::Ok);
+    CHECK_EQ(g.ApplyFastPathOutput(parsed), 1);
+
+    const Rect d = g.dirty_region();
+    CHECK(!(d.left == 0 && d.top == 0 && d.right == 64 && d.bottom == 64));
+    // The cursor is drawn at hotspot-corrected (39,39); the dirty rectangle
+    // must include it. The tight bounds pin the hotspot subtraction: marking
+    // the bare pointer position (40,40) already contains (39,39), so a loose
+    // '>=39' check would pass even with the hotspot dropped.
+    CHECK_EQ(d.left, 19);   // 20 - hotspot(1); bare 20 would leak
+    CHECK_EQ(d.top, 19);
+    CHECK_EQ(d.right, 41);  // 40 - 1 + 2
+    CHECK_EQ(d.bottom, 41);
+
+    rtsc::ui::Surface dst(64, 64);
+    dst.Fill(0xFF, 0, 0xFF, 0xFF);
+    Rect present(999, 999, -1, -1);
+    g.RenderTo(dst, d, &present);
+    uint8_t r = 0, gg = 0, bl = 0, a = 0;
+    CHECK(dst.GetPixel(39, 39, r, gg, bl, a));
+    CHECK((r == 0xFF) && (gg == 0xFF) && (bl == 0xFF));
+    CHECK(present.left <= 39);
+    CHECK(present.top <= 39);
 }
 
 // A server grants the desktop size in the Demand Active bitmap capability. It
@@ -2467,13 +2966,17 @@ RTSC_TEST(graphics_scaled_mapping_dirty_covers_the_scaled_rectangle) {
     CHECK(d.bottom >= 6);
 
     // The repaint must actually reach the far corner of the scaled block.
+    // Bilinear enlargement (D-5) blends the block's outer edge with the
+    // surrounding black, so the far corner is green but not 0xFF; the inner
+    // pixels carry the pure source colour. Both must be present, which is what
+    // proves the dirty rectangle reached the corner.
     rtsc::ui::Surface out(16, 16);
     g.RenderTo(out, d);
     uint8_t r = 0, gg = 0, b = 0, a = 0;
     CHECK(out.GetPixel(5, 5, r, gg, b, a));
-    CHECK_EQ(gg, static_cast<uint8_t>(0xFF));
+    CHECK(gg > 0x40);  // the scaled block reaches (5,5), not left black
     CHECK(out.GetPixel(2, 2, r, gg, b, a));
-    CHECK_EQ(gg, static_cast<uint8_t>(0xFF));
+    CHECK_EQ(gg, static_cast<uint8_t>(0xFF));  // interior keeps the source
 }
 
 // batch563: with a non-integer scale ratio the scaled end point falls between
@@ -2514,7 +3017,10 @@ RTSC_TEST(graphics_scaled_mapping_dirty_rounds_the_far_edge_outward) {
     g.RenderTo(out, d);
     uint8_t r = 0, gg = 0, b = 0, a = 0;
     CHECK(out.GetPixel(4, 4, r, gg, b, a));
-    CHECK_EQ(gg, static_cast<uint8_t>(0xFF));
+    // Bilinear enlargement blends the block's outer edge with black (D-5), so
+    // the far pixel is green but not 0xFF; the rounding bug this test guards
+    // against left it fully black, which the > 0x40 threshold still catches.
+    CHECK(gg > 0x40);
 }
 
 RTSC_TEST(graphics_applies_rdpgfx_wire_to_surface1_clearcodec_bands) {
@@ -5711,6 +6217,8 @@ RTSC_TEST(graphics_pointer_16bpp_matches_bitmap_scale) {
 // destination, not drawn as opaque white ([MS-RDPBCGR] T.128 8.14.3).
 RTSC_TEST(graphics_pointer_inverts_white_and_masked_pixel) {
     GraphicsPipeline g(8, 8);
+    // A mid-grey desktop: inverting it gives 255-128 = 127 in every channel.
+    g.surface().Fill(128, 128, 128, 255);
     ByteWriter b;
     b.u16le(16);   // xorBpp
     b.u16le(0);    // cacheIndex
@@ -5731,19 +6239,20 @@ RTSC_TEST(graphics_pointer_inverts_white_and_masked_pixel) {
 
     FastPathUpdate pos;
     pos.code = FastPathUpdateCode::kPtrPosition;
-    pos.data = {0x08, 0x00, 0x08, 0x00};
+    // Inside the 8x8 desktop: a position on the edge would put the cursor in
+    // the letterbox bar, which is black and does not carry the desktop colour.
+    pos.data = {0x04, 0x00, 0x04, 0x00};
     FastPathOutputPdu ppdu;
     ppdu.flags = 0;
     ppdu.updates.push_back(pos);
     CHECK_EQ(g.ApplyFastPathOutput(ppdu), 1);
 
     rtsc::ui::Surface dst(16, 16);
-    // A mid-grey desktop: inverting it gives 255-128 = 127 in every channel.
     dst.Fill(128, 128, 128, 255);
     g.RenderTo(dst);
     const ViewTransform vt = g.view_transform(16, 16);
     uint8_t r = 0, gg = 0, bl = 0, a = 0;
-    CHECK(dst.GetPixel(vt.x + 8, vt.y + 8, r, gg, bl, a));
+    CHECK(dst.GetPixel(vt.x + 4, vt.y + 4, r, gg, bl, a));
     CHECK_EQ(r, static_cast<uint8_t>(127));
     CHECK_EQ(gg, static_cast<uint8_t>(127));
     CHECK_EQ(bl, static_cast<uint8_t>(127));
@@ -6632,4 +7141,215 @@ RTSC_TEST(graphics_orders_with_no_drawable_order_stay_clean) {
     CHECK(g.dirty_region().empty());
 }
 
+// ---- R15: pan through GraphicsPipeline --------------------------------
+//
+// The pipeline forwards set_pan() into ComputeViewTransform, so a zoomed view
+// can reach every corner. Without the forwarding the transform ignores pan and
+// the "far corner" stays where the centred view put it.
+
+RTSC_TEST(zoom_above_1_can_pan_to_far_corner) {
+    GraphicsPipeline g(16, 16);
+    // Four 8x8 quadrants with distinct colours so the visible source region is
+    // identifiable from the destination pixels.
+    g.surface().FillRect(0, 0, 8, 8, 0xFF, 0, 0, 0xFF);        // red TL
+    g.surface().FillRect(8, 0, 8, 8, 0, 0, 0xFF, 0xFF);        // blue TR
+    g.surface().FillRect(0, 8, 8, 8, 0, 0xFF, 0, 0xFF);        // green BL
+    g.surface().FillRect(8, 8, 8, 8, 0xFF, 0xFF, 0, 0xFF);     // yellow BR
+
+    // 2x zoom of a 16x16 source is 32x32, and the window (viewport) is 16x16,
+    // so the viewport is a quarter of the image: pan can reach each corner.
+    g.set_zoom(2.0);
+    g.set_pan(0, 0);
+    const ViewTransform centre = g.view_transform(16, 16);
+    CHECK_EQ(centre.x, -8);   // (16 - 32) / 2
+    CHECK_EQ(centre.y, -8);
+    CHECK_EQ(centre.width, 32);
+
+    // Centred (pan 0): the viewport shows the centre of the image, i.e. the
+    // inner halves of all four quadrants -- no single quadrant fills a corner.
+    rtsc::ui::Surface mid(16, 16);
+    mid.Fill(0, 0, 0, 0xFF);
+    g.RenderTo(mid, Rect{0, 0, 16, 16});
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(mid.GetPixel(1, 1, r, gg, b, a));
+    CHECK(r == 0xFF && gg == 0 && b == 0);  // red TL quadrant fill
+
+    // Pan to the bottom-right corner (clamped): the viewport shows BR only.
+    // The pan offset is measured in viewport pixels and must be negative --
+    // the contract bounds it to [dst - size, 0] -- so a huge negative value
+    // is what reaches the corner.
+    g.set_pan(-1000, -1000);
+    const ViewTransform corner = g.view_transform(16, 16);
+    CHECK_EQ(corner.x, -16);  // dst_w - width = 16 - 32
+    CHECK_EQ(corner.y, -16);
+    rtsc::ui::Surface br(16, 16);
+    br.Fill(0, 0, 0, 0xFF);
+    g.RenderTo(br, Rect{0, 0, 16, 16});
+    uint8_t fr = 0, fg = 0, fb = 0, fa = 0;
+    CHECK(br.GetPixel(2, 2, fr, fg, fb, fa));
+    CHECK(fr == 0xFF && fg == 0xFF && fb == 0);  // yellow BR quadrant
+    CHECK(br.GetPixel(14, 14, fr, fg, fb, fa));
+    CHECK(fr == 0xFF && fg == 0xFF && fb == 0);
+
+    // A pan of 0 after that restores the centred view.
+    g.set_pan(0, 0);
+    CHECK_EQ(g.view_transform(16, 16).x, -8);
+}
+RTSC_TEST(fit_ignores_pan) {
+    GraphicsPipeline g(8, 8);
+    g.set_fit(true);
+    g.set_pan(400, 400);
+    const ViewTransform vt = g.view_transform(16, 16);
+    // Fit centres the image; pan must not shift it out of the viewport.
+    CHECK(vt.x >= 0 && vt.y >= 0);
+    CHECK(vt.x + vt.width <= 16);
+    CHECK(vt.y + vt.height <= 16);
+}
+// ---- R14: banded parallel scaling ----------------------------------------
+//
+// The resampler keeps its scratch buffers in thread_local storage, so a band
+// split by destination rows produces the same pixels as one call. This test
+// proves it against the real resampler (nearest, area and exact paths) rather
+// than trusting the claim: render the same frame with 1 band and with 4/8
+// bands and compare every byte.
+
+namespace {
+
+// Deterministic RGBA noise so a mismatch is a real resampling difference, not
+// two flat colours indistinguishable from a wrong band boundary.
+std::vector<uint8_t> BandNoise(size_t pixels) {
+    std::vector<uint8_t> px(pixels * 4);
+    uint32_t s = 0x12345678u;
+    for (size_t i = 0; i < pixels * 4; ++i) {
+        s = s * 1664525u + 1013904223u;
+        px[i] = static_cast<uint8_t>(s >> 24);
+    }
+    return px;
+}
+
+void CheckBandIdentity(int src_w, int src_h, int dst_w, int dst_h, double zoom,
+                       bool fit, const char* label) {
+    GraphicsPipeline g(static_cast<uint16_t>(src_w),
+                       static_cast<uint16_t>(src_h));
+    // Fill the source through the public surface (the pipeline's own pixels).
+    const std::vector<uint8_t> noise =
+        BandNoise(static_cast<size_t>(src_w) * src_h);
+    rtsc::ui::Surface& src = g.surface();
+    for (int y = 0; y < src_h; ++y) {
+        std::memcpy(src.data() + static_cast<size_t>(y) * src_w * 4,
+                    noise.data() + static_cast<size_t>(y) * src_w * 4,
+                    static_cast<size_t>(src_w) * 4);
+    }
+    g.set_zoom(zoom);
+    g.set_fit(fit);
+    g.clear_dirty();
+
+    rtsc::ui::Surface one(static_cast<uint16_t>(dst_w),
+                          static_cast<uint16_t>(dst_h));
+    rtsc::ui::Surface many(static_cast<uint16_t>(dst_w),
+                           static_cast<uint16_t>(dst_h));
+    one.Fill(0xFF, 0, 0xFF, 0xFF);
+    many.Fill(0x00, 0xFF, 0xFF, 0xFF);  // different sentinel: uncovered rows show
+
+    const Rect full{0, 0, src_w, src_h};
+    GraphicsPipeline::set_render_band_count_for_test(1);
+    g.RenderTo(one, full);
+    for (unsigned bands : {2u, 4u, 8u, 16u}) {
+        GraphicsPipeline::set_render_band_count_for_test(bands);
+        many.Fill(0x00, 0xFF, 0xFF, 0xFF);
+        g.RenderTo(many, full);
+        if (one.data() == nullptr || many.data() == nullptr) continue;
+        const size_t bytes = static_cast<size_t>(dst_w) * dst_h * 4;
+        const bool same = std::memcmp(one.data(), many.data(), bytes) == 0;
+        if (!same) {
+            std::printf("  band mismatch: %s bands=%u\n", label, bands);
+        }
+        CHECK(same);
+    }
+    GraphicsPipeline::set_render_band_count_for_test(0);
+}
+
+}  // namespace
+
+RTSC_TEST(banded_scaling_is_bit_identical_to_single_thread) {
+    // Covers the three resample rules: enlargement (nearest), reduction (area)
+    // and 1:1 (exact), plus a fractional scale.
+    CheckBandIdentity(320, 200, 640, 400, 2.0, false, "enlarge-2x");
+    CheckBandIdentity(320, 200, 160, 100, 0.5, false, "reduce-0.5x");
+    CheckBandIdentity(160, 120, 160, 120, 1.0, false, "exact-1to1");
+    CheckBandIdentity(323, 201, 500, 311, 1.55, false, "fractional");
+    CheckBandIdentity(1920, 1080, 1904, 1021, 1.0, true, "fit-1080p-max");
+    // A partial rect that does not start at row 0, so a band boundary lands
+    // inside the dirty rows rather than at their edges.
+    GraphicsPipeline g(400, 300);
+    const std::vector<uint8_t> noise = BandNoise(400ul * 300);
+    std::memcpy(g.surface().data(), noise.data(), noise.size());
+    g.set_zoom(1.3);
+    g.clear_dirty();
+    rtsc::ui::Surface one(520, 390);
+    rtsc::ui::Surface many(520, 390);
+    one.Fill(9, 9, 9, 255);
+    many.Fill(9, 9, 9, 255);
+    const Rect part{37, 41, 300, 250};
+    GraphicsPipeline::set_render_band_count_for_test(1);
+    g.RenderTo(one, part);
+    GraphicsPipeline::set_render_band_count_for_test(4);
+    g.RenderTo(many, part);
+    GraphicsPipeline::set_render_band_count_for_test(0);
+    CHECK(std::memcmp(one.data(), many.data(), 520ul * 390 * 4) == 0);
+}
+
+// End-to-end budget (contract R14): scale + bars + RGBA->BGRA under 16.7 ms
+// for the four target geometries. Only meaningful in an optimized build, where
+// the conversion test also runs its budget.
+RTSC_TEST(fit_frame_under_16_7ms) {
+#if defined(NDEBUG)
+    struct Geometry {
+        int src_w, src_h, dst_w, dst_h;
+        bool fit;
+        const char* label;
+    };
+    const Geometry geoms[] = {
+        {1920, 1080, 1904, 1021, true, "1080p-max"},
+        {2560, 1440, 2544, 1381, true, "1440p-max"},
+        {1920, 1200, 1904, 1021, true, "1920x1200->1904x1021"},
+        {1280, 1024, 1904, 1021, true, "1280x1024->1904x1021"},
+    };
+    for (const Geometry& geo : geoms) {
+        GraphicsPipeline g(static_cast<uint16_t>(geo.src_w),
+                           static_cast<uint16_t>(geo.src_h));
+        // A real desktop is not flat: keep the resampler on its general path.
+        const std::vector<uint8_t> noise =
+            BandNoise(static_cast<size_t>(geo.src_w) * geo.src_h);
+        std::memcpy(g.surface().data(), noise.data(), noise.size());
+        g.set_fit(geo.fit);
+        g.clear_dirty();
+
+        rtsc::ui::Surface dst(static_cast<uint16_t>(geo.dst_w),
+                              static_cast<uint16_t>(geo.dst_h));
+        std::vector<uint8_t> bgra(static_cast<size_t>(geo.dst_w) * geo.dst_h * 4);
+        const Rect full{0, 0, geo.src_w, geo.src_h};
+
+        const auto once = [&] {
+            const auto t0 = std::chrono::steady_clock::now();
+            g.RenderTo(dst, full);
+            const rtsc::ui::Surface& cdst = dst;
+            rtsc::ui::RgbaToBgra(bgra.data(), cdst.data(),
+                                 static_cast<size_t>(geo.dst_w) * geo.dst_h);
+            const auto t1 = std::chrono::steady_clock::now();
+            return std::chrono::duration<double, std::milli>(t1 - t0).count();
+        };
+        for (int i = 0; i < 3; ++i) once();  // warm-up
+        std::vector<double> ms;
+        for (int i = 0; i < 11; ++i) ms.push_back(once());
+        std::sort(ms.begin(), ms.end());
+        const double median = ms[ms.size() / 2];
+        std::printf("  fit frame %s: %.2f ms (median of 11, limit 16.7)\n",
+                    geo.label, median);
+        CHECK(median < 16.7);
+    }
+#else
+    std::printf("  skipped: budget requires an optimized build (NDEBUG)\n");
+#endif  // NDEBUG
+}
 int main() { return ::rtsc::test::run_all("rtsc_graphics_tests"); }

@@ -79,6 +79,8 @@ void RdpeiClient::Reset() {
     malformed_pdu_count_ = 0;
     dropped_blocks_ = 0;
     bytes_captured_ = 0;
+    transport_send_failed_ = false;
+    transport_send_fail_count_ = 0;
     if (transport_ != nullptr) transport_->AddListener(this);
 }
 
@@ -106,6 +108,8 @@ void RdpeiClient::OnChannelClosed(uint32_t channel_id) {
     got_server_version_ = false;
     got_server_formats_ = false;
     advertised_ = rtsc::proto::SndinFormatsPdu{};
+    transport_send_failed_ = false;
+    transport_send_fail_count_ = 0;
     // The per-session capability flag must clear with the session, exactly as
     // RdpUsbClient does for URBDRC ([MS-RDPEDYC] 2.2.4): without it Start()
     // stays gated on started_ and a client reused after an auto-reconnect can
@@ -123,13 +127,23 @@ void RdpeiClient::OnChannelData(uint32_t channel_id,
     OnMessage(data);
 }
 
-void RdpeiClient::SendSndin(rtsc::proto::SndinMsg msg,
+bool RdpeiClient::SendSndin(rtsc::proto::SndinMsg msg,
                             const std::vector<uint8_t>& body) {
-    if (transport_ == nullptr || channel_id_ == 0) return;
+    if (transport_ == nullptr || channel_id_ == 0) {
+        transport_send_failed_ = true;
+        ++transport_send_fail_count_;
+        return false;
+    }
     std::vector<uint8_t> pdu;
     pdu.push_back(static_cast<uint8_t>(msg));
     pdu.insert(pdu.end(), body.begin(), body.end());
-    transport_->SendChannelData(channel_id_, pdu);
+    const bool sent = transport_->SendChannelData(channel_id_, pdu);
+    if (!sent) {
+        transport_send_failed_ = true;
+        ++transport_send_fail_count_;
+        return false;
+    }
+    return true;
 }
 
 rtsc::proto::SndinFormatsPdu RdpeiClient::BuildClientFormats(
@@ -153,6 +167,7 @@ rtsc::proto::SndinFormatsPdu RdpeiClient::BuildClientFormats(
 }
 
 void RdpeiClient::OnMessage(const std::vector<uint8_t>& message) {
+    if (transport_send_failed_) return;
     const uint8_t id = message[0];
     const std::vector<uint8_t> body(message.begin() + 1, message.end());
     switch (static_cast<rtsc::proto::SndinMsg>(id)) {
@@ -163,16 +178,19 @@ void RdpeiClient::OnMessage(const std::vector<uint8_t>& message) {
                 ++malformed_pdu_count_;
                 return;
             }
-            ++version_count_;
-            got_server_version_ = true;
             // [MS-RDPEAI] 3.2.5.1.3: the client answers with its own Version
             // PDU, capped by what the server supports. Version 1 has no Format
             // Change, so announcing 2 to a v1 peer would invite a PDU it cannot
             // parse.
-            negotiated_version_ = std::min(pdu.version, kMaxVersion);
+            const uint32_t negotiated = std::min(pdu.version, kMaxVersion);
             rtsc::proto::SndinVersionPdu reply;
-            reply.version = negotiated_version_;
-            SendSndin(rtsc::proto::SndinMsg::kVersion, reply.encode());
+            reply.version = negotiated;
+            if (!SendSndin(rtsc::proto::SndinMsg::kVersion, reply.encode())) {
+                return;
+            }
+            negotiated_version_ = negotiated;
+            ++version_count_;
+            got_server_version_ = true;
             break;
         }
         case rtsc::proto::SndinMsg::kFormats: {
@@ -184,11 +202,16 @@ void RdpeiClient::OnMessage(const std::vector<uint8_t>& message) {
                 ++malformed_pdu_count_;
                 return;
             }
+            const rtsc::proto::SndinFormatsPdu advertised =
+                BuildClientFormats(server);
+            if (!SendSndin(rtsc::proto::SndinMsg::kFormats,
+                           advertised.encode())) {
+                return;
+            }
             ++formats_received_;
             got_server_formats_ = true;
-            advertised_ = BuildClientFormats(server);
+            advertised_ = advertised;
             ++formats_sent_;
-            SendSndin(rtsc::proto::SndinMsg::kFormats, advertised_.encode());
             break;
         }
         case rtsc::proto::SndinMsg::kOpen: {
@@ -203,23 +226,27 @@ void RdpeiClient::OnMessage(const std::vector<uint8_t>& message) {
             // it is a malformed request, not a reason to guess a format.
             if (open.initial_format >= advertised_.formats.size() ||
                 device_ == nullptr || !got_server_formats_) {
-                ++open_reply_failed_;
                 rtsc::proto::SndinOpenReplyPdu reply;
                 reply.result_hresult = kHresultFailure;
-                SendSndin(rtsc::proto::SndinMsg::kOpenReply, reply.encode());
+                if (!SendSndin(rtsc::proto::SndinMsg::kOpenReply,
+                               reply.encode())) {
+                    return;
+                }
+                ++open_reply_failed_;
                 return;
             }
             const rtsc::proto::SndinAudioFormat chosen =
                 advertised_.formats[open.initial_format];
             if (!device_->Open(chosen)) {
-                ++open_reply_failed_;
                 rtsc::proto::SndinOpenReplyPdu reply;
                 reply.result_hresult = kHresultFailure;
-                SendSndin(rtsc::proto::SndinMsg::kOpenReply, reply.encode());
+                if (!SendSndin(rtsc::proto::SndinMsg::kOpenReply,
+                               reply.encode())) {
+                    return;
+                }
+                ++open_reply_failed_;
                 return;
             }
-            current_open_ = open;
-            ++open_reply_ok_;
             // A recorder is armed on the negotiated format: it owns no format of
             // its own, so opening the capture is the only place the geometry is
             // known. Closing first drops any previous session's file.
@@ -238,7 +265,15 @@ void RdpeiClient::OnMessage(const std::vector<uint8_t>& message) {
             }
             rtsc::proto::SndinOpenReplyPdu reply;
             reply.result_hresult = kSndinOk;
-            SendSndin(rtsc::proto::SndinMsg::kOpenReply, reply.encode());
+            if (!SendSndin(rtsc::proto::SndinMsg::kOpenReply,
+                           reply.encode())) {
+                StopCapture();
+                recording_path_.clear();
+                return;
+            }
+            current_open_ = open;
+            ++open_count_;
+            ++open_reply_ok_;
             phase_ = Phase::kStreaming;
             break;
         }
@@ -280,7 +315,8 @@ void RdpeiClient::OnMessage(const std::vector<uint8_t>& message) {
 }
 
 void RdpeiClient::Poll() {
-    if (phase_ != Phase::kStreaming || device_ == nullptr) return;
+    if (transport_send_failed_ || phase_ != Phase::kStreaming ||
+        device_ == nullptr) return;
     if (!device_->ok()) {
         ++dropped_blocks_;
         return;
@@ -307,12 +343,14 @@ void RdpeiClient::Poll() {
 
     // DataIncoming announces the following Data PDU ([MS-RDPEAI] 2.2.2.5/6).
     rtsc::proto::SndinDataIncomingPdu incoming;
-    SendSndin(rtsc::proto::SndinMsg::kDataIncoming, incoming.encode());
+    if (!SendSndin(rtsc::proto::SndinMsg::kDataIncoming, incoming.encode())) {
+        return;
+    }
     ++data_incoming_count_;
 
     rtsc::proto::SndinDataPdu data;
     data.pcm = block;
-    SendSndin(rtsc::proto::SndinMsg::kData, data.encode());
+    if (!SendSndin(rtsc::proto::SndinMsg::kData, data.encode())) return;
     ++data_count_;
     bytes_captured_ += block.size();
 

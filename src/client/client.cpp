@@ -57,7 +57,7 @@ bool Client::RebindAudioInputForReconnect() {
         return false;
     }
     if (audio_input_channel_id_ != 0) {
-        driver_.SetChannelHandler(audio_input_channel_id_, nullptr);
+        driver_.EraseChannelHandler(audio_input_channel_id_);
     }
     audio_input_channel_id_ = driver_.ChannelIdForName(audio_input_channel_name_);
     audio_input_attached_ = false;
@@ -102,7 +102,7 @@ channel::RdpeiClient& Client::InstallAudioInput(
     // one on the same static channel: two handlers would both answer the caps
     // request and leave two AUDIO_INPUT channels open.
     if (audio_input_transport_ != nullptr && audio_input_channel_id_ != 0) {
-        driver_.SetChannelHandler(audio_input_channel_id_, nullptr);
+        driver_.EraseChannelHandler(audio_input_channel_id_);
     }
     audio_input_transport_ = std::make_unique<channel::DrdynvcClient>(
         nullptr, [this](const std::vector<uint8_t>& m) {

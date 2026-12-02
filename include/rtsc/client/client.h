@@ -91,6 +91,11 @@ class Client {
         driver_.SetChannelHandler(channel_id, std::move(handler));
     }
 
+    // Removes the handler registered for a static virtual-channel id.
+    bool UnregisterChannel(uint16_t channel_id) {
+        return driver_.EraseChannelHandler(channel_id);
+    }
+
     // Sets the function used to send complete rail channel messages. The
     // function receives the MCS channel id the server assigned to the rail
     // channel and the message (CHANNEL_PDU_HEADER + RAIL orders); it returns

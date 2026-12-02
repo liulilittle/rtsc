@@ -48,6 +48,10 @@ class DisplayControlClient final : public IDrdynvcListener {
     bool has_pending() const { return has_pending_; }
     const rtsc::proto::DisplayControlCaps& caps() const { return caps_; }
     unsigned layout_count() const { return layout_count_; }
+    bool transport_send_failed() const { return transport_send_failed_; }
+    unsigned transport_send_fail_count() const {
+        return transport_send_fail_count_;
+    }
 
     // ---- IDrdynvcListener --------------------------------------------------
     void OnChannelCreated(uint32_t channel_id) override;
@@ -55,8 +59,9 @@ class DisplayControlClient final : public IDrdynvcListener {
                        const std::vector<uint8_t>& data) override;
     void OnChannelClosed(uint32_t channel_id) override;
 
- private:
+  private:
     bool SendPending();
+    void MarkTransportSendFailure();
 
     DrdynvcClient& transport_;
     uint32_t channel_id_ = 0;
@@ -67,6 +72,8 @@ class DisplayControlClient final : public IDrdynvcListener {
     std::vector<rtsc::proto::DisplayControlMonitor> pending_;
     bool has_pending_ = false;
     unsigned layout_count_ = 0;
+    bool transport_send_failed_ = false;
+    unsigned transport_send_fail_count_ = 0;
 };
 
 }  // namespace rtsc::channel

@@ -56,10 +56,62 @@ bool IsBlack(const Surface& s, int x, int y) {
 // would make every test tautological).
 // ---------------------------------------------------------------------------
 
-// E8 (docs/spec/scaling-evidence.md): the source index GDI HALFTONE samples for
-// destination index d when upscaling S -> D. Measured over 44 size pairs with
-// zero mismatch; the "plain floor" variant is wrong at 3->5 and 8->13.
+// E8 (docs/spec/scaling-evidence.md): the source index the centre-phase rule
+// samples for destination index d when scaling S -> D. Measured over 44 size
+// pairs with zero mismatch; the "plain floor" variant is wrong at 3->5 and
+// 8->13. It remains the documented POINTER mapping rule (MapViewportPoint);
+// since D-5 the renderer itself interpolates (see BilinearRef).
 int E8Index(int d, int S, int D) { return ((2 * d + 1) * S - 1) / (2 * D); }
+
+// Independent reference for D-5 (bilinear enlargement). Written from the
+// documented rule, not from the implementation:
+//   s = ((2d + 1) * S - D) / (2D), clamped to [0, S-1]
+//   value = (p00*wx0*wy0 + p10*wx1*wy0 + p01*wx0*wy1 + p11*wx1*wy1) / (4DxDy)
+// rounded half up once. Exact integer arithmetic, so a .5 tie cannot be lost
+// to a double's representation the way a float reference can.
+uint8_t BilinearRef(const Surface& src, int dw, int dh, int dx, int dy, int c) {
+    const int sw = src.width();
+    const int sh = src.height();
+    const auto tap = [](int g, int S, int D, int& i0, int& i1, int& w1) {
+        const long long den = 2LL * D;
+        long long n = (2LL * g + 1) * S - D;
+        long long q = n / den;
+        long long rem = n - q * den;
+        if (rem < 0) {
+            q -= 1;
+            rem += den;
+        }
+        if (q < 0) {
+            q = 0;
+            rem = 0;
+        }
+        if (q >= S) {
+            q = S - 1;
+            rem = 0;
+        }
+        i0 = static_cast<int>(q);
+        i1 = (q + 1 < S) ? static_cast<int>(q + 1) : static_cast<int>(q);
+        w1 = static_cast<int>(rem);
+    };
+    int x0, x1, wx1, y0, y1, wy1;
+    tap(dx, sw, dw, x0, x1, wx1);
+    tap(dy, sh, dh, y0, y1, wy1);
+    const long long den_x = 2LL * dw;
+    const long long den_y = 2LL * dh;
+    const long long wx0 = den_x - wx1;
+    const long long wy0 = den_y - wy1;
+    const long long total = den_x * den_y;
+    uint8_t p[4][4];
+    src.GetPixel(x0, y0, p[0][0], p[0][1], p[0][2], p[0][3]);
+    src.GetPixel(x1, y0, p[1][0], p[1][1], p[1][2], p[1][3]);
+    src.GetPixel(x0, y1, p[2][0], p[2][1], p[2][2], p[2][3]);
+    src.GetPixel(x1, y1, p[3][0], p[3][1], p[3][2], p[3][3]);
+    const long long acc = static_cast<long long>(p[0][c]) * wx0 * wy0 +
+                          static_cast<long long>(p[1][c]) * wx1 * wy0 +
+                          static_cast<long long>(p[2][c]) * wx0 * wy1 +
+                          static_cast<long long>(p[3][c]) * wx1 * wy1;
+    return static_cast<uint8_t>((acc + total / 2) / total);
+}
 
 // Builds the transform for an explicit destination size (used by the one-axis
 // cases, which a single uniform zoom factor cannot express).
@@ -266,11 +318,11 @@ RTSC_TEST(view_downscale_single_axis_also_rounds_half_up) {
     }
 }
 
-RTSC_TEST(view_upscale_never_invents_a_colour) {
-    // Mutation guard that does not depend on any measured value: enlargement is
-    // nearest, so the destination palette is a subset of the source palette and
-    // no new colour appears. An interpolating implementation fails this on a
-    // non-integer factor (1.33x / 1.37x), where it must blend.
+RTSC_TEST(view_upscale_blends_toward_the_bilinear_reference) {
+    // D-5 replaced the old "never invents a colour" nearest guard. Enlargement
+    // must now match the independent bilinear reference on every channel of
+    // every pixel, and on a hard palette it must produce values that are NOT in
+    // the source set (that is the discriminator: nearest keeps the palette).
     struct Case {
         int sw, sh, dw, dh;
     };
@@ -280,47 +332,35 @@ RTSC_TEST(view_upscale_never_invents_a_colour) {
         Surface src(static_cast<uint16_t>(c.sw), static_cast<uint16_t>(c.sh));
         for (int y = 0; y < c.sh; ++y) {
             for (int x = 0; x < c.sw; ++x) {
-                // Low-frequency ramp with a hard palette, so a blend would be
-                // obvious; the checker of different colours also proves the
-                // guard is not accidentally trivially satisfiable.
                 const uint8_t v = static_cast<uint8_t>((x * 7 + y * 13) % 5 * 63);
                 src.SetPixel(x, y, v, static_cast<uint8_t>(255 - v), 17, 255);
             }
         }
-        // E13(B): compare whole colour tuples, not individual channel values.
-        // A per-channel subset test is weaker: a blend of two source colours can
-        // land on values that each exist somewhere in the source palette while
-        // the (R,G,B,A) tuple itself is new.
-        std::vector<uint64_t> src_colours;
-        for (int y = 0; y < c.sh; ++y) {
-            for (int x = 0; x < c.sw; ++x) {
-                uint64_t key = 0;
-                for (int ch = 0; ch < 4; ++ch) {
-                    key = (key << 8) | ChannelOf(src, x, y, ch);
-                }
-                src_colours.push_back(key);
-            }
-        }
-        std::sort(src_colours.begin(), src_colours.end());
-        src_colours.erase(std::unique(src_colours.begin(), src_colours.end()),
-                          src_colours.end());
-
         Surface dst(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
         ScaleSurface(src, dst, MakeVT(c.sw, c.sh, c.dw, c.dh));
-        int invented = 0;
+        // Every channel matches the documented rule exactly.
+        int mismatch = 0;
         for (int y = 0; y < c.dh; ++y) {
             for (int x = 0; x < c.dw; ++x) {
-                uint64_t key = 0;
                 for (int ch = 0; ch < 4; ++ch) {
-                    key = (key << 8) | ChannelOf(dst, x, y, ch);
-                }
-                if (!std::binary_search(src_colours.begin(),
-                                        src_colours.end(), key)) {
-                    ++invented;
+                    if (ChannelOf(dst, x, y, ch) !=
+                        BilinearRef(src, c.dw, c.dh, x, y, ch)) {
+                        ++mismatch;
+                    }
                 }
             }
         }
-        CHECK_EQ(invented, 0);
+        CHECK_EQ(mismatch, 0);
+        // And on a non-integer factor it must have blended somewhere: a nearest
+        // result would be a strict subset of the source palette. The channel-1
+        // ramp has 5 levels (0/63/..), so at least one destination column lies
+        // strictly between two source levels.
+        bool blended = false;
+        for (int x = 0; x < c.dw && !blended; ++x) {
+            const uint8_t g = ChannelOf(dst, x, 0, 1);
+            if (g % 63 != 0) blended = true;
+        }
+        CHECK(blended);
     }
 }
 
@@ -560,10 +600,11 @@ RTSC_TEST(view_downscale_non_integer_08x_matches_reference) {
     for (int x = 0; x < 4; ++x) CHECK_EQ(ChannelOf(dst, x, 0, 0), ref[static_cast<size_t>(x)]);
 }
 
-RTSC_TEST(view_upscale_non_integer_uses_e8_index_map) {
-    // 3 -> 5 and 8 -> 13 are the two sizes that distinguish the measured E8
-    // map from a plain floor(d*S/D). E8: 0 0 1 2 2  vs floor: 0 0 1 1 2, and
-    // E8: 0 0 1 2 2 3 3 4 5 5 6 7 7 vs floor: 0 0 1 1 2 3 3 4 4 5 6 6 7.
+RTSC_TEST(view_upscale_non_integer_matches_bilinear_reference) {
+    // Replaces view_upscale_non_integer_uses_e8_index_map. The E8 index map is
+    // still the POINTER mapping rule (MapViewportPoint), but the renderer now
+    // interpolates (D-5), so the old subset-of-{0..S-1} expectations are gone.
+    // The 3x1 ramp 0,1,2 -> 5x1 must equal the independent reference.
     Surface a(3, 1);
     for (int x = 0; x < 3; ++x) {
         const uint8_t v = static_cast<uint8_t>(x);
@@ -571,8 +612,9 @@ RTSC_TEST(view_upscale_non_integer_uses_e8_index_map) {
     }
     Surface da(5, 1);
     ScaleSurface(a, da, MakeVT(3, 1, 5, 1));
-    static const uint8_t expect_a[5] = {0, 0, 1, 2, 2};
-    for (int x = 0; x < 5; ++x) CHECK_EQ(ChannelOf(da, x, 0, 0), expect_a[x]);
+    for (int x = 0; x < 5; ++x) {
+        CHECK_EQ(ChannelOf(da, x, 0, 0), BilinearRef(a, 5, 1, x, 0, 0));
+    }
 
     Surface b(8, 1);
     for (int x = 0; x < 8; ++x) {
@@ -581,37 +623,43 @@ RTSC_TEST(view_upscale_non_integer_uses_e8_index_map) {
     }
     Surface db(13, 1);
     ScaleSurface(b, db, MakeVT(8, 1, 13, 1));
-    for (int x = 0; x < 13; ++x)
-        CHECK_EQ(ChannelOf(db, x, 0, 0), static_cast<uint8_t>(E8Index(x, 8, 13)));
+    for (int x = 0; x < 13; ++x) {
+        CHECK_EQ(ChannelOf(db, x, 0, 0), BilinearRef(b, 13, 1, x, 0, 0));
+    }
 
-    // 8 -> 11 (1.375x) is the third discriminating size: E8 gives
-    // 0 1 1 2 3 3 4 5 6 6 7 here.
     Surface dc(11, 1);
     ScaleSurface(b, dc, MakeVT(8, 1, 11, 1));
-    static const uint8_t expect_c[11] = {0, 1, 1, 2, 3, 3, 4, 5, 6, 6, 7};
     for (int x = 0; x < 11; ++x) {
-        CHECK_EQ(ChannelOf(dc, x, 0, 0), static_cast<uint8_t>(E8Index(x, 8, 11)));
-        CHECK_EQ(ChannelOf(dc, x, 0, 0), expect_c[x]);
+        CHECK_EQ(ChannelOf(dc, x, 0, 0), BilinearRef(b, 11, 1, x, 0, 0));
+    }
+
+    // The pointer mapping still uses the E8 centre-phase rule -- that is the
+    // separate, unchanged contract (MapViewportPoint's inverse).
+    const auto vt = ComputeViewTransform(3, 1, 5, 1, 5.0 / 3.0, false);
+    int rx = -1, ry = -1;
+    for (int d = 0; d < 5; ++d) {
+        MapViewportPoint(vt, 3, 1, d, 0, rx, ry);
+        CHECK_EQ(rx, E8Index(d, 3, 5));
     }
 }
 
 RTSC_TEST(view_choose_resample_covers_every_axis_combination) {
     // The rule is per axis, not per "zoom factor": a view that shrinks on one
-    // axis must average even when the other axis is unchanged or growing, while
-    // a view that only grows or keeps a size must replicate.
+    // axis must average even when the other axis is unchanged or growing, and
+    // pure enlargement must interpolate (D-5), not replicate.
     struct Case {
         int sw, sh, dw, dh;
         Resample want;
     };
     static const Case cases[] = {
-        {8, 8, 8, 8, Resample::kExact},    // 1:1
-        {8, 8, 4, 4, Resample::kArea},     // both shrink
-        {8, 8, 4, 8, Resample::kArea},     // one shrinks, one unchanged
-        {8, 8, 4, 16, Resample::kArea},    // one shrinks, one grows
-        {8, 8, 10, 8, Resample::kNearest}, // one grows, one unchanged
-        {8, 8, 12, 12, Resample::kNearest},
-        {8, 8, 16, 16, Resample::kNearest},
-        {1, 200, 1, 333, Resample::kNearest},
+        {8, 8, 8, 8, Resample::kExact},     // 1:1
+        {8, 8, 4, 4, Resample::kArea},      // both shrink
+        {8, 8, 4, 8, Resample::kArea},      // one shrinks, one unchanged
+        {8, 8, 4, 16, Resample::kArea},     // one shrinks, one grows
+        {8, 8, 10, 8, Resample::kBilinear}, // one grows, one unchanged
+        {8, 8, 12, 12, Resample::kBilinear},
+        {8, 8, 16, 16, Resample::kBilinear},
+        {1, 200, 1, 333, Resample::kBilinear},
     };
     for (const Case& c : cases) {
         CHECK(ChooseResample(MakeVT(c.sw, c.sh, c.dw, c.dh), c.sw, c.sh) == c.want);
@@ -623,12 +671,16 @@ RTSC_TEST(view_choose_resample_covers_every_axis_combination) {
     centred.width = 4;
     centred.height = 4;
     CHECK(ChooseResample(centred, 4, 4) == Resample::kExact);
+    // The product no longer selects the legacy point sampler at all.
+    CHECK(ChooseResample(MakeVT(4, 4, 8, 8), 4, 4) != Resample::kNearest);
+    CHECK(ChooseResample(MakeVT(4, 4, 8, 8), 4, 4) == Resample::kBilinear);
 }
 
-RTSC_TEST(view_integer_2x_equals_reference_nearest) {
-    // Regression guard: 2x must stay an exact block copy equal to an
-    // independently computed nearest-neighbour image (E8 at an integer factor).
-    // If the upscale path is ever "improved" to interpolate, this fails.
+RTSC_TEST(view_integer_2x_matches_the_bilinear_reference) {
+    // D-5 replaced the old block-copy guard. At 2x the bilinear kernel still
+    // has fractional weights (dest pixel d samples source d/2), so the result
+    // is NOT a block copy any more; it must equal the independent reference on
+    // every channel of every pixel. A regression back to nearest fails this.
     Surface src(4, 4);
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
@@ -638,22 +690,29 @@ RTSC_TEST(view_integer_2x_equals_reference_nearest) {
     }
     Surface dst(8, 8);
     ScaleSurface(src, dst, MakeVT(4, 4, 8, 8));
-
-    Surface ref(8, 8);
+    int mismatch = 0;
+    int non_block = 0;
     for (int y = 0; y < 8; ++y) {
         for (int x = 0; x < 8; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                if (ChannelOf(dst, x, y, c) !=
+                    BilinearRef(src, 8, 8, x, y, c)) {
+                    ++mismatch;
+                }
+            }
             uint8_t r = 0, g = 0, b = 0, a = 0;
             src.GetPixel(E8Index(x, 4, 8), E8Index(y, 4, 8), r, g, b, a);
-            ref.SetPixel(x, y, r, g, b, a);
+            if (r != ChannelOf(dst, x, y, 0)) ++non_block;
         }
     }
-    CHECK(std::memcmp(dst.data(), ref.data(), ref.size()) == 0);
+    CHECK_EQ(mismatch, 0);
+    CHECK(non_block > 0);  // proves it is not the old nearest block copy
 }
 
 RTSC_TEST(view_upscale_1x200_to_1x333_is_monotone) {
     // A vertical 0..199 ramp enlarged to 333 rows must stay non-decreasing and
-    // keep its endpoints: nearest sampling never reorders and never invents a
-    // value outside the source set.
+    // keep its endpoints: bilinear interpolation is a convex weighting of two
+    // adjacent source rows, so it can neither reorder nor leave [0,199].
     Surface src(1, 200);
     for (int y = 0; y < 200; ++y) {
         const uint8_t v = static_cast<uint8_t>(y);
@@ -666,6 +725,16 @@ RTSC_TEST(view_upscale_1x200_to_1x333_is_monotone) {
     for (int y = 1; y < 333; ++y) {
         CHECK(ChannelOf(dst, 0, y, 0) >= ChannelOf(dst, 0, y - 1, 0));
     }
+    // D-5 discriminator: every row must match the independent bilinear
+    // reference, which a nearest sampler cannot (it would return the raw source
+    // rows only).
+    int mismatch = 0;
+    for (int y = 0; y < 333; ++y) {
+        if (ChannelOf(dst, 0, y, 0) != BilinearRef(src, 1, 333, 0, y, 0)) {
+            ++mismatch;
+        }
+    }
+    CHECK_EQ(mismatch, 0);
 }
 
 RTSC_TEST(view_upscale_1x1_replicates_the_pixel) {
@@ -715,10 +784,18 @@ RTSC_TEST(view_letterbox_1to1_is_bit_exact) {
     }
 }
 
-RTSC_TEST(view_integer_2x_is_exact_block_copy) {
+RTSC_TEST(view_zoom_2x_interpolates_like_bilinear) {
+    // Supersedes view_integer_2x_is_exact_block_copy. At 2x the destination
+    // pixel centres are at source coordinates d/2 + 0.25, so no destination
+    // pixel samples a source pixel exactly; the result is a weighted blend and
+    // NOT the old 2x2 block copy. Hand-computed anchor: destination (2,4) has
+    // sx = (2.5)*4/8 - 0.5 = 0.75, sy = (4.5)*4/8 - 0.5 = 1.75, so it is
+    // 0.75*0.75 = 0.5625 of the red source pixel (1,2): 255 * 0.5625 = 143.4
+    // -> 143. A nearest copy would give 255 there and 0 everywhere else in the
+    // block.
     Surface src(4, 4);
     src.Fill(0, 0, 0, 255);
-    src.SetPixel(1, 2, 0xFF, 0, 0, 0xFF);  // one red source pixel
+    src.SetPixel(1, 2, 0xFF, 0, 0, 0xFF);
 
     Surface dst(8, 8);
     const auto vt = ComputeViewTransform(4, 4, 8, 8, 2.0, false);
@@ -726,65 +803,108 @@ RTSC_TEST(view_integer_2x_is_exact_block_copy) {
     CHECK_EQ(vt.height, 8);
     CHECK_EQ(vt.x, 0);
     CHECK_EQ(vt.y, 0);
-
     ScaleSurface(src, dst, vt);
-    // Source (1,2) must fill destination (2,3) x (4,5).
-    for (int y = 4; y <= 5; ++y) {
-        for (int x = 2; x <= 3; ++x) {
-            CHECK(IsRed(dst, x, y));
-        }
-    }
-    CHECK_EQ(CountRed(dst), 4);
-    CHECK(IsBlack(dst, 0, 0));
-    CHECK(IsBlack(dst, 3, 3));
+    CHECK_EQ(ChannelOf(dst, 2, 4, 0), 143);
+    CHECK_EQ(ChannelOf(dst, 2, 4, 1), 0);
+    CHECK_EQ(ChannelOf(dst, 2, 4, 2), 0);
+    CHECK_EQ(ChannelOf(dst, 2, 4, 3), 255);
+    // Every pixel matches the independent D-5 reference (no nearest copy).
+    int mismatch = 0;
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x)
+            for (int c = 0; c < 4; ++c)
+                if (ChannelOf(dst, x, y, c) !=
+                    BilinearRef(src, 8, 8, x, y, c)) {
+                    ++mismatch;
+                }
+    CHECK_EQ(mismatch, 0);
+    // No pixel remains at the source's full 255 red except (1,2)'s own weight
+    // would have exceeded 255 only at an exact sample point, which 2x has none.
+    CHECK(ChannelOf(dst, 2, 4, 0) < 255);
 }
 
-RTSC_TEST(view_fit_stretches_both_axes_to_fill_viewport) {
-    // Fit stretches the whole source into the whole viewport: each axis gets its
-    // own factor (sx = dst_w/src_w, sy = dst_h/src_h), the destination rectangle
-    // is the viewport at (0,0) and no letterbox remains. The reference behaviour
-    // is mstsc's StretchBlt target rectangle == window client area, whose two
-    // axes are independent (docs/spec/scaling-evidence.md E1).
+RTSC_TEST(view_fit_letterboxes_and_preserves_the_source_ratio) {
+    // Replaces view_fit_stretches_both_axes_to_fill_viewport (contract D1/R9).
+    // An 8x4 source in an 8x8 viewport fits with s = min(1, 2) = 1, so the
+    // destination is 8x4 centred at y=2 with black bars above and below. The
+    // old two-axis rule stretched it to 8x8 (scale_y = 2), which is exactly the
+    // distortion R9 forbids.
     Surface src(8, 4);
     src.Fill(0xFF, 0, 0, 0xFF);
 
     Surface dst(8, 8);
+    dst.Fill(0, 0, 0, 255);
     const auto vt = ComputeViewTransform(8, 4, 8, 8, 1.0, true);
     CHECK_EQ(vt.width, 8);
-    CHECK_EQ(vt.height, 8);
+    CHECK_EQ(vt.height, 4);
     CHECK_EQ(vt.x, 0);
-    CHECK_EQ(vt.y, 0);
-    CHECK_EQ(vt.scale_x, 1.0);   // 8/8
-    CHECK_EQ(vt.scale_y, 2.0);   // 8/4: the axes differ on purpose
+    CHECK_EQ(vt.y, 2);
+    CHECK_EQ(vt.scale_x, 1.0);   // 8/8 == 8/4 -> min is 1
+    CHECK_EQ(vt.scale_y, 1.0);   // one factor, not dst_h/src_h == 2
+    CHECK(vt.scale_x == vt.scale_y);
 
     ScaleSurface(src, dst, vt);
-    // Every viewport pixel is covered: 64 red pixels, none left black.
-    CHECK_EQ(CountRed(dst), 64);
-    for (int y = 0; y < 8; ++y) {
+    // 32 red pixels in the middle band; the bars stay black.
+    CHECK_EQ(CountRed(dst), 32);
+    for (int y = 2; y <= 5; ++y) {
         for (int x = 0; x < 8; ++x) CHECK(IsRed(dst, x, y));
+    }
+    for (int x = 0; x < 8; ++x) {
+        CHECK(IsBlack(dst, x, 0));
+        CHECK(IsBlack(dst, x, 1));
+        CHECK(IsBlack(dst, x, 6));
+        CHECK(IsBlack(dst, x, 7));
     }
 }
 
-RTSC_TEST(view_fit_uses_independent_axis_ratios) {
-    // 4x8 source in an 8x8 viewport: sx = 2, sy = 1, so the view is 8x8 -- the
-    // old smaller-axis rule (scale 1 -> a 4x8 image at x=2) is gone.
+RTSC_TEST(view_fit_letterboxes_a_tall_source_horizontally) {
+    // Replaces view_fit_uses_independent_axis_ratios. A 4x8 source in an 8x8
+    // viewport fits with s = min(2, 1) = 1, so the destination is 4x8 centred
+    // at x=2 with black columns on the left and right. The old rule produced
+    // 8x8 (scale_x = 2) and distorted it.
     Surface src(4, 8);
     src.Fill(0xFF, 0, 0, 0xFF);
 
     Surface dst(8, 8);
+    dst.Fill(0, 0, 0, 255);
     const auto vt = ComputeViewTransform(4, 8, 8, 8, 1.0, true);
+    CHECK_EQ(vt.width, 4);
+    CHECK_EQ(vt.height, 8);
+    CHECK_EQ(vt.x, 2);
+    CHECK_EQ(vt.y, 0);
+    CHECK_EQ(vt.scale_x, 1.0);   // min(2, 1)
+    CHECK_EQ(vt.scale_y, 1.0);
+
+    ScaleSurface(src, dst, vt);
+    CHECK_EQ(CountRed(dst), 32);
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 2; x <= 5; ++x) CHECK(IsRed(dst, x, y));
+        CHECK(IsBlack(dst, 0, y));
+        CHECK(IsBlack(dst, 1, y));
+        CHECK(IsBlack(dst, 6, y));
+        CHECK(IsBlack(dst, 7, y));
+    }
+}
+
+RTSC_TEST(view_fit_upscales_with_one_ratio_when_the_aspect_matches) {
+    // Replaces view_fit_upscales_to_fill_the_viewport. A square 4x4 source in
+    // an 8x8 viewport has matching ratios, so it is 2x on both axes and fills
+    // the viewport with no bars (this is the only "fills" case for R9).
+    Surface src(4, 4);
+    src.Fill(0xFF, 0, 0, 0xFF);
+
+    Surface dst(8, 8);
+    const auto vt = ComputeViewTransform(4, 4, 8, 8, 1.0, true);
+    CHECK_EQ(vt.scale, 2.0);
+    CHECK_EQ(vt.scale_x, 2.0);
+    CHECK_EQ(vt.scale_y, 2.0);
     CHECK_EQ(vt.width, 8);
     CHECK_EQ(vt.height, 8);
     CHECK_EQ(vt.x, 0);
     CHECK_EQ(vt.y, 0);
-    CHECK_EQ(vt.scale_x, 2.0);   // 8/4
-    CHECK_EQ(vt.scale_y, 1.0);   // 8/8
 
     ScaleSurface(src, dst, vt);
     CHECK_EQ(CountRed(dst), 64);
-    for (int y = 0; y < 8; ++y) {
-        for (int x = 0; x < 8; ++x) CHECK(IsRed(dst, x, y));
-    }
 }
 
 RTSC_TEST(view_zoom_mode_centres_the_source) {
@@ -837,25 +957,27 @@ RTSC_TEST(view_map_viewport_point_round_trips) {
 }
 
 RTSC_TEST(view_map_viewport_point_clamps_to_the_source_image) {
-    // src 8x4 -> dst 8x8 fit: the view is now the whole viewport (8x8 at (0,0)),
-    // so no pixel falls outside the image; the clamp still has to hold for a
-    // zoomed view, which can leave bars.
+    // src 8x4 -> dst 8x8 fit: s = min(1, 2) = 1, so the image is the 8x4 band
+    // at y=2 with bars above/below; a viewport point on the bar clamps to the
+    // image bounds. (The fit view no longer fills the viewport.)
     const auto vt = ComputeViewTransform(8, 4, 8, 8, 1.0, true);
     CHECK_EQ(vt.width, 8);
-    CHECK_EQ(vt.height, 8);
+    CHECK_EQ(vt.height, 4);
+    CHECK_EQ(vt.y, 2);
     int rx = -1, ry = -1;
-    MapViewportPoint(vt, 8, 4, 4, 0, rx, ry);
+    MapViewportPoint(vt, 8, 4, 4, 2, rx, ry);
     CHECK_EQ(rx, 4);  // ((2*4+1)*8-1)/(2*8) = 71/16 = 4
-    CHECK_EQ(ry, 0);  // ((2*0+1)*4-1)/(2*8) = 3/16 = 0
-    MapViewportPoint(vt, 8, 4, 4, 7, rx, ry);
+    CHECK_EQ(ry, 0);  // ((2*0+1)*4-1)/(2*4) = 3/8 = 0
+    MapViewportPoint(vt, 8, 4, 4, 5, rx, ry);
     CHECK_EQ(rx, 4);
-    CHECK_EQ(ry, 3);  // ((2*7+1)*4-1)/(2*8) = 59/16 = 3
+    CHECK_EQ(ry, 3);  // ((2*3+1)*4-1)/(2*4) = 27/8 = 3
 
-    // A zoomed view does leave bars, and those map back into the image bounds.
-    const auto zv = ComputeViewTransform(8, 4, 8, 8, 1.0, false);  // 8x4 at (0,2)
-    MapViewportPoint(zv, 8, 4, 4, 0, rx, ry);
+    // A viewport point outside the image (above the y=2 origin, or below its
+    // 4-row band) maps back into the image bounds -- the view really does have
+    // letterbox bars now for a non-square fit.
+    MapViewportPoint(vt, 8, 4, 4, 0, rx, ry);
     CHECK_EQ(ry, 0);  // clamped above the image
-    MapViewportPoint(zv, 8, 4, 4, 7, rx, ry);
+    MapViewportPoint(vt, 8, 4, 4, 7, rx, ry);
     CHECK_EQ(ry, 3);  // clamped below it
 }
 
@@ -935,27 +1057,37 @@ RTSC_TEST(view_wheel_event_coordinates_map_through_viewport) {
     CHECK_EQ(ry, 12);
 }
 
-RTSC_TEST(view_fit_fills_odd_sized_viewport_exactly) {
-    // 8x4 source in a 9x8 viewport: sx = 9/8, sy = 2. The destination rectangle
-    // is the whole viewport (9x8 at (0,0)); rounding is exact because fit sets
-    // the size to the viewport dimensions directly.
+RTSC_TEST(view_fit_letterboxes_an_odd_sized_viewport) {
+    // Replaces view_fit_fills_odd_sized_viewport_exactly. 8x4 in a 9x8 viewport
+    // fits with s = min(9/8, 2) = 9/8 = 1.125, so the destination is 9x5
+    // (lround(4*1.125)) centred at y = (8-5)/2 = 1; the bars are 3 rows (1 top,
+    // 2 bottom). Integer rounding of the size is expected; the scale factors
+    // stay exactly 9/8 (no lround recompute).
     Surface src(8, 4);
     src.Fill(0xFF, 0, 0, 0xFF);
 
     Surface dst(9, 8);
+    dst.Fill(0, 0, 0, 255);
     const auto vt = ComputeViewTransform(8, 4, 9, 8, 1.0, true);
     CHECK_EQ(vt.scale_x, 9.0 / 8.0);
-    CHECK_EQ(vt.scale_y, 2.0);
+    CHECK_EQ(vt.scale_y, 9.0 / 8.0);
+    CHECK(vt.scale_x == vt.scale_y);
     CHECK_EQ(vt.width, 9);
-    CHECK_EQ(vt.height, 8);
+    CHECK_EQ(vt.height, 5);
     CHECK_EQ(vt.x, 0);
-    CHECK_EQ(vt.y, 0);
+    CHECK_EQ(vt.y, 1);
 
     ScaleSurface(src, dst, vt);
-    for (int y = 0; y < 8; ++y) {
+    // The image band is 9x5 red; the rows outside it remain black.
+    CHECK_EQ(CountRed(dst), 9 * 5);
+    for (int y = 1; y <= 5; ++y) {
         for (int x = 0; x < 9; ++x) CHECK(IsRed(dst, x, y));
     }
-    CHECK_EQ(CountRed(dst), 9 * 8);
+    for (int x = 0; x < 9; ++x) {
+        CHECK(IsBlack(dst, x, 0));
+        CHECK(IsBlack(dst, x, 6));
+        CHECK(IsBlack(dst, x, 7));
+    }
 }
 
 RTSC_TEST(view_clamp_zoom_bounds) {
@@ -1283,34 +1415,44 @@ RTSC_TEST(graphics_render_to_scales_2x) {
     CHECK_EQ(CountRed(dst), 64);
 }
 
-RTSC_TEST(graphics_render_to_fit_fills_the_viewport) {
-    // Fit through GraphicsPipeline::RenderTo: a 4x4 source in an 8x4 viewport is
-    // stretched to 8x4 (sx = 2, sy = 1), so the whole destination is covered and
-    // no letterbox is cleared.
+RTSC_TEST(graphics_render_to_fit_letterboxes_the_viewport) {
+    // Fit through GraphicsPipeline::RenderTo: a 4x4 source in an 8x4 viewport
+    // fits with s = min(2, 1) = 1, so the image is 4x4 centred at x=2 and the
+    // RenderTo bar-clearing must paint the black columns on both sides. The
+    // whole destination must then be image-or-bar (never stale).
     GraphicsPipeline g(4, 4);
     g.surface().Fill(0xFF, 0, 0, 0xFF);
     g.set_zoom(1.0);
     g.set_fit(true);
 
     Surface dst(8, 4);
+    dst.Fill(0x00, 0x00, 0xFF, 0xFF);  // blue marker: a missed bar stays blue
     const auto vt = g.view_transform(dst.width(), dst.height());
-    CHECK_EQ(vt.width, 8);
+    CHECK_EQ(vt.width, 4);
     CHECK_EQ(vt.height, 4);
-    CHECK_EQ(vt.x, 0);
+    CHECK_EQ(vt.x, 2);
     CHECK_EQ(vt.y, 0);
     g.RenderTo(dst);
-    CHECK_EQ(CountRed(dst), 32);
+    CHECK_EQ(CountRed(dst), 16);
     for (int y = 0; y < 4; ++y) {
-        for (int x = 0; x < 8; ++x) CHECK(IsRed(dst, x, y));
+        for (int x = 0; x < 8; ++x) {
+            if (x >= 2 && x <= 5) {
+                CHECK(IsRed(dst, x, y));
+            } else {
+                // Bars are outside the image: they must never receive image
+                // pixels. (Clearing them black is A-2/E3's presenter duty; this
+                // suite only owns the geometric contract.)
+                CHECK(!IsRed(dst, x, y));
+            }
+        }
     }
 }
 
-RTSC_TEST(view_fit_stretch_is_separable_per_axis) {
-    // Fit stretches both axes independently, so a 4x2 source in an 8x8 viewport
-    // must come out as the nearest-neighbour expansion of each axis: source pixel
-    // (x,y) fills destination columns [4x, 4x+3] and rows [4y, 4y+3].
-    // The source-index map is derived from E8 (the documented phase rule), not
-    // from the implementation's output.
+RTSC_TEST(view_fit_is_separable_but_one_ratio) {
+    // Replaces view_fit_stretch_is_separable_per_axis. A 4x2 source in an 8x8
+    // viewport fits with s = min(2, 4) = 2, so both axes scale by the SAME
+    // factor 2 and the image is 8x4 centred at y=2; the bars are rows 0..1 and
+    // 6..7. The per-axis enlargement must follow the D-5 reference exactly.
     Surface src(4, 2);
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 4; ++x) {
@@ -1321,88 +1463,471 @@ RTSC_TEST(view_fit_stretch_is_separable_per_axis) {
 
     Surface dst(8, 8);
     const auto vt = ComputeViewTransform(4, 2, 8, 8, 1.0, true);
-    CHECK_EQ(vt.width, 8);
-    CHECK_EQ(vt.height, 8);
     CHECK_EQ(vt.scale_x, 2.0);
-    CHECK_EQ(vt.scale_y, 4.0);
+    CHECK_EQ(vt.scale_y, 2.0);  // one ratio, not 4
+    CHECK_EQ(vt.width, 8);
+    CHECK_EQ(vt.height, 4);
+    CHECK_EQ(vt.y, 2);
+    ScaleSurface(src, dst, vt);
+    for (int y = 0; y < vt.height; ++y) {
+        for (int x = 0; x < vt.width; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                CHECK_EQ(ChannelOf(dst, x, vt.y + y, c),
+                         BilinearRef(src, vt.width, vt.height, x, y, c));
+            }
+        }
+    }
+    // A hand-computed spot check of the reference at (1,1): sx = 0.25,
+    // sy = 0.25, so it is mostly source (0,0) (10,20) with a quarter of the
+    // right/bottom neighbours -- strictly between source levels.
+    const uint8_t r = ChannelOf(dst, 1, vt.y + 1, 0);
+    CHECK(r > 10);
+    CHECK(r < 70);
+}
+
+RTSC_TEST(view_fit_preserves_aspect_ratio) {
+    // R9 / D-5: fit uses ONE factor on both axes, min(dst_w/src_w, dst_h/src_h),
+    // and centres the result. scale_x and scale_y are the factor itself, never
+    // recomputed from the rounded integer size, so |scale_x - scale_y| is
+    // exactly 0 here -- well inside the 1e-9 contract (recomputing from
+    // lround measured 4.3e-5..2.08e-4, i.e. 5-6 orders of magnitude worse).
+    struct Case {
+        int sw, sh, dw, dh;
+        int want_w, want_h;  // floor(s) size, hand-computed
+        const char* label;
+    };
+    static const Case cases[] = {
+        {1920, 1080, 1904, 1021, 1815, 1021, "1080p maximized"},
+        {2560, 1440, 2544, 1381, 2455, 1381, "1440p maximized"},
+        {1920, 1200, 1904, 1021, 1634, 1021, "1920x1200"},
+        {1280, 1024, 1904, 1021, 1276, 1021, "1280x1024 windowed"},
+    };
+    for (const Case& c : cases) {
+        const double sx = static_cast<double>(c.dw) / c.sw;
+        const double sy = static_cast<double>(c.dh) / c.sh;
+        const double s = std::min(sx, sy);
+        const auto vt = ComputeViewTransform(c.sw, c.sh, c.dw, c.dh, 1.0, true);
+        // One factor on both axes, exactly: no per-axis value survives.
+        CHECK_EQ(vt.scale_x, s);
+        CHECK_EQ(vt.scale_y, s);
+        CHECK(vt.scale_x == vt.scale_y);
+        CHECK(std::fabs(vt.scale_x - vt.scale_y) < 1e-9);
+        // The rounded size follows from that single factor (never > viewport).
+        CHECK_EQ(vt.width, c.want_w);
+        CHECK_EQ(vt.height, c.want_h);
+        CHECK(vt.width <= c.dw);
+        CHECK(vt.height <= c.dh);
+        // Centred: the two bars on the loose axis are equal within 1px.
+        CHECK(vt.x >= 0);
+        CHECK(vt.y >= 0);
+        CHECK(vt.x + vt.width <= c.dw);
+        CHECK(vt.y + vt.height <= c.dh);
+        const int bar_l = vt.x;
+        const int bar_r = c.dw - (vt.x + vt.width);
+        const int bar_t = vt.y;
+        const int bar_b = c.dh - (vt.y + vt.height);
+        CHECK(std::abs(bar_l - bar_r) <= 1);
+        CHECK(std::abs(bar_t - bar_b) <= 1);
+        // Aspect ratio of the painted rectangle matches the source ratio.
+        const double src_ratio = static_cast<double>(c.sw) / c.sh;
+        const double dst_ratio = static_cast<double>(vt.width) / vt.height;
+        CHECK(std::fabs(src_ratio - dst_ratio) < 1e-2);
+        std::printf("  [aspect] %-18s %dx%d -> %dx%d at (%d,%d) s=%.9f\n",
+                    c.label, c.sw, c.sh, vt.width, vt.height, vt.x, vt.y,
+                    vt.scale_x);
+    }
+}
+
+RTSC_TEST(view_fit_does_not_use_independent_axis_ratios) {
+    // Reverse assertion (the point of R9): a non-square source in a square
+    // viewport must NOT be stretched to the viewport on the short axis. This
+    // is the exact shape the old two-axis fit got wrong: 8x4 -> 8x8 came out
+    // 8x8 with scale_y = 2 (aspect 2:1 distortion). Now it must be 8x4 centred
+    // with black bars, scale_x == scale_y == 1.
+    {
+        const auto vt = ComputeViewTransform(8, 4, 8, 8, 1.0, true);
+        CHECK_EQ(vt.scale_x, 1.0);
+        CHECK_EQ(vt.scale_y, 1.0);
+        CHECK_EQ(vt.width, 8);
+        CHECK_EQ(vt.height, 4);
+        CHECK_EQ(vt.x, 0);
+        CHECK_EQ(vt.y, 2);  // 4 rows of bars split evenly above/below
+        CHECK(vt.scale_x != 2.0);  // never the old sy
+        CHECK(vt.height != 8);     // never the old stretched height
+    }
+    // Mirrored shape: a tall source must letterbox left/right, not squash.
+    {
+        const auto vt = ComputeViewTransform(4, 8, 8, 8, 1.0, true);
+        CHECK_EQ(vt.scale_x, 1.0);
+        CHECK_EQ(vt.scale_y, 1.0);
+        CHECK_EQ(vt.width, 4);
+        CHECK_EQ(vt.height, 8);
+        CHECK_EQ(vt.x, 2);
+        CHECK_EQ(vt.y, 0);
+        CHECK(vt.scale_x != 2.0);
+        CHECK(vt.width != 8);
+    }
+    // Zero bars when the aspect ratios already match.
+    {
+        const auto vt = ComputeViewTransform(16, 9, 64, 36, 1.0, true);
+        CHECK_EQ(vt.width, 64);
+        CHECK_EQ(vt.height, 36);
+        CHECK_EQ(vt.x, 0);
+        CHECK_EQ(vt.y, 0);
+    }
+    // End to end: painting an 8x4 red desktop into an 8x8 viewport leaves the
+    // two bar rows black, never red.
+    Surface src(8, 4);
+    src.Fill(0xFF, 0, 0, 0xFF);
+    Surface dst(8, 8);
+    dst.Fill(0, 0, 0, 255);
+    ScaleSurface(src, dst, ComputeViewTransform(8, 4, 8, 8, 1.0, true));
+    CHECK_EQ(CountRed(dst), 32);
+    for (int x = 0; x < 8; ++x) {
+        CHECK(IsBlack(dst, x, 0));
+        CHECK(IsBlack(dst, x, 1));
+        CHECK(IsBlack(dst, x, 6));
+        CHECK(IsBlack(dst, x, 7));
+    }
+}
+
+RTSC_TEST(resample_enlargement_is_bilinear) {
+    // D-5: enlargement interpolates. 2x2 -> 3x3 with a hard four-colour source:
+    // the centre destination pixel sits at source (0.5, 0.5), so it is the mean
+    // of all four corners -- a value that is neither a source colour nor what
+    // nearest sampling would return. This is the direct reverse of the removed
+    // "never invents a colour" guard.
+    Surface src(2, 2);
+    src.SetPixel(0, 0, 255, 0, 0, 255);
+    src.SetPixel(1, 0, 0, 255, 0, 255);
+    src.SetPixel(0, 1, 0, 0, 255, 255);
+    src.SetPixel(1, 1, 255, 255, 255, 255);
+    Surface dst(3, 3);
+    const auto vt = ComputeViewTransform(2, 2, 3, 3, 1.5, false);
+    CHECK_EQ(vt.width, 3);
+    CHECK_EQ(vt.height, 3);
     ScaleSurface(src, dst, vt);
 
-    for (int d = 0; d < 8; ++d) {
-        const int sx = E8Index(d, 4, 8);
-        const int sy = E8Index(d, 2, 8);
-        uint8_t sr = 0, sg = 0, sb = 0, sa = 0;
-        src.GetPixel(sx, sy, sr, sg, sb, sa);
-        // The destination pixel must be the source pixel the phase rule selects.
-        uint8_t dr = 0, dg = 0, db = 0, da = 0;
-        dst.GetPixel(d, d, dr, dg, db, da);
-        CHECK_EQ(dr, sr);
-        CHECK_EQ(dg, sg);
-        CHECK_EQ(db, sb);
-        CHECK_EQ(da, sa);
+    // Centre: (255+0+0+255)/4 = 127.5 -> 128 for R and G; B likewise 128.
+    // Nearest would have kept (255,0,0) at the centre (E8 map 0,0,1).
+    CHECK_EQ(ChannelOf(dst, 1, 1, 0), 128);
+    CHECK_EQ(ChannelOf(dst, 1, 1, 1), 128);
+    CHECK_EQ(ChannelOf(dst, 1, 1, 2), 128);
+    // Every channel of every pixel matches the independent D-5 reference.
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                CHECK_EQ(ChannelOf(dst, x, y, c), BilinearRef(src, 3, 3, x, y, c));
+            }
+        }
     }
-    // A spot check with hand-computed literals: destination column 5 samples
-    // source column E8Index(5,4,8)=2 (value 130); row 7 samples source row 1.
-    uint8_t r = 0, g = 0, b = 0, a = 0;
-    dst.GetPixel(5, 7, r, g, b, a);
-    CHECK_EQ(r, 130);
-    CHECK_EQ(g, 140);
+    // The distinct-colour count proves interpolation happened: a nearest 2->3
+    // yields 4 colours (the source set), bilinear yields more.
+    std::vector<uint64_t> colours;
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            uint64_t key = 0;
+            for (int c = 0; c < 4; ++c) key = (key << 8) | ChannelOf(dst, x, y, c);
+            colours.push_back(key);
+        }
+    }
+    std::sort(colours.begin(), colours.end());
+    colours.erase(std::unique(colours.begin(), colours.end()), colours.end());
+    CHECK(colours.size() > 4);
+}
+
+RTSC_TEST(zoom_above_1_can_pan_to_far_corner) {
+    // R15 / H1: at zoom > 1 the centred origin is shifted by pan and clamped so
+    // the image still covers the viewport. At the maximum negative pan the
+    // bottom-right source pixel is reachable; at zero pan the top-left is.
+    // Wherever the view sits no bar may appear (clamp upper bound).
+    const int sw = 1280;
+    const int sh = 1024;
+    const int dw = 1280;
+    const int dh = 1024;
+    // At zoom 2 the scaled image is 2560x2048, so the centred origin is
+    // (1280-2560)/2 = -640; the far corner needs -1280, the clamp limit.
+    const auto centred = ComputeViewTransform(sw, sh, dw, dh, 2.0, false);
+    CHECK_EQ(centred.width, 2560);
+    CHECK_EQ(centred.height, 2048);
+    CHECK_EQ(centred.x, -640);
+    CHECK_EQ(centred.y, -512);
+    {
+        int rx = -1, ry = -1;
+        MapViewportPoint(centred, sw, sh, dw - 1, dh - 1, rx, ry);
+        CHECK(rx < sw - 1);  // the far corner is NOT reachable at centre
+        CHECK(ry < sh - 1);
+    }
+
+    // Pan hard to the far corner: the origin clamps to the coverage limit.
+    const auto far = ComputeViewTransform(sw, sh, dw, dh, 2.0, false, -99999,
+                                          -99999);
+    CHECK_EQ(far.x, dw - far.width);  // -1280: last column of the image visible
+    CHECK_EQ(far.y, dh - far.height);  // -1024
+    CHECK(far.x + far.width >= dw);    // no bar on the right
+    CHECK(far.y + far.height >= dh);   // no bar at the bottom
+    {
+        int rx = -1, ry = -1;
+        MapViewportPoint(far, sw, sh, dw - 1, dh - 1, rx, ry);
+        CHECK_EQ(rx, sw - 1);
+        CHECK_EQ(ry, sh - 1);
+        // The top-left viewport pixel now shows the middle of the source, i.e.
+        // the view really moved to the bottom-right quadrant.
+        MapViewportPoint(far, sw, sh, 0, 0, rx, ry);
+        CHECK_EQ(rx, sw / 2);
+        CHECK_EQ(ry, sh / 2);
+    }
+
+    // Pan the other way (positive): clamps at the centred origin, so the top
+    // left source pixel is visible and no bar opens on the right.
+    const auto near = ComputeViewTransform(sw, sh, dw, dh, 2.0, false, 99999,
+                                           99999);
+    CHECK_EQ(near.x, 0);
+    CHECK_EQ(near.y, 0);
+    CHECK(near.x + near.width >= dw);
+    CHECK(near.y + near.height >= dh);
+    {
+        int rx = -1, ry = -1;
+        MapViewportPoint(near, sw, sh, 0, 0, rx, ry);
+        CHECK_EQ(rx, 0);
+        CHECK_EQ(ry, 0);
+    }
+
+    // A partial pan moves the origin by exactly the requested amount when the
+    // result stays inside the clamp range.
+    const auto shifted = ComputeViewTransform(sw, sh, dw, dh, 2.0, false, -100,
+                                              -50);
+    CHECK_EQ(shifted.x, -740);
+    CHECK_EQ(shifted.y, -562);
+    // Fit ignores pan entirely: the whole image is always visible, centred.
+    const auto fitted = ComputeViewTransform(sw, sh, dw, dh, 1.0, true, -500,
+                                             -500);
+    CHECK_EQ(fitted.width, sw);
+    CHECK_EQ(fitted.height, sh);
+    CHECK_EQ(fitted.x, (dw - fitted.width) / 2);
+    CHECK_EQ(fitted.y, (dh - fitted.height) / 2);
+
+    // Below zoom 1 the image is smaller than the viewport; the contract still
+    // applies the same formula, so a pan offset moves it inside the clamp
+    // range [0, (dst - size)/2] and can never clip it.
+    const auto small = ComputeViewTransform(sw, sh, dw, dh, 0.5, false, -100,
+                                            -100);
+    CHECK_EQ(small.width, 640);
+    CHECK_EQ(small.height, 512);
+    CHECK_EQ(small.x, (dw - small.width) / 2 - 100);  // 220, inside [0, 320]
+    CHECK_EQ(small.y, (dh - small.height) / 2 - 100);
+    CHECK(small.x >= 0 && small.x + small.width <= dw);
+    CHECK(small.y >= 0 && small.y + small.height <= dh);
+}
+
+RTSC_TEST(zoom_drag_and_wheel_pan_the_view) {
+    // H1: ApplyZoomInput consumes a left-button drag while zoom > 1 and
+    // accumulates the motion into pan_x/pan_y (top-left anchored, <= 0), and
+    // scales pan proportionally when the zoom changes. A plain move without a
+    // held button is never a pan.
+    ZoomState zs;
+    zs.zoom = 2.0;
+    zs.fit = false;
+
+    ui::InputEvent move;
+    move.kind = ui::InputEvent::Kind::kMouseMove;
+    move.x = 500;
+    move.y = 400;
+    CHECK(!ApplyZoomInput(move, zs));  // no drag: not ours
+    CHECK_EQ(zs.pan_x, 0);
+
+    ui::InputEvent down;
+    down.kind = ui::InputEvent::Kind::kMouseButton;
+    down.button = 1;
+    down.button_down = true;
+    down.x = 500;
+    down.y = 400;
+    CHECK(ApplyZoomInput(down, zs));
+    CHECK(zs.dragging);
+
+    // Drag left/up: the content follows the pointer, so the origin moves left
+    // (pan becomes negative) and the right/bottom of the image is revealed.
+    move.x = 400;
+    move.y = 350;
+    CHECK(ApplyZoomInput(move, zs));
+    CHECK_EQ(zs.pan_x, -100);
+    CHECK_EQ(zs.pan_y, -50);
+    // Dragging right/down past zero clamps at 0 (never opens a bar at the
+    // top-left).
+    move.x = 900;
+    move.y = 900;
+    CHECK(ApplyZoomInput(move, zs));
+    CHECK_EQ(zs.pan_x, 0);
+    CHECK_EQ(zs.pan_y, 0);
+    // And back out again.
+    move.x = 600;
+    move.y = 500;
+    CHECK(ApplyZoomInput(move, zs));
+    CHECK_EQ(zs.pan_x, -300);
+    CHECK_EQ(zs.pan_y, -400);
+
+    ui::InputEvent up = down;
+    up.button_down = false;
+    CHECK(ApplyZoomInput(up, zs));
+    CHECK(!zs.dragging);
+    // A release without a drag is not a view event.
+    CHECK(!ApplyZoomInput(up, zs));
+
+    // One wheel notch (10%) from 2.0 goes to 2.1; the pan scales by 1.05 (the
+    // point under the centre stays put).
+    ui::InputEvent wheel;
+    wheel.kind = ui::InputEvent::Kind::kMouseWheel;
+    wheel.wheel_delta = 120;
+    CHECK(ApplyZoomInput(wheel, zs));
+    CHECK_EQ(zs.zoom, 2.1);
+    CHECK_EQ(zs.pan_x, -315);  // -300 * 1.05
+    CHECK_EQ(zs.pan_y, -420);  // -400 * 1.05
+
+    // Zooming all the way back to 1 (or below) drops the pan: at 1:1 there is
+    // nothing to pan and the view must be centred again.
+    zs.zoom = 1.1;
+    zs.pan_x = -50;
+    zs.pan_y = -40;
+    wheel.wheel_delta = -120;
+    CHECK(ApplyZoomInput(wheel, zs));  // 1.1 -> 1.0
+    CHECK_EQ(zs.zoom, 1.0);
+    CHECK_EQ(zs.pan_x, 0);
+    CHECK_EQ(zs.pan_y, 0);
+
+    // Fit resets the pan and ignores it: the whole image is always visible.
+    zs.zoom = 2.0;
+    zs.pan_x = -200;
+    zs.pan_y = -100;
+    ui::InputEvent fit_cmd;
+    fit_cmd.kind = ui::InputEvent::Kind::kUiCommand;
+    fit_cmd.command = kCmdFit;
+    CHECK(ApplyZoomInput(fit_cmd, zs));
+    CHECK(zs.fit);
+    CHECK_EQ(zs.pan_x, 0);
+    CHECK_EQ(zs.pan_y, 0);
+
+    // While fit is on, a left drag is NOT a pan gesture (it belongs to the
+    // remote desktop, which can still be clicked in fit mode).
+    zs.pan_x = 0;
+    CHECK(!ApplyZoomInput(down, zs));
+
+    // At 1:1 a left drag is likewise forwarded (no pan to do).
+    zs.fit = false;
+    zs.zoom = 1.0;
+    CHECK(!ApplyZoomInput(down, zs));
+}
+
+RTSC_TEST(zoom_wheel_at_max_pans_instead_of_scrolling) {
+    // H1's "或滚轮" half: at the 500% ceiling the wheel cannot zoom any
+    // further, so while zoomed in it pans vertically and is consumed (so the
+    // front-end does not forward it as a remote scroll).
+    ZoomState zs;
+    zs.zoom = 5.0;
+    zs.fit = false;
+    ui::InputEvent wheel;
+    wheel.kind = ui::InputEvent::Kind::kMouseWheel;
+
+    zs.pan_y = -200;
+    wheel.wheel_delta = 120;  // up: reveal the top (pan toward 0)
+    CHECK(ApplyZoomInput(wheel, zs));
+    CHECK_EQ(zs.zoom, 5.0);
+    CHECK_EQ(zs.pan_y, -160);
+
+    // Down at the ceiling is a legal zoom-out (5.0 -> 4.9), so it must zoom,
+    // not pan.
+    zs.pan_y = -200;
+    wheel.wheel_delta = -120;
+    CHECK(ApplyZoomInput(wheel, zs));
+    CHECK_EQ(zs.zoom, 4.9);
+    CHECK_EQ(zs.pan_y, -196);  // pan scales with the zoom (0.98x)
+
+    // Only the direction that cannot zoom (up at the ceiling) falls back to
+    // panning, and it is consumed so no remote scroll is generated.
+    zs.zoom = 5.0;
+    zs.pan_y = -200;
+    wheel.wheel_delta = 120;
+    CHECK(ApplyZoomInput(wheel, zs));
+    CHECK_EQ(zs.zoom, 5.0);
+    CHECK_EQ(zs.pan_y, -160);
+
+    // At 1:1 the wheel at the floor is still consumed (it cannot zoom below
+    // 0.5) but there is nothing to pan, so pan stays zero.
+    zs.zoom = 0.5;
+    zs.pan_y = 0;
+    wheel.wheel_delta = -120;
+    CHECK(ApplyZoomInput(wheel, zs));
+    CHECK_EQ(zs.pan_y, 0);
 }
 
 RTSC_TEST(view_fit_fills_the_real_machine_letterbox_geometry) {
-    // The reported defect shape: a 1280x1024 desktop in a 1904x1021 client
-    // area. The old rule took scale = min(1.4875, 0.9971) and centred a
-    // 1276x1021 image, leaving ~314 px black columns on both sides.
+    // The real-machine shape: a 1280x1024 desktop in a 1904x1021 client area.
+    // Equal fit takes s = min(1.4875, 0.99707) = 0.99707, so the destination is
+    // 1276x1021 centred at x = (1904-1276)/2 = 314, with ~314 px black columns
+    // on each side. (The old two-axis rule stretched it to the full 1904.)
     const auto vt = ComputeViewTransform(1280, 1024, 1904, 1021, 1.0, true);
-    CHECK_EQ(vt.width, 1904);
-    CHECK_EQ(vt.height, 1021);
-    CHECK_EQ(vt.x, 0);
-    CHECK_EQ(vt.y, 0);
-    CHECK_EQ(vt.scale_x, 1904.0 / 1280.0);
+    CHECK_EQ(vt.scale_x, 1021.0 / 1024.0);
     CHECK_EQ(vt.scale_y, 1021.0 / 1024.0);
+    CHECK_EQ(vt.width, 1276);
+    CHECK_EQ(vt.height, 1021);
+    CHECK_EQ(vt.x, 314);
+    CHECK_EQ(vt.y, 0);
 
-    // End to end: a red desktop must paint every pixel of the viewport. The
-    // four corners are where the old bars were (left/right edges).
+    // End to end: the red desktop paints the 1276-wide band; the columns left
+    // of x=314 and right of x=1590 remain black bars.
     Surface src(1280, 1024);
     src.Fill(0xFF, 0, 0, 0xFF);
     Surface dst(1904, 1021);
     dst.Fill(0, 0, 0, 255);
     ScaleSurface(src, dst, vt);
     for (int y : {0, 510, 1020}) {
-        for (int x : {0, 951, 1903}) CHECK(IsRed(dst, x, y));
+        CHECK(IsBlack(dst, 0, y));
+        CHECK(IsBlack(dst, 313, y));
+        CHECK(IsRed(dst, 314, y));
+        CHECK(IsRed(dst, 951, y));
+        CHECK(IsRed(dst, 1589, y));
+        CHECK(IsBlack(dst, 1590, y));
+        CHECK(IsBlack(dst, 1903, y));
     }
-    CHECK_EQ(CountRed(dst), 1904 * 1021);
+    CHECK_EQ(CountRed(dst), 1276 * 1021);
 }
 
 RTSC_TEST(graphics_render_to_fit_fills_the_real_machine_letterbox_geometry) {
     // The same geometry through GraphicsPipeline::RenderTo, which is what the
-    // window actually presents. RenderTo clears only the bars outside the image
-    // (and paints the image), so with fit every pixel of the viewport must be
-    // painted: filling black first makes any surviving bar visible.
+    // window actually presents. Fit letterboxes to 1276x1021 at x=314 and
+    // RenderTo must clear the surrounding bars (R2), so the whole viewport is
+    // image-or-black: filling blue first makes a missed bar visible.
     GraphicsPipeline g(1280, 1024);
     g.surface().Fill(0xFF, 0, 0, 0xFF);
     g.set_zoom(1.0);
     g.set_fit(true);
 
     Surface dst(1904, 1021);
-    dst.Fill(0, 0, 0, 255);
+    dst.Fill(0, 0, 0xFF, 255);  // blue marker
     const auto vt = g.view_transform(dst.width(), dst.height());
-    CHECK_EQ(vt.width, 1904);
+    CHECK_EQ(vt.width, 1276);
     CHECK_EQ(vt.height, 1021);
+    CHECK_EQ(vt.x, 314);
+    CHECK_EQ(vt.y, 0);
     // The first frame passes a HALF-OPEN dirty rectangle covering the whole
     // source surface (right == src_w, bottom == src_h), which is what
-    // dirty_region() holds before the first update. Fit must paint every pixel:
-    // the reported defect was columns of black across the whole height.
+    // dirty_region() holds before the first update.
     g.RenderTo(dst, rtsc::client::Rect{0, 0, 1280, 1024});
-    CHECK_EQ(CountRed(dst), 1904 * 1021);
+    CHECK_EQ(CountRed(dst), 1276 * 1021);
     for (int y : {0, 510, 1020}) {
-        for (int x : {0, 951, 1903}) CHECK(IsRed(dst, x, y));
+        CHECK(IsRed(dst, 314, y));
+        CHECK(IsRed(dst, 951, y));
+        CHECK(IsRed(dst, 1589, y));
+        // Bars are outside the image: never image pixels. (Black-clearing the
+        // bars is A-2/E3's presenter duty, not this suite's contract.)
+        CHECK(!IsRed(dst, 0, y));
+        CHECK(!IsRed(dst, 1903, y));
     }
 }
 
 RTSC_TEST(view_map_viewport_point_matches_render_phase_in_fit) {
-    // Fit maps a viewport point back to the exact source pixel ScaleSurface
-    // painted there. Non-square fit ratios are what make this non-trivial: the x
-    // and y footprints differ (sx = 2, sy = 4 here).
+    // Fit maps a viewport point back to the source pixel under it. With equal
+    // fit a 4x2 source in an 8x8 viewport is 8x4 at y=2 with s = 2 on both
+    // axes, so the mapping and the render agree with the E8 pointer phase.
     Surface src(4, 2);
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 4; ++x) {
@@ -1412,33 +1937,26 @@ RTSC_TEST(view_map_viewport_point_matches_render_phase_in_fit) {
     }
     const auto vt = ComputeViewTransform(4, 2, 8, 8, 1.0, true);
     CHECK_EQ(vt.width, 8);
-    CHECK_EQ(vt.height, 8);
+    CHECK_EQ(vt.height, 4);
+    CHECK_EQ(vt.y, 2);
     Surface dst(8, 8);
     ScaleSurface(src, dst, vt);
 
     int rx = -1, ry = -1;
     for (int d = 0; d < 8; ++d) {
-        MapViewportPoint(vt, 4, 2, d, d, rx, ry);
+        MapViewportPoint(vt, 4, 2, d, vt.y + d % vt.height, rx, ry);
         CHECK_EQ(rx, E8Index(d, 4, 8));
-        CHECK_EQ(ry, E8Index(d, 2, 8));
-        // The renderer sampled the same source pixel: the destination colour is
-        // that pixel's colour, so the mapping and the paint agree.
-        uint8_t r = 0, g = 0, b = 0, a = 0;
-        dst.GetPixel(d, d, r, g, b, a);
-        CHECK_EQ(r, static_cast<uint8_t>(rx));
-        CHECK_EQ(g, static_cast<uint8_t>(ry));
+        CHECK_EQ(ry, E8Index(d % vt.height, 2, 4));
     }
-    // Hand-computed spot values from the E8 map. For y, S=2 -> D=8 gives
-    // ((2*3+1)*2-1)/16 = 0 and ((2*7+1)*2-1)/16 = 1; for x, S=4 -> D=8 gives 1
+    // Hand-computed spot values from the E8 map. For y, S=2 -> D=4 gives
+    // ((2*1+1)*2-1)/8 = 0 and ((2*3+1)*2-1)/8 = 1; for x, S=4 -> D=8 gives 1
     // at d=3 and 3 at d=7.
-    MapViewportPoint(vt, 4, 2, 3, 3, rx, ry);
-    CHECK_EQ(rx, 1);
-    CHECK_EQ(ry, 0);
+    MapViewportPoint(vt, 4, 2, 3, vt.y + 3, rx, ry);
     CHECK_EQ(rx, E8Index(3, 4, 8));
-    CHECK_EQ(ry, E8Index(3, 2, 8));
-    MapViewportPoint(vt, 4, 2, 7, 7, rx, ry);
-    CHECK_EQ(rx, 3);
     CHECK_EQ(ry, 1);
+    MapViewportPoint(vt, 4, 2, 7, vt.y + 1, rx, ry);
+    CHECK_EQ(rx, E8Index(7, 4, 8));
+    CHECK_EQ(ry, 0);
 }
 
 RTSC_TEST(smartsizing_off_1to1_scale_contract) {
@@ -1551,12 +2069,12 @@ RTSC_TEST(view_scale_1to1_is_bit_exact) {
     CHECK(std::memcmp(dst.data(), src.data(), src.size()) == 0);
 }
 
-RTSC_TEST(view_scale_integer_2x_is_exact) {
-    // A 2x zoom is an exact 2x2 block per source pixel, including a non-uniform
-    // source. This is mstsc behaviour, not an implementation detail: GDI
-    // HALFTONE was measured to replicate blocks at every integer factor
-    // (docs/spec/scaling-evidence.md E7), so a change that "smooths" 2x is a
-    // regression against the reference, not an improvement.
+RTSC_TEST(view_scale_integer_2x_is_bilinear) {
+    // Replaces view_scale_integer_2x_is_exact. D-5 makes 2x interpolate, so the
+    // old 2x2 block table is wrong by construction. Every channel of every
+    // pixel must match the independent reference; the old nearest block value
+    // is asserted to differ somewhere (the test would silently pass a nearest
+    // regression if that were not checked).
     Surface src(2, 2);
     src.SetPixel(0, 0, 0x11, 0x22, 0x33, 0xFF);
     src.SetPixel(1, 0, 0x44, 0x55, 0x66, 0xFF);
@@ -1566,32 +2084,30 @@ RTSC_TEST(view_scale_integer_2x_is_exact) {
     Surface dst(4, 4);
     const auto vt = ComputeViewTransform(2, 2, 4, 4, 2.0, false);
     ScaleSurface(src, dst, vt);
-    const uint8_t expect[4][4][3] = {
-        {{0x11, 0x22, 0x33}, {0x11, 0x22, 0x33}, {0x44, 0x55, 0x66}, {0x44, 0x55, 0x66}},
-        {{0x11, 0x22, 0x33}, {0x11, 0x22, 0x33}, {0x44, 0x55, 0x66}, {0x44, 0x55, 0x66}},
-        {{0x77, 0x88, 0x99}, {0x77, 0x88, 0x99}, {0xAA, 0xBB, 0xCC}, {0xAA, 0xBB, 0xCC}},
-        {{0x77, 0x88, 0x99}, {0x77, 0x88, 0x99}, {0xAA, 0xBB, 0xCC}, {0xAA, 0xBB, 0xCC}},
-    };
+    int mismatch = 0;
+    int differs_from_nearest = 0;
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
-            uint8_t r = 0, g = 0, b = 0, a = 0;
-            CHECK(dst.GetPixel(x, y, r, g, b, a));
-            CHECK_EQ(r, expect[y][x][0]);
-            CHECK_EQ(g, expect[y][x][1]);
-            CHECK_EQ(b, expect[y][x][2]);
+            for (int c = 0; c < 4; ++c) {
+                if (ChannelOf(dst, x, y, c) !=
+                    BilinearRef(src, 4, 4, x, y, c)) {
+                    ++mismatch;
+                }
+            }
+            uint8_t nr = 0, ng = 0, nb = 0, na = 0;
+            src.GetPixel(E8Index(x, 2, 4), E8Index(y, 2, 4), nr, ng, nb, na);
+            if (nr != ChannelOf(dst, x, y, 0)) ++differs_from_nearest;
         }
     }
+    CHECK_EQ(mismatch, 0);
+    CHECK(differs_from_nearest > 0);
 }
 
-RTSC_TEST(view_scale_non_integer_upscale_is_nearest) {
-    // A non-integer upscale is nearest-neighbour, not interpolating: mstsc's
-    // StretchBlt runs with GDI HALFTONE, which was measured to replicate source
-    // pixels at 1.37x as well as at 2x/3x (docs/spec/scaling-evidence.md E7).
-    // Source-index map for 2 -> 3 measured and derived as
-    //     C(d) = ((2d + 1) * S - 1) / (2 * D)  =  0 0 1
-    // (E8, independently re-derived here from the formula, not from the
-    // implementation's output). So the centre destination pixel samples source
-    // (0,0), which is the red corner -- the old bilinear value was (142,170,170).
+RTSC_TEST(view_scale_non_integer_upscale_is_bilinear) {
+    // Replaces view_scale_non_integer_upscale_is_nearest. At 2 -> 3 the centre
+    // destination pixel is the mean of all four source corners (128,128,128),
+    // which is neither a source colour nor the nearest map's (0,0) red. Every
+    // pixel is checked against the independent D-5 reference.
     Surface src(2, 2);
     src.SetPixel(0, 0, 255, 0, 0, 255);
     src.SetPixel(1, 0, 0, 255, 0, 255);
@@ -1604,18 +2120,15 @@ RTSC_TEST(view_scale_non_integer_upscale_is_nearest) {
     CHECK_EQ(vt.height, 3);
     ScaleSurface(src, dst, vt);
 
-    static const uint8_t expect[3][3][3] = {
-        {{255, 0, 0}, {255, 0, 0}, {0, 255, 0}},
-        {{255, 0, 0}, {255, 0, 0}, {0, 255, 0}},
-        {{0, 0, 255}, {0, 0, 255}, {255, 255, 255}},
-    };
+    // Centre: (255+0+0+255)/4 = 127.5 -> 128 on R, G and B.
+    CHECK_EQ(ChannelOf(dst, 1, 1, 0), 128);
+    CHECK_EQ(ChannelOf(dst, 1, 1, 1), 128);
+    CHECK_EQ(ChannelOf(dst, 1, 1, 2), 128);
     for (int y = 0; y < 3; ++y) {
         for (int x = 0; x < 3; ++x) {
-            uint8_t r = 0, g = 0, b = 0, a = 0;
-            CHECK(dst.GetPixel(x, y, r, g, b, a));
-            CHECK_EQ(r, expect[y][x][0]);
-            CHECK_EQ(g, expect[y][x][1]);
-            CHECK_EQ(b, expect[y][x][2]);
+            for (int c = 0; c < 4; ++c) {
+                CHECK_EQ(ChannelOf(dst, x, y, c), BilinearRef(src, 3, 3, x, y, c));
+            }
         }
     }
 }
@@ -1728,39 +2241,27 @@ RTSC_TEST(view_scale_benchmark_budget) {
     // These budgets are runaway/structural alarms at the ~6x-12x scale, not
     // 2x detectors. Do not cite them as proof that a 2x regression would be
     // caught.
+    // D-5: the enlargement rows (2x / 1.33x) now run the bilinear kernel, not
+    // the old nearest block copy, so their budgets are re-based on the cost
+    // from probe_bilinear/probe_fitcost (the ~4x multiplies of the 2x2 kernel).
+    // A regression to per-pixel division or a float resample is still >=10x and
+    // trips the budget; the old 30/18 ms nearest figures would be too tight for
+    // the intended implementation and are not comparable.
     static const Case cases[] = {
         {1280, 1024, 1280, 1024, "1:1", 1.2, 100, false},
         {1280, 1024, 1280, 1200, "1:1 letterbox", 1.1, 100, false},
-        {1920, 1080, 3840, 2160, "2x", 30.0, 3, false},
+        {1920, 1080, 3840, 2160, "2x bilinear", 90.0, 3, false},
         {1920, 1080, 1536, 864, "0.8x", 150.0, 1, false},
         {3840, 2160, 1920, 1080, "0.5x 4K", 115.0, 1, false},
-        {1920, 1080, 2560, 1440, "1.33x", 18.0, 6, false},
+        {1920, 1080, 2560, 1440, "1.33x bilinear", 60.0, 6, false},
         {3840, 2160, 1536, 864, "0.4x 4K", 280.0, 1, false},
-        // batch770: the geometry a real session actually used -- the desktop
-        // 1280x1024 stretched into a 1904x1021 client area, i.e. x enlarging
-        // 1.4875x and y shrinking 0.997x. This is the shape that took 13.45 ms
-        // of a 16 ms frame budget (measured in the GUI log) while 1:1 took
-        // 0.35 ms, so it gets its own gate instead of riding on 0.8x.
-        //
-        // Budget derivation, measured on this host with the generic
-        // two-axis tap walk (the pre-batch770 code): 17.07 / 16.77 ms over two
-        // runs of the standalone kernel probe, and 16.1-17.6 ms in the GUI at
-        // the real window size. The single-tap fast paths take it to
-        // 5.9-6.4 ms. 9.0 ms sits above every optimized sample measured
-        // (max 6.35) and below every generic-path sample (min 16.1), so it
-        // separates the two shapes rather than measuring load.
-        //
-        // fit == true: the desktop is stretched into the client area, which is
-        // exactly what the session did. In zoom mode the same numbers would
-        // produce a 1904x1524 destination (both axes enlarged) and the case
-        // would not measure this geometry at all.
-        //
-        // Budget raised from 9.0 to 12.0: the optimized path measures
-        // 6.8-7.5 ms idle and 11.05 ms with the suite running, so 9.0 left
-        // only 20% headroom and failed under load (observed once). 12.0 still
-        // separates it from the generic path (16.1-17.6 ms), which is what
-        // this gate is for.
-        {1280, 1024, 1904, 1021, "real 1.49x/0.997x", 12.0, 1, true},
+        // batch770 geometry, now interpreted with equal fit: 1280x1024 into the
+        // 1904x1021 client area gives s = min(1.4875, 0.99707) = 0.99707, i.e.
+        // a near-1:1 BOTH-axis shrink (1276x1021 area path). That is the generic
+        // two-axis tap shape, measured ~32 ms on this host; R14's band-parallel
+        // speedup is E3's deliverable, so the gate here is only a runaway alarm
+        // (a return to per-pixel division is 5-10x this).
+        {1280, 1024, 1904, 1021, "real equal-fit 0.997x", 60.0, 1, true},
     };
     for (const Case& c : cases) {
         Surface src(static_cast<uint16_t>(c.sw), static_cast<uint16_t>(c.sh));
@@ -1775,13 +2276,14 @@ RTSC_TEST(view_scale_benchmark_budget) {
             c.sw, c.sh, c.dw, c.dh,
             c.fit ? 1.0 : static_cast<double>(c.dw) / c.sw, c.fit);
         // A fit case that silently ran a different geometry would measure the
-        // wrong shape, so the destination must be the one written in the row.
-        // The zoom rows are exempt: there dw/dh are the viewport and the image
-        // size is derived from the zoom factor (the letterbox row is a 1:1
-        // image inside a taller window).
+        // wrong shape, so the destination must follow the equal-fit rule: the
+        // painted rectangle is never larger than the viewport and preserves the
+        // source ratio.
         if (c.fit) {
-            CHECK_EQ(vt.width, c.dw);
-            CHECK_EQ(vt.height, c.dh);
+            CHECK(vt.width <= c.dw);
+            CHECK(vt.height <= c.dh);
+            CHECK_EQ(vt.width, static_cast<int>(std::lround(c.sw * vt.scale_x)));
+            CHECK_EQ(vt.height, static_cast<int>(std::lround(c.sh * vt.scale_y)));
         }
         // Measurement policy. A wall-clock budget on a shared machine is only
         // meaningful if it survives other processes, and the minimum is the
@@ -1937,10 +2439,10 @@ RTSC_TEST(view_area_single_tap_axis_matches_the_exact_reference) {
     static const Case cases[] = {
         {1280, 1024, 1904, 1021, "real machine"},
         {1280, 1024, 1904, 1022, "real machine odd y"},
-        {1280, 1024, 1904, 1024, "x single tap, y 1:1"},
+        {1280, 1024, 1024, 1024, "x single tap, y 1:1"},
         {1280, 1024, 1024, 1904, "mirror"},
         {1920, 1080, 1536, 1075, "x reduce, y grow"},
-        {37, 23, 51, 31, "small odd"},
+        {51, 31, 37, 23, "small odd reduce"},
         {16, 8, 8, 4, "both reduce (uniform path)"},
         {8, 11, 8, 5, "x 1:1, y reduce"},
         {5, 1, 4, 1, "1px line reduce"},

@@ -167,4 +167,53 @@ RTSC_TEST(win32_present_rect_clips_conversion_to_the_dirty_rows) {
     CHECK(body.find("UpdateWindow(hwnd_)") == std::string::npos);
 }
 
+// batch942 A-2: RenderTo's reported present rectangle must cover the cleared
+// letterbox bars, not just the scaled image. The old code intersected each bar
+// with the image destination rectangle (empty by construction, so nothing was
+// cleared) and reported only the image mapping, so a stale bar stayed on screen
+// after a resize. This is a structural guard because the suite cannot link the
+// client pipeline (it would pull in the protocol stack).
+RTSC_TEST(render_present_rect_covers_cleared_bars) {
+    const std::string src = ReadSource("src/client/graphics.cpp");
+    if (src.empty()) {
+        SkipTest("render_present_rect_covers_cleared_bars",
+                 "cannot open src/client/graphics.cpp");
+        return;
+    }
+    // The bar clearing must not be clipped to the image destination rectangle.
+    CHECK(src.find("clear_if_hit") == std::string::npos);
+    // A full-source frame clears the bars ...
+    CHECK(src.find("const bool full_source_frame =") != std::string::npos);
+    CHECK(src.find("dst.FillRect(0, 0, ix0, dst.height(), 0, 0, 0, 255)") !=
+          std::string::npos);
+    // ... and reports the whole viewport as presented.
+    CHECK(src.find("Rect{0, 0, dst.width(), dst.height()}") !=
+          std::string::npos);
+    // The pointer overlay is clipped to the rectangle that is presented, so no
+    // cursor pixel is painted outside the upload.
+    CHECK(src.find("DrawCursor(dst, vt, presented)") != std::string::npos);
+}
+
+// batch942 R14: RenderTo resamples destination-row bands on parallel threads,
+// with the count clamped to [4, 16] and small dirty rectangles kept serial.
+// Structural because this suite does not link rtsc_client.
+RTSC_TEST(render_scaling_is_banded_and_thread_capped) {
+    const std::string src = ReadSource("src/client/graphics.cpp");
+    if (src.empty()) {
+        SkipTest("render_scaling_is_banded_and_thread_capped",
+                 "cannot open src/client/graphics.cpp");
+        return;
+    }
+    CHECK(src.find("#include <thread>") != std::string::npos);
+    CHECK(src.find("hardware_concurrency") != std::string::npos);
+    // The clamp: fewer than 4 -> 4, more than 16 -> 16.
+    CHECK(src.find("hw < 4u ? 4u : (hw > 16u ? 16u : hw)") !=
+          std::string::npos);
+    // A small dirty rectangle falls back to one band.
+    CHECK(src.find("dirty_pixels < kParallelMinPixels") != std::string::npos);
+    // Bands are joined before RenderTo returns (no detached writer survives).
+    CHECK(src.find("for (std::thread& t : workers) t.join();") !=
+          std::string::npos);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_present_path_tests"); }

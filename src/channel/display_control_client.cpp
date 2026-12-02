@@ -26,6 +26,8 @@ void DisplayControlClient::Reset() {
     pending_.clear();
     has_pending_ = false;
     layout_count_ = 0;
+    transport_send_failed_ = false;
+    transport_send_fail_count_ = 0;
 }
 
 bool DisplayControlClient::Start() {
@@ -95,7 +97,12 @@ bool DisplayControlClient::SetMonitors(
     const std::vector<uint8_t> pdu =
         rtsc::proto::EncodeDisplayControlMonitorLayout(monitors);
     if (pdu.empty()) return false;
-    if (!transport_.SendChannelData(channel_id_, pdu)) return false;
+    if (!transport_.SendChannelData(channel_id_, pdu)) {
+        pending_ = monitors;
+        has_pending_ = true;
+        MarkTransportSendFailure();
+        return false;
+    }
     ++layout_count_;
     pending_.clear();
     has_pending_ = false;
@@ -105,8 +112,6 @@ bool DisplayControlClient::SetMonitors(
 bool DisplayControlClient::SendPending() {
     if (!has_pending_) return true;
     const std::vector<rtsc::proto::DisplayControlMonitor> monitors = pending_;
-    pending_.clear();
-    has_pending_ = false;
     if (!rtsc::proto::DisplayControlLayoutValid(monitors)) return false;
     if (!rtsc::proto::DisplayControlLayoutWithinCaps(monitors, caps_)) {
         return false;
@@ -114,9 +119,21 @@ bool DisplayControlClient::SendPending() {
     const std::vector<uint8_t> pdu =
         rtsc::proto::EncodeDisplayControlMonitorLayout(monitors);
     if (pdu.empty()) return false;
-    if (!transport_.SendChannelData(channel_id_, pdu)) return false;
+    if (!transport_.SendChannelData(channel_id_, pdu)) {
+        pending_ = monitors;
+        has_pending_ = true;
+        MarkTransportSendFailure();
+        return false;
+    }
     ++layout_count_;
+    pending_.clear();
+    has_pending_ = false;
     return true;
+}
+
+void DisplayControlClient::MarkTransportSendFailure() {
+    transport_send_failed_ = true;
+    ++transport_send_fail_count_;
 }
 
 }  // namespace rtsc::channel

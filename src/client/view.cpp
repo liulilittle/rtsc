@@ -1,13 +1,17 @@
-// View scaling: maps a remote-desktop surface into a window-sized viewport.
+﻿// View scaling: maps a remote-desktop surface into a window-sized viewport.
 //
-// Sampling contract (docs/spec/scaling-evidence.md):
+// Sampling contract (docs/spec/scaling-evidence.md, as amended by D-5):
 //   scale == 1.0 (both axes) -> exact copy        (BitBlt SRCCOPY, E1/E5)
-//   scale > 1                -> nearest-neighbour (GDI HALFTONE measured, E7/E8)
+//   scale > 1                -> bilinear          (owner decision, D-5)
 //   scale < 1                -> area average      (intentional improvement)
+// Fit uses ONE factor on both axes (min of the two ratios) and letterboxes.
 // Deliberate deviations from mstsc, all documented in the evidence file:
 //   D-1 downscale uses an exact box average; GDI's HALFTONE box is approximate.
 //   D-2 alpha is resampled with the same weight as R/G/B; GDI ignores alpha.
-//   D-3 integer upscales keep the k x k block fast path (same result, faster).
+//   D-3 integer upscales once kept the k x k block fast path; superseded by D-5
+//      (enlargement is bilinear now, so no block path is selected).
+//   D-4 the 1:1 offset (letterbox) view is still an exact copy.
+//   D-5 enlargement is bilinear, not the measured GDI nearest-neighbour family.
 // Do not describe any of these as "the same as mstsc".
 
 #include "rtsc/client/view.h"
@@ -37,6 +41,9 @@ constexpr double kMinZoom = 0.50;
 constexpr double kMaxZoom = 5.00;
 constexpr double kWheelStep = 0.10;
 constexpr double kWheelFineStep = 0.025;
+// Wheel pan: pixels of origin movement per notch while zoomed in and the zoom
+// itself cannot move any further (H1: "或滚轮").
+constexpr int kWheelPanStep = 40;
 
 }  // namespace
 
@@ -55,21 +62,28 @@ double ZoomCommandZoom(uint8_t command) {
 }
 
 ViewTransform ComputeViewTransform(int src_w, int src_h, int dst_w, int dst_h,
-                                   double zoom, bool fit) {
+                                   double zoom, bool fit, int pan_x,
+                                   int pan_y) {
     ViewTransform vt;
     if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return vt;
 
-    // Fit stretches the source into the viewport with one factor per axis:
-    //   sx = dst_w / src_w, sy = dst_h / src_h.
-    // The reference is mstsc's StretchBlt, whose destination rectangle is the
-    // window client area and whose two axes are scaled independently
-    // (docs/spec/scaling-evidence.md E1). Zoom keeps a single factor on both
-    // axes, so it is the aspect-preserving mode; fit is not.
+    // Fit letterboxes the source into the viewport with ONE factor on both
+    // axes:
+    //   s = min(dst_w / src_w, dst_h / src_h).
+    // The result is centred and the bars around it are left for the presenter
+    // to clear. scale_x/scale_y are the factor itself, never recomputed from
+    // the rounded integer size: recomputing made |sx - sy| up to 2.08e-4 on
+    // 1920x1200 -> 1080p, while R9 requires < 1e-9.
     double scale_x;
     double scale_y;
     if (fit) {
-        scale_x = static_cast<double>(dst_w) / static_cast<double>(src_w);
-        scale_y = static_cast<double>(dst_h) / static_cast<double>(src_h);
+        const double ratio_x =
+            static_cast<double>(dst_w) / static_cast<double>(src_w);
+        const double ratio_y =
+            static_cast<double>(dst_h) / static_cast<double>(src_h);
+        const double s = (ratio_x < ratio_y) ? ratio_x : ratio_y;
+        scale_x = s;
+        scale_y = s;
     } else {
         scale_x = zoom;
         scale_y = zoom;
@@ -80,20 +94,20 @@ ViewTransform ComputeViewTransform(int src_w, int src_h, int dst_w, int dst_h,
     vt.scale_x = scale_x;
     vt.scale_y = scale_y;
     if (fit) {
-        // The destination rectangle is the viewport itself, so no rounding
-        // happens: the size is set to dst_* directly rather than derived from a
-        // rounded product (which could be off by one).
-        vt.width = dst_w;
-        vt.height = dst_h;
-        vt.x = 0;
-        vt.y = 0;
-        // `scale` stays a single scalar for callers that read only it (the GUI
-        // status line and the scaled offscreen composite use scale_x/scale_y;
-        // this field is the uniform factor when fit is false). In fit it is the
-        // smaller of the two ratios: the factor that would fit the whole image
-        // inside the viewport without distortion, i.e. what the old letterbox
-        // rule used. It does not describe the painted geometry here.
-        vt.scale = (scale_x < scale_y) ? scale_x : scale_y;
+        // One factor, one rounded size, centred. Both sides carry the same
+        // scale, so the source aspect ratio is preserved; the leftover pixels
+        // are bars (the presenter paints them black).
+        vt.width = static_cast<int>(std::lround(src_w * scale_x));
+        vt.height = static_cast<int>(std::lround(src_h * scale_y));
+        if (vt.width < 1) vt.width = 1;
+        if (vt.height < 1) vt.height = 1;
+        if (vt.width > dst_w) vt.width = dst_w;
+        if (vt.height > dst_h) vt.height = dst_h;
+        vt.scale = scale_x;
+        vt.x = (dst_w - vt.width) / 2;
+        vt.y = (dst_h - vt.height) / 2;
+        if (vt.x < 0) vt.x = 0;
+        if (vt.y < 0) vt.y = 0;
         return vt;
     }
 
@@ -107,10 +121,33 @@ ViewTransform ComputeViewTransform(int src_w, int src_h, int dst_w, int dst_h,
     vt.scale_x = static_cast<double>(vt.width) / static_cast<double>(src_w);
     vt.scale_y = static_cast<double>(vt.height) / static_cast<double>(src_h);
 
-    vt.x = (dst_w - vt.width) / 2;
-    vt.y = (dst_h - vt.height) / 2;
-    if (vt.x < 0) vt.x = 0;
-    if (vt.y < 0) vt.y = 0;
+    // Pan: start from the centred origin and shift it, then clamp so the image
+    // still covers the viewport (no bar may open on any side). The clamp range
+    // is [min(0, dst - size), max(0, (dst - size)/2)]: at zoom <= 1 it is the
+    // single centred origin, at zoom > 1 it reaches the corners.
+    //
+    // At zoom <= 1 the preview behaviour is kept: an image larger than the
+    // viewport is anchored at the top-left (x/y == 0), which is what the
+    // retained smartsizing_off_* contract asserts (natural size, top-left
+    // clip). Pan is only produced by ApplyZoomInput while zoom > 1, so this
+    // branch never fights the pan gesture.
+    vt.x = (dst_w - vt.width) / 2 + pan_x;
+    vt.y = (dst_h - vt.height) / 2 + pan_y;
+    if (zoom > 1.0) {
+        const int min_x = std::min(0, dst_w - vt.width);
+        const int max_x = std::max(0, (dst_w - vt.width) / 2);
+        const int min_y = std::min(0, dst_h - vt.height);
+        const int max_y = std::max(0, (dst_h - vt.height) / 2);
+        vt.x = std::max(min_x, std::min(max_x, vt.x));
+        vt.y = std::max(min_y, std::min(max_y, vt.y));
+    } else {
+        const int max_x = std::max(0, (dst_w - vt.width) / 2);
+        const int max_y = std::max(0, (dst_h - vt.height) / 2);
+        if (vt.x < 0) vt.x = 0;
+        if (vt.y < 0) vt.y = 0;
+        if (vt.x > max_x) vt.x = max_x;
+        if (vt.y > max_y) vt.y = max_y;
+    }
     return vt;
 }
 
@@ -122,10 +159,11 @@ Resample ChooseResample(const ViewTransform& vt, int sw, int sh) {
     // source is still a 1:1 copy (docs/spec/scaling-evidence.md E5 / D-4).
     if (vt.width == sw && vt.height == sh) return Resample::kExact;
     // Any shrinking axis takes the area average, even when the other axis is
-    // growing or unchanged: averaging is what the reference does for a
+    // changing or growing: averaging is what the contract specifies for a
     // reduction, and per-axis mixing would smear the axis that is enlarging.
     if (vt.width < sw || vt.height < sh) return Resample::kArea;
-    return Resample::kNearest;
+    // Pure enlargement on both axes: bilinear (D-5, owner decision).
+    return Resample::kBilinear;
 }
 
 void ScaleSurface(const ui::Surface& src, ui::Surface& dst,
@@ -174,8 +212,14 @@ void ScaleSurfaceClipped(const ui::Surface& src, ui::Surface& dst,
             detail::CopyExact(sdata, r, ddata, stride);
             return;
         case Resample::kNearest:
-            // GDI HALFTONE replicates source pixels when enlarging (E7/E8).
+            // Legacy point-sampling rule (E7/E8): kept reachable only for a
+            // caller that explicitly builds a transform and asks for it; the
+            // product's enlargement path is kBilinear below.
             detail::ResampleNearest(sdata, r, ddata, stride);
+            return;
+        case Resample::kBilinear:
+            // D-5: enlargement interpolates with a 2x2 weighted kernel.
+            detail::ResampleBilinear(sdata, r, ddata, stride);
             return;
         case Resample::kArea:
             // Intentional improvement: exact coverage average, alpha included
@@ -241,7 +285,44 @@ void MapMonitorPointToDesktop(int monitor_left, int monitor_top, int origin_x,
 
 bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
     using Kind = ui::InputEvent::Kind;
+    // Pan only makes sense when the scaled image is larger than the viewport,
+    // i.e. zoom > 1 in zoom mode. Fit shows the whole image, so it never pans.
+    const bool can_pan = !state.fit && state.zoom > 1.0;
     switch (ev.kind) {
+        case Kind::kMouseButton: {
+            // Left button == pan gesture while zoomed in. The press starts a
+            // drag, the release ends it; both are consumed so the remote does
+            // not receive a click that was really a pan. Other buttons and
+            // presses while fit/1:1 are left for the remote desktop.
+            if (ev.button != 1) return false;
+            if (!ev.button_down) {
+                if (!state.dragging) return false;
+                state.dragging = false;
+                return true;
+            }
+            if (!can_pan) return false;
+            state.dragging = true;
+            state.drag_last_x = static_cast<int>(ev.x);
+            state.drag_last_y = static_cast<int>(ev.y);
+            return true;
+        }
+        case Kind::kMouseMove: {
+            if (!state.dragging || !can_pan) return false;
+            // Moving the pointer right/down must reveal more of the image's
+            // left/top, i.e. the origin moves toward zero (pan_x grows).
+            const int dx = static_cast<int>(ev.x) - state.drag_last_x;
+            const int dy = static_cast<int>(ev.y) - state.drag_last_y;
+            state.drag_last_x = static_cast<int>(ev.x);
+            state.drag_last_y = static_cast<int>(ev.y);
+            state.pan_x += dx;  // clamped by ComputeViewTransform
+            state.pan_y += dy;
+            // The pan itself is bounded by the transform, which the caller
+            // runs next; keep the stored value bounded too so the state does
+            // not drift after a long drag past the edge.
+            if (state.pan_x > 0) state.pan_x = 0;
+            if (state.pan_y > 0) state.pan_y = 0;
+            return true;
+        }
         case Kind::kMouseWheel: {
             // A zero delta is not a view event: never zoom and never claim it
             // (the Win32 backend no longer emits one; this guards other
@@ -252,9 +333,39 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             const double step = state.ctrl ? kWheelFineStep : kWheelStep;
             const double next =
                 ClampZoom(state.zoom + (ev.wheel_delta > 0 ? step : -step));
-            if (next == state.zoom) return true;
+            if (next == state.zoom) {
+                // Zoom did not move. When zoomed in, a vertical wheel pans
+                // instead (H1: wheel pans as well as the drag), so the user
+                // can reach the corners without dragging; at 1:1 there is
+                // nothing to pan, so the wheel stays a remote scroll.
+                if (can_pan && !ev.horizontal) {
+                    // One wheel notch pans a fixed fraction of a viewport
+                    // (40 px at the default step), upward wheel revealing the
+                    // top (pan_y toward 0).
+                    const int dir = ev.wheel_delta > 0 ? 1 : -1;
+                    state.pan_y += dir * kWheelPanStep;
+                    if (state.pan_y > 0) state.pan_y = 0;
+                    return true;
+                }
+                return true;
+            }
+            // Pan scales with the zoom change: the point under the pointer
+            // stays put, which is the least surprising behaviour and stops a
+            // zoom in from teleporting the view back to a corner.
+            if (can_pan) {
+                const double ratio = next / state.zoom;
+                state.pan_x = static_cast<int>(std::lround(state.pan_x * ratio));
+                state.pan_y = static_cast<int>(std::lround(state.pan_y * ratio));
+            }
             state.zoom = next;
             state.fit = false;
+            if (state.zoom <= 1.0) {
+                state.pan_x = 0;
+                state.pan_y = 0;
+                state.dragging = false;
+            }
+            if (state.pan_x > 0) state.pan_x = 0;
+            if (state.pan_y > 0) state.pan_y = 0;
             return true;
         }
         case Kind::kKey: {
@@ -278,6 +389,9 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             if (digit < 0) return false;
             if (digit == 0) {  // '0' -> fit to window
                 state.fit = true;
+                state.pan_x = 0;
+                state.pan_y = 0;
+                state.dragging = false;
                 return true;
             }
             if (digit > 7) return false;
@@ -286,6 +400,11 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
                                                  3.0, 4.0, 5.0};
             state.zoom = ClampZoom(kDigitZoom[digit - 1]);
             state.fit = false;
+            if (state.zoom <= 1.0) {
+                state.pan_x = 0;
+                state.pan_y = 0;
+                state.dragging = false;
+            }
             return true;
         }
         case Kind::kUiCommand: {
@@ -297,14 +416,27 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             if (preset > 0.0) {
                 state.zoom = ClampZoom(preset);
                 state.fit = false;
+                if (state.zoom <= 1.0) {
+                    state.pan_x = 0;
+                    state.pan_y = 0;
+                    state.dragging = false;
+                }
                 return true;
             }
             if (ev.command == kCmdFit) {
                 state.fit = true;
+                state.pan_x = 0;
+                state.pan_y = 0;
+                state.dragging = false;
                 return true;
             }
             if (toggle_fit) {
                 state.fit = !state.fit;
+                if (state.fit) {
+                    state.pan_x = 0;
+                    state.pan_y = 0;
+                    state.dragging = false;
+                }
                 return true;
             }
             return false;

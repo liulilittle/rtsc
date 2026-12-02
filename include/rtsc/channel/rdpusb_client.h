@@ -76,6 +76,12 @@ class RdpUsbClient : public IDrdynvcListener {
     uint32_t last_device_channel() const { return last_device_channel_; }
     uint32_t request_completion() const { return request_completion_; }
     size_t device_count() const { return devices_.size(); }
+    // Device dynamic channels opened by AddDevice whose DYNVC_CREATE_RSP has
+    // not arrived yet (the device is tracked but has not been announced with
+    // ADD_DEVICE). Mirrors DrdynvcClient::pending_channels() for the channels
+    // this handler owns: a failed CreateChannel/send rolls the mapping back,
+    // and RemoveDevice/Reset erase it, so a dropped channel is never counted.
+    size_t pending_channels() const;
     unsigned channel_created_count() const { return channel_created_count_; }
     unsigned add_virtual_channel_count() const {
         return add_virtual_channel_count_;
@@ -96,6 +102,9 @@ class RdpUsbClient : public IDrdynvcListener {
     unsigned io_control_overflow_count() const {
         return io_control_overflow_count_;
     }
+    // Dynamic-channel close requests refused by the reliable sender. The
+    // affected local mapping is retained so a caller can retry cleanup.
+    unsigned close_failure_count() const { return close_failure_count_; }
     unsigned retract_device_count() const { return retract_device_count_; }
     uint16_t version() const { return version_; }
 
@@ -120,8 +129,9 @@ class RdpUsbClient : public IDrdynvcListener {
 
     void OnControlMessage(const std::vector<uint8_t>& msg);
     void OnDeviceMessage(uint32_t channel_id, const std::vector<uint8_t>& msg);
-    void SendControl(const std::vector<uint8_t>& msg);
-    void SendOnChannel(uint32_t channel_id, const std::vector<uint8_t>& msg);
+    bool SendControl(const std::vector<uint8_t>& msg);
+    bool SendOnChannel(uint32_t channel_id,
+                       const std::vector<uint8_t>& msg);
     void HandleTransferIn(uint32_t channel_id, uint32_t usb_device,
                           const rtsc::proto::RdpUsbTransferInRequest& req);
     void HandleTransferOut(
@@ -167,6 +177,7 @@ class RdpUsbClient : public IDrdynvcListener {
     unsigned io_control_count_ = 0;
     unsigned io_control_completion_count_ = 0;
     unsigned io_control_overflow_count_ = 0;
+    unsigned close_failure_count_ = 0;
     unsigned retract_device_count_ = 0;
 };
 
