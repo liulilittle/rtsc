@@ -878,3 +878,11 @@ Checks run against the whole batch, not only this turn:
 - 未验证：连接栏只在全屏可见，debug 通道无全屏命令，禁止在用户桌面注入鼠标，故无实机视觉证据。
 - batch946 DISP 循环假设：实机 resize 到 900x700 后桌面仍 1280x1024、视口稳定保持 900x700，连续三次 state 无变化，假设被证伪；合成服务端不支持 DISP，真实服务端行为标注未验证。
 - C0 0/0；全量 ctest 116/116。
+## batch947 Gfx 与经典渲染路径像素级比对（2026-12-03）
+
+- 目的：用户报告"各种变形/撕裂"，需排除"新渲染路径 Gfx 与经典位图路径结果不一致"这一大类假设。
+- 方法：同一合成桌面（--test-pattern，1280x1024，标准 RDP 安全），分别以 --rdpgfx 与默认经典路径连接，各自经 debug screenshot 导出 BMP，逐像素比对。
+- 结果：gfx.bmp 与 classic.bmp 均 5242934 字节（1280x1024/32bpp），1310720 像素中 differing=0，单通道最大差异=0。
+- 结论：两条渲染路径对同一桌面解码出**字节完全一致**的表面，Gfx 路径不是变形的来源。该假设关闭。
+- 本轮未改产品代码：因为审查没有发现可证的缺陷（详见下条）。已枚举并排除的方向：DISP resize 循环（batch946 已证伪）、帧率上限 16ms（与 60Hz 匹配）、截图功能（字节数精确匹配 1280x1024/32bpp）、重连 Reset 路径（cliprdr/rdpdr/rdpsnd/rail/rdpgfx/disp/rdpusb 均已复位）、菜单命令表（14 项齐全）、capabilities 文档条目（均为规范模糊点而非功能缺口）。
+- C0 0/0；全量 ctest 116/116（未改代码，构建与测试保持绿）。

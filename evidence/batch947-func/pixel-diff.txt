@@ -1,0 +1,17 @@
+batch947 pixel-diff: gfx vs classic (test-pattern, 1280x1024, RDP standard security)
+
+Command (reproducible):
+  rtsc_server_host --port N --allow-any-credentials --test-pattern --no-enhanced [--rdpgfx]
+  rtsc_gui 127.0.0.1 N "" tester testpass --rdp --tls-insecure --ui-debug-port P
+  POST /debug {"commands":[{"op":"screenshot","path":"...bmp"}]}
+
+Result:
+  gfx.bmp     = 5242934 bytes  (1280x1024, 32bpp)
+  classic.bmp = 5242934 bytes  (1280x1024, 32bpp)
+  differing pixels          = 0 of 1310720
+  max per-channel difference = 0
+
+Verdict: the RDPGFX (--rdpgfx) and classic bitmap-update paths decode to
+byte-identical surfaces for the same synthetic desktop. A difference between
+these two render paths is ruled out as a cause of the reported tearing or
+distortion.

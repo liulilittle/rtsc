@@ -297,3 +297,8 @@
 ## batch946 (2026-12-03, DISP resize loop hypothesis)
 
 - [x] Falsified on the synthetic server: resize to 900x700 left the desktop at 1280x1024 with the viewport steady at 900x700 across three states. The synthetic peer does not implement Display Control, so real-server behaviour remains unverified.
+## batch947 (2026-12-03, Gfx vs classic pixel diff)
+
+- [x] RDPGFX and classic bitmap-update paths decode to byte-identical surfaces: 1,310,720 pixels, 0 differing, 0 max channel delta. Evidence: evidence/batch947-func/pixel-diff.txt.
+- [x] Eliminated this round: DISP resize loop (batch946), 16 ms frame cap (matches 60 Hz), screenshot encoder (exact 1280x1024/32bpp size), reconnect resets (all channels), menu command table (14 entries), capability doc items (spec ambiguities, not gaps).
+- [x] No product change made: no provable defect was found. Next: need a real Windows RDP host or a concrete feature the user names as missing.
