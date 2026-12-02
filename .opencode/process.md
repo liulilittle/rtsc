@@ -1,382 +1,382 @@
-# process.md â€?æ‰?75ï¼šæ‹–æ”¾æ–‡ä»¶åˆ°è¿œç¨‹ä¼šè¯ï¼ˆè·¯å¾?Aï¼Œå¤ç”?cliprdrï¼?
+# process.md ï¿½?ï¿½?75ï¼šæ‹–æ”¾æ–‡ä»¶åˆ°è¿œç¨‹ä¼šè¯ï¼ˆè·¯ï¿½?Aï¼Œå¤ï¿½?cliprdrï¿½?
 
 
-£¨¸üÔçÅú´Î¼ÇÂ¼¹éµµÖÁ .opencode/process-archive.md£©
+ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î¼ï¿½Â¼ï¿½éµµï¿½ï¿½ .opencode/process-archive.mdï¿½ï¿½
 
-## Åú878: authentication level ÎŞÏû·ÑÕß + tls-insecure ²»ÂäÅÌ(ĞŞ¸´, Éó¼Æ#7c)(Íê³É)
-- È±Ïİ: ParseRdpFile ½âÎö 'authentication level' µ«ÎŞÈÎºÎÏû·ÑÕß(main.cpp Ö»ÈÏ CLI --tls-insecure); ÇÒ±£´æÊ± BuildSessionRdpFile ºãĞ´ level=3, ²»°²È«»á»°ÖØ¿ª±äÑÏ¸ñĞ£Ñé -> ×ÔÇ©ÃûÖ÷»úÁ¬²»ÉÏ¡£
-- ÊµÏÖ: main.cpp ÔÚ .rdp ½âÎöºó¼Ó if (authentication_level_set && authentication_level < 2) tls_insecure = true; (0/1 = ²»ÒªÇó·şÎñÆ÷ÈÏÖ¤); include/rdp_file.h BuildSessionRdpFile ×·¼Ó int authentication_level = 3 ²ÎÊı, rdp_file.cpp ¸³Öµ + ÖÃ set ±êÖ¾; main.cpp ±£´æµã´« tls_insecure ? 1 : 3¡£
-- ÊØÎÀ: test_rdp_file.cpp +1(level 1/2 ±»½ÓÊÜÇÒÖÃ set, È±¼ü²»ÖÃ, Ô½½ç 9 ºöÂÔ); test_connection_dialog.cpp +1(gui_rdp_authentication_level_feeds_the_cert_policy, Ô´Âë 4 ¶ÏÑÔ: set ±êÖ¾¡¢<2 ÅĞ¶¨¡¢if ×éºÏĞĞ¡¢±£´æÈıÔª)¡£
-- ±äÒì: (1) Ïû·Ñ¸Ä³É if(false && ...) -> ºì 1(test_connection_dialog:453); (2) ½âÎö·¶Î§ 0..3 ¸Ä 0..9 -> ºì 1(test_rdp_file.cpp:630 Ô½½çÎ´ºöÂÔ) -> »Ö¸´ -> clean-first Ë«Åä 29/208 ÂÌ 0e0w¡£
-- È«Á¿: 116/116 100% passed(clean-first ºóĞèÈ«Á¿ÖØ½¨); Release È«Á¿ÖØ½¨ 0e0w¡£
-- ´ıĞø: #7d authentication level ÆäÓàÓïÒå / #4 ¼üÅÌ½¹µã(Ğè½»»¥) / ĞÂ·½Ïò
+## ï¿½ï¿½878: authentication level ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + tls-insecure ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, ï¿½ï¿½ï¿½#7c)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ParseRdpFile ï¿½ï¿½ï¿½ï¿½ 'authentication level' ï¿½ï¿½ï¿½ï¿½ï¿½Îºï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(main.cpp Ö»ï¿½ï¿½ CLI --tls-insecure); ï¿½Ò±ï¿½ï¿½ï¿½Ê± BuildSessionRdpFile ï¿½ï¿½Ğ´ level=3, ï¿½ï¿½ï¿½ï¿½È«ï¿½á»°ï¿½Ø¿ï¿½ï¿½ï¿½ï¿½Ï¸ï¿½Ğ£ï¿½ï¿½ -> ï¿½ï¿½Ç©ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ï¡ï¿½
+- Êµï¿½ï¿½: main.cpp ï¿½ï¿½ .rdp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ if (authentication_level_set && authentication_level < 2) tls_insecure = true; (0/1 = ï¿½ï¿½Òªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤); include/rdp_file.h BuildSessionRdpFile ×·ï¿½ï¿½ int authentication_level = 3 ï¿½ï¿½ï¿½ï¿½, rdp_file.cpp ï¿½ï¿½Öµ + ï¿½ï¿½ set ï¿½ï¿½Ö¾; main.cpp ï¿½ï¿½ï¿½ï¿½ã´« tls_insecure ? 1 : 3ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_rdp_file.cpp +1(level 1/2 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ set, È±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, Ô½ï¿½ï¿½ 9 ï¿½ï¿½ï¿½ï¿½); test_connection_dialog.cpp +1(gui_rdp_authentication_level_feeds_the_cert_policy, Ô´ï¿½ï¿½ 4 ï¿½ï¿½ï¿½ï¿½: set ï¿½ï¿½Ö¾ï¿½ï¿½<2 ï¿½Ğ¶ï¿½ï¿½ï¿½if ï¿½ï¿½ï¿½ï¿½Ğ¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ôª)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: (1) ï¿½ï¿½ï¿½Ñ¸Ä³ï¿½ if(false && ...) -> ï¿½ï¿½ 1(test_connection_dialog:453); (2) ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î§ 0..3 ï¿½ï¿½ 0..9 -> ï¿½ï¿½ 1(test_rdp_file.cpp:630 Ô½ï¿½ï¿½Î´ï¿½ï¿½ï¿½ï¿½) -> ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 29/208 ï¿½ï¿½ 0e0wï¿½ï¿½
+- È«ï¿½ï¿½: 116/116 100% passed(clean-first ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ï¿½Ø½ï¿½); Release È«ï¿½ï¿½ï¿½Ø½ï¿½ 0e0wï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: #7d authentication level ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ / #4 ï¿½ï¿½ï¿½Ì½ï¿½ï¿½ï¿½(ï¿½è½»ï¿½ï¿½) / ï¿½Â·ï¿½ï¿½ï¿½
 
-## Åú879: ÖÇÄÜ¿¨¿ª¹Ø±£´æ¶ªÊ§(ĞŞ¸´, C9 Í¬ĞÍÅÅ²éĞÂÈ±Ïİ #9)(Íê³É)
-- È±Ïİ: BuildSessionRdpFile ÎŞ smartcard ²ÎÊı, WriteRdpFile ÎŞÌõ¼şĞ´ 'redirectsmartcards'(È¡½á¹¹Ä¬ÈÏ 1) -> »á»°ÖĞÍ¨¹ı²Ëµ¥¹Ø±ÕÖÇÄÜ¿¨ÖØ¶¨Ïòºó±£´æ, ÎÄ¼şÈÔĞ´ 1, ÖØ¿ªÓÖ±ä³É¿ªÆô¡£
-- Í¬ĞÍÅÅ²é: ±éÀú RdpFileSettings È«²¿×Ö¶ÎºË¶Ô GUI Ïû·ÑÕß ¡ª¡ª prompt_for_credentials/dynamic_resolution/connection_type/span_monitors/use_multimon/smart_sizing/enable_credssp/keyboard_hook/autoreconnection_enabled/redirect_smartcards/redirect_comports/devicestoredirect/bitmap_cache_dir/screen_mode_id ¾ùÓĞÏû·ÑÕß; ĞÔÄÜÀà 5 ×Ö¶Î¾­ PerformanceFlagsOverride() Ïû·Ñ; 'multimon' ·Ç×Ö¶Î(Êµ¼ÊÎª use_multimon), ÅÅ³ıÎó±¨¡£
-- ÊµÏÖ: BuildSessionRdpFile ×·¼Ó bool redirect_smartcards=true ²ÎÊı, ¸³Öµ + ÖÃ set ±êÖ¾; main.cpp ±£´æµã´« rdpdr.smartcard_enabled()¡£
-- ÊØÎÀ: test_rdp_file.cpp +1(20 ²Î¹¹½¨ on/off Á½Ì¬ + Ğ´ÅÌÍù·µ off ÈÔ 0)¡£ºìÖ¤=±àÒëÊ§°Ü(C2660 ²»½Ó 20 ²Î)¡£
-- ±äÒì: builder ¸Ä (redirect_smartcards, 1) ¶ªÆúÈë²Î -> ºì 2(646/650) -> »Ö¸´ -> clean-first Ë«Åä 30/211 0e0w¡£
-- È«Á¿: È«Á¿ÖØ½¨ 0e0w; ctest 116/116 100% passed¡£
-- ´ıĞø: #4 ¼üÅÌ½¹µã(Ğè½»»¥) / Õæ»ú¶à DPI Óë³öÉù(ĞèÓÃ»§) / ĞÂ·½Ïò
+## ï¿½ï¿½879: ï¿½ï¿½ï¿½Ü¿ï¿½ï¿½ï¿½ï¿½Ø±ï¿½ï¿½æ¶ªÊ§(ï¿½Ş¸ï¿½, C9 Í¬ï¿½ï¿½ï¿½Å²ï¿½ï¿½ï¿½È±ï¿½ï¿½ #9)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: BuildSessionRdpFile ï¿½ï¿½ smartcard ï¿½ï¿½ï¿½ï¿½, WriteRdpFile ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ´ 'redirectsmartcards'(È¡ï¿½á¹¹Ä¬ï¿½ï¿½ 1) -> ï¿½á»°ï¿½ï¿½Í¨ï¿½ï¿½ï¿½Ëµï¿½ï¿½Ø±ï¿½ï¿½ï¿½ï¿½Ü¿ï¿½ï¿½Ø¶ï¿½ï¿½ï¿½ó±£´ï¿½, ï¿½Ä¼ï¿½ï¿½ï¿½Ğ´ 1, ï¿½Ø¿ï¿½ï¿½Ö±ï¿½É¿ï¿½ï¿½ï¿½ï¿½ï¿½
+- Í¬ï¿½ï¿½ï¿½Å²ï¿½: ï¿½ï¿½ï¿½ï¿½ RdpFileSettings È«ï¿½ï¿½ï¿½Ö¶ÎºË¶ï¿½ GUI ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ prompt_for_credentials/dynamic_resolution/connection_type/span_monitors/use_multimon/smart_sizing/enable_credssp/keyboard_hook/autoreconnection_enabled/redirect_smartcards/redirect_comports/devicestoredirect/bitmap_cache_dir/screen_mode_id ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 5 ï¿½Ö¶Î¾ï¿½ PerformanceFlagsOverride() ï¿½ï¿½ï¿½ï¿½; 'multimon' ï¿½ï¿½ï¿½Ö¶ï¿½(Êµï¿½ï¿½Îª use_multimon), ï¿½Å³ï¿½ï¿½ó±¨¡ï¿½
+- Êµï¿½ï¿½: BuildSessionRdpFile ×·ï¿½ï¿½ bool redirect_smartcards=true ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½Öµ + ï¿½ï¿½ set ï¿½ï¿½Ö¾; main.cpp ï¿½ï¿½ï¿½ï¿½ã´« rdpdr.smartcard_enabled()ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_rdp_file.cpp +1(20 ï¿½Î¹ï¿½ï¿½ï¿½ on/off ï¿½ï¿½Ì¬ + Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ off ï¿½ï¿½ 0)ï¿½ï¿½ï¿½ï¿½Ö¤=ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(C2660 ï¿½ï¿½ï¿½ï¿½ 20 ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: builder ï¿½ï¿½ (redirect_smartcards, 1) ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> ï¿½ï¿½ 2(646/650) -> ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 30/211 0e0wï¿½ï¿½
+- È«ï¿½ï¿½: È«ï¿½ï¿½ï¿½Ø½ï¿½ 0e0w; ctest 116/116 100% passedï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: #4 ï¿½ï¿½ï¿½Ì½ï¿½ï¿½ï¿½(ï¿½è½»ï¿½ï¿½) / ï¿½ï¿½ï¿½ï¿½ï¿½ DPI ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½Ã»ï¿½) / ï¿½Â·ï¿½ï¿½ï¿½
 
-## Åú880: ¶¯Ì¬·Ö±æÂÊ»á»°±£´æ³ß´ç¹ıÆÚ(ĞŞ¸´, #10)(Íê³É)
-- È±Ïİ: --disp ÔËĞĞÆÚ¸Ä±äÔ¶³Ì×ÀÃæ³ß´ç(client.desktop_width/height), ±£´æµãÈÔ´«Æô¶¯ width/height -> ÖØ¿ª³ß´ç²»¶Ô¡£
-- ÊµÏÖ: ±£´æµãĞÂÔö saved_desktop_w/h = client.desktop_width/height() ·Ç 0 Ê±ÓÃÖ®, ·ñÔò»ØÍËÆô¶¯Öµ; ´«Èë BuildSessionRdpFile¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_saved_rdp_file_uses_the_live_desktop_size, ¶ÏÑÔ´æµµÊµ²ÎÓÃ saved_desktop_w/h ÇÒ¶¨Òå´¦È¡ client.desktop_width/height())¡£ºìÖ¤ 3 ¶ÏÑÔÊ§°Ü¡£
-- ±äÒì: (a) ¶ººÅ±í´ïÊ½»ØÍËÆô¶¯Öµ -> ÈÔÂÌ(Ö¤Ã÷¸ÃÊØÎÀÊÇ×Ö·û´®Æ¥ÅäĞÍ, ¶Ô±£Áô±êÊ¶·ûµÄ±äÒìÎŞĞ§); (b) ¶¨Òå¸ÄÎª = width/height -> ºì 2(520/521) -> »Ö¸´ -> clean-first Ë«Åä 60/386 0e0w¡£
-- È«Á¿: È«Á¿ÖØ½¨ 0e0w; ctest 116/116 100% passed¡£
-- ´ıĞø: #4 ¼üÅÌ½¹µã(Ğè½»»¥) / Õæ»ú¶à DPI Óë³öÉù / ĞÂ·½Ïò
+## ï¿½ï¿½880: ï¿½ï¿½Ì¬ï¿½Ö±ï¿½ï¿½Ê»á»°ï¿½ï¿½ï¿½ï¿½ß´ï¿½ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, #10)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: --disp ï¿½ï¿½ï¿½ï¿½ï¿½Ú¸Ä±ï¿½Ô¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ß´ï¿½(client.desktop_width/height), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô´ï¿½ï¿½ï¿½ï¿½ï¿½ width/height -> ï¿½Ø¿ï¿½ï¿½ß´ç²»ï¿½Ô¡ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ saved_desktop_w/h = client.desktop_width/height() ï¿½ï¿½ 0 Ê±ï¿½ï¿½Ö®, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Öµ; ï¿½ï¿½ï¿½ï¿½ BuildSessionRdpFileï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_saved_rdp_file_uses_the_live_desktop_size, ï¿½ï¿½ï¿½Ô´æµµÊµï¿½ï¿½ï¿½ï¿½ saved_desktop_w/h ï¿½Ò¶ï¿½ï¿½å´¦È¡ client.desktop_width/height())ï¿½ï¿½ï¿½ï¿½Ö¤ 3 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½: (a) ï¿½ï¿½ï¿½Å±ï¿½ï¿½ï¿½Ê½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Öµ -> ï¿½ï¿½ï¿½ï¿½(Ö¤ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö·ï¿½ï¿½ï¿½Æ¥ï¿½ï¿½ï¿½ï¿½, ï¿½Ô±ï¿½ï¿½ï¿½ï¿½ï¿½Ê¶ï¿½ï¿½ï¿½Ä±ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§); (b) ï¿½ï¿½ï¿½ï¿½ï¿½Îª = width/height -> ï¿½ï¿½ 2(520/521) -> ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 60/386 0e0wï¿½ï¿½
+- È«ï¿½ï¿½: È«ï¿½ï¿½ï¿½Ø½ï¿½ 0e0w; ctest 116/116 100% passedï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: #4 ï¿½ï¿½ï¿½Ì½ï¿½ï¿½ï¿½(ï¿½è½»ï¿½ï¿½) / ï¿½ï¿½ï¿½ï¿½ï¿½ DPI ï¿½ï¿½ï¿½ï¿½ï¿½ / ï¿½Â·ï¿½ï¿½ï¿½
 
-## Åú881: ¶Ô»°¿òÎŞ Tab µ¼º½ + ÎŞ³õÊ¼½¹µã(ĞŞ¸´, Éó¼Æ#4)(Íê³É)
-- È±Ïİ: RunModal µÄ PeekMessage Ñ­»·Ö» TranslateMessage/DispatchMessage, ´Ó²»µ÷ÓÃ IsDialogMessageW -> È«²¿ WS_TABSTOP ¿Ø¼ş¼üÅÌ²»¿É´ï(Tab/Shift+Tab ÎŞĞ§); CreateControls Ä©Î²Ò²²»Éè½¹µã -> ´ò¿ªºóÊ×´Î°´¼üÎŞÂäµã, ±ØĞëÏÈÓÃÊó±êµã»÷¡£
-- ÊµÏÖ: Ñ­»·ÄÚ RETURN ·ÖÖ§Ö®ºó¼Ó if (IsDialogMessageW(hwnd_, &msg)) continue; (ÖÃÓÚ TranslateMessage Ö®Ç°, ±£Ö¤ Tab ²»½øÍ¨ÓÃÂ·¾¶); CreateControls Ä©Î²¼Ó SetFocus(host_)¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_dialog_supports_tab_navigation_and_initial_focus): ¶ÏÑÔÍêÕûÓï¾ä 'if (IsDialogMessageW(hwnd_, &msg)) {', Î»ÖÃ < TranslateMessage, ÇÒ SetFocus(host_) Îª¶ÀÁ¢Óï¾äĞĞ(CRLF ¾«È·Æ¥Åä)¡£ºìÖ¤ 3 ¶ÏÑÔÊ§°Ü¡£
-- ±äÒì: Ê×°æ if(false && ...) + ĞĞÎ²×¢ÊÍ -> ÊØÎÀÈÔÂÌ(×Ö·û´®ÊØÎÀÖ»ËÑµ÷ÓÃÎÄ±¾); ÊÕ½ôÎªÍêÕûÓï¾ä+ĞĞ¾«È·Æ¥Åäºó, Í¬Ò»±äÒìºì 2/3 -> »Ö¸´ -> clean-first Ë«Åä 61/391 0e0w -> ÔÙ´Î±äÒì¸´Ñéºì 2 -> »Ö¸´¡£
-- È«Á¿: È«Á¿ÖØ½¨ 0e0w; ctest 116/116 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµ Tab Ë³ĞòÓë¼üÅÌ¿É´ïĞÔĞèÕæ»ú½»»¥ÑéÖ¤(×Ô¶¯»¯½öÄÜÖ¤Ã÷µ÷ÓÃ´æÔÚ), ÒÑ±ê×¢¡£
-- Éó¼ÆÈ±ÏİÇåµ¥: #1 #2 #3 #4 #5 #6a #6b #7a #7b #7c #9(ÖÇÄÜ¿¨) #10(¶¯Ì¬³ß´ç) #11(Tab) È«²¿Íê³É¡£
+## ï¿½ï¿½881: ï¿½Ô»ï¿½ï¿½ï¿½ï¿½ï¿½ Tab ï¿½ï¿½ï¿½ï¿½ + ï¿½Ş³ï¿½Ê¼ï¿½ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, ï¿½ï¿½ï¿½#4)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: RunModal ï¿½ï¿½ PeekMessage Ñ­ï¿½ï¿½Ö» TranslateMessage/DispatchMessage, ï¿½Ó²ï¿½ï¿½ï¿½ï¿½ï¿½ IsDialogMessageW -> È«ï¿½ï¿½ WS_TABSTOP ï¿½Ø¼ï¿½ï¿½ï¿½ï¿½Ì²ï¿½ï¿½É´ï¿½(Tab/Shift+Tab ï¿½ï¿½Ğ§); CreateControls Ä©Î²Ò²ï¿½ï¿½ï¿½è½¹ï¿½ï¿½ -> ï¿½ò¿ªºï¿½ï¿½×´Î°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- Êµï¿½ï¿½: Ñ­ï¿½ï¿½ï¿½ï¿½ RETURN ï¿½ï¿½Ö§Ö®ï¿½ï¿½ï¿½ if (IsDialogMessageW(hwnd_, &msg)) continue; (ï¿½ï¿½ï¿½ï¿½ TranslateMessage Ö®Ç°, ï¿½ï¿½Ö¤ Tab ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½Â·ï¿½ï¿½); CreateControls Ä©Î²ï¿½ï¿½ SetFocus(host_)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_dialog_supports_tab_navigation_and_initial_focus): ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 'if (IsDialogMessageW(hwnd_, &msg)) {', Î»ï¿½ï¿½ < TranslateMessage, ï¿½ï¿½ SetFocus(host_) Îªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(CRLF ï¿½ï¿½È·Æ¥ï¿½ï¿½)ï¿½ï¿½ï¿½ï¿½Ö¤ 3 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½×°ï¿½ if(false && ...) + ï¿½ï¿½Î²×¢ï¿½ï¿½ -> ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½Ö·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö»ï¿½Ñµï¿½ï¿½ï¿½ï¿½Ä±ï¿½); ï¿½Õ½ï¿½Îªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½+ï¿½Ğ¾ï¿½È·Æ¥ï¿½ï¿½ï¿½, Í¬Ò»ï¿½ï¿½ï¿½ï¿½ï¿½ 2/3 -> ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 61/391 0e0w -> ï¿½Ù´Î±ï¿½ï¿½ì¸´ï¿½ï¿½ï¿½ 2 -> ï¿½Ö¸ï¿½ï¿½ï¿½
+- È«ï¿½ï¿½: È«ï¿½ï¿½ï¿½Ø½ï¿½ 0e0w; ctest 116/116 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµ Tab Ë³ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ì¿É´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤(ï¿½Ô¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½ï¿½Ã´ï¿½ï¿½ï¿½), ï¿½Ñ±ï¿½×¢ï¿½ï¿½
+- ï¿½ï¿½ï¿½È±ï¿½ï¿½ï¿½åµ¥: #1 #2 #3 #4 #5 #6a #6b #7a #7b #7c #9(ï¿½ï¿½ï¿½Ü¿ï¿½) #10(ï¿½ï¿½Ì¬ï¿½ß´ï¿½) #11(Tab) È«ï¿½ï¿½ï¿½ï¿½É¡ï¿½
 
-## Åú882: ¼ôÌù°åĞ´Ê§°ÜÎŞÏŞÖØÊÔ + view »ù×¼¼Ùºì(ĞŞ¸´)(Íê³É)
-- È±ÏİA: ¼ôÌù°åÏÂÔØ»Øµ÷ 4 ÌõÊ§°ÜÂ·¾¶ÖĞ, '´ò¿ª±¾µØÎÄ¼şÊ§°Ü' Óë 'Ğ´ÈëÊ§°Ü' Á½ÌõÎ´ push_back µ½ downloaded_files -> Ä¿Â¼²»¿ÉĞ´(´ÅÅÌÂú/È¨ÏŞ)Ê±Ã¿Ö¡ÖØÊÔ²¢Ë¢ printf ·ç±©¡£
-- È±ÏİB: view_scale_benchmark_budget µÄ real 1.49x ÓÃÀıÔ¤Ëã 9.0ms, Êµ²â»ùÏß 6.8-7.5ms(ÓàÁ¿½ö 20%), ¸ß¸ºÔØÏÂ 11.05ms ¼Ùºì(È«Á¿Ê×ÅÜ view Ê§°Ü¼´´ËÒò)¡£
-- ÊµÏÖA: Á½´¦Ê§°Ü·ÖÖ§¸÷²¹ downloaded_files.push_back(name)¡£
-- ÊµÏÖB: 1) ÖØÊÔÓÉ 1 ´Î¸ÄÎª×î¶à 2 ´ÎÈ¡È«¾Ö×îĞ¡Öµ(µ¥´ÎÖØÊÔ¿ÉÄÜÂäÔÚÍ¬Ò»ÕùÓÃ´°¿Ú); 2) Ô¤Ëã 9.0 -> 12.0(ÈÔµÍÓÚÍ¨ÓÃÂ·¾¶ 16.1-17.6ms, ±£³ÖÅĞ±ğÁ¦)¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_clipboard_write_failures_are_recorded_once, 4 ¸öÊ§°Ü±ê¼Ç¸÷×ÔÇ°ÖÃ 200 ×Ö·û´°¿ÚÄÚ±ØĞëÓĞ push_back)¡£ºìÖ¤ 2 ¶ÏÑÔÊ§°Ü¡£
-- ±äÒìA: É¾³ı open Ê§°Ü´¦ push_back -> ºì 1 -> »Ö¸´¡£
-- ±äÒìB(ÅĞ±ğÁ¦): ScaleSurface ¼Ó 10 ´ÎÈßÓà -> ¶àÓÃÀıºì -> »Ö¸´ 0e0w 72/7607 ÂÌ¡£
-- ¸ºÔØ¸´Ñé: 16 ×÷Òµ¸ºÔØÏÂÔ­ 9.0 Ô¤ËãÔøºì(11.05ms), ĞÂ 12.0 Ô¤ËãÊµ²â 9.51ms Í¨¹ı¡£
-- È«Á¿: ¹¹½¨ 0e0w; ctest 116/116 100% passed¡£
-- Î´ÑéÖ¤: 'FAILS:1' ÔøÎó¼Æ(PowerShell Select-String ´óĞ¡Ğ´²»Ãô¸ĞÃüÖĞ '0 failing'), ÒÑ¸´ºËÎª 72/7607 È«ÂÌ¡£
+## ï¿½ï¿½882: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ´Ê§ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + view ï¿½ï¿½×¼ï¿½Ùºï¿½(ï¿½Ş¸ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½A: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø»Øµï¿½ 4 ï¿½ï¿½Ê§ï¿½ï¿½Â·ï¿½ï¿½ï¿½ï¿½, 'ï¿½ò¿ª±ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½Ê§ï¿½ï¿½' ï¿½ï¿½ 'Ğ´ï¿½ï¿½Ê§ï¿½ï¿½' ï¿½ï¿½ï¿½ï¿½Î´ push_back ï¿½ï¿½ downloaded_files -> Ä¿Â¼ï¿½ï¿½ï¿½ï¿½Ğ´(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½/È¨ï¿½ï¿½)Ê±Ã¿Ö¡ï¿½ï¿½ï¿½Ô²ï¿½Ë¢ printf ï¿½ç±©ï¿½ï¿½
+- È±ï¿½ï¿½B: view_scale_benchmark_budget ï¿½ï¿½ real 1.49x ï¿½ï¿½ï¿½ï¿½Ô¤ï¿½ï¿½ 9.0ms, Êµï¿½ï¿½ï¿½ï¿½ï¿½ 6.8-7.5ms(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 20%), ï¿½ß¸ï¿½ï¿½ï¿½ï¿½ï¿½ 11.05ms ï¿½Ùºï¿½(È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ view Ê§ï¿½Ü¼ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- Êµï¿½ï¿½A: ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü·ï¿½Ö§ï¿½ï¿½ï¿½ï¿½ downloaded_files.push_back(name)ï¿½ï¿½
+- Êµï¿½ï¿½B: 1) ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 1 ï¿½Î¸ï¿½Îªï¿½ï¿½ï¿½ 2 ï¿½ï¿½È¡È«ï¿½ï¿½ï¿½ï¿½Ğ¡Öµ(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô¿ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Í¬Ò»ï¿½ï¿½ï¿½Ã´ï¿½ï¿½ï¿½); 2) Ô¤ï¿½ï¿½ 9.0 -> 12.0(ï¿½Ôµï¿½ï¿½ï¿½Í¨ï¿½ï¿½Â·ï¿½ï¿½ 16.1-17.6ms, ï¿½ï¿½ï¿½ï¿½ï¿½Ğ±ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_clipboard_write_failures_are_recorded_once, 4 ï¿½ï¿½Ê§ï¿½Ü±ï¿½Ç¸ï¿½ï¿½ï¿½Ç°ï¿½ï¿½ 200 ï¿½Ö·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú±ï¿½ï¿½ï¿½ï¿½ï¿½ push_back)ï¿½ï¿½ï¿½ï¿½Ö¤ 2 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½A: É¾ï¿½ï¿½ open Ê§ï¿½Ü´ï¿½ push_back -> ï¿½ï¿½ 1 -> ï¿½Ö¸ï¿½ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½B(ï¿½Ğ±ï¿½ï¿½ï¿½): ScaleSurface ï¿½ï¿½ 10 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> ï¿½Ö¸ï¿½ 0e0w 72/7607 ï¿½Ì¡ï¿½
+- ï¿½ï¿½ï¿½Ø¸ï¿½ï¿½ï¿½: 16 ï¿½ï¿½Òµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô­ 9.0 Ô¤ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(11.05ms), ï¿½ï¿½ 12.0 Ô¤ï¿½ï¿½Êµï¿½ï¿½ 9.51ms Í¨ï¿½ï¿½ï¿½ï¿½
+- È«ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ 0e0w; ctest 116/116 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: 'FAILS:1' ï¿½ï¿½ï¿½ï¿½ï¿½(PowerShell Select-String ï¿½ï¿½Ğ¡Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ '0 failing'), ï¿½Ñ¸ï¿½ï¿½ï¿½Îª 72/7607 È«ï¿½Ì¡ï¿½
 
-## Åú883: autoreconnect ½ûÓÃÊ±¾²Ä¬ÍË´°(ĞŞ¸´, #13)(Íê³É)
-- È±Ïİ: .rdp Éè 'autoreconnection enabled:i:0' Ê±»á»°¶Ï¿ª×ß if Ö®ÍâµÄ break, ¼È²»¸üĞÂ±êÌâÒ²²»µ¯ÌáÊ¾ -> ´°¿ÚÖ±½ÓÏûÊ§, Íâ¹ÛµÈÍ¬±ÀÀ£¡£ÆäËûÈıÌõ¶Ï¿ª³ö¿Ú(ÖØÁ¬ºÄ¾¡/´«ÊäÖØ½¨Ê§°Ü/ÖØÁ¬Ê§°Ü)¾ùÓĞ±êÌâ+MessageBox¡£
-- ÊµÏÖ: ¸Ã break Ç°²¹ captions Ñ­»·Éè kDisconnected ±êÌâ + MessageBoxW('RTSC: connection lost'), Ô­ÒòÈ¡ last_reconnect_error ·Ç¿ÕÔòÓÃÖ®·ñÔò error¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_session_end_always_reports_to_the_operator), ÒÔ downloaded_files.clear()+continue ÎªÆğµã¡¢cliprdr.Poll ÎªÖÕµã½ç¶¨½ûÓÃ·ÖÖ§, ¶ÏÑÔº¬ kDisconnected Óë MessageBoxW¡£
-- ºìÖ¤: 2 ¶ÏÑÔÊ§°Ü(617/618); ±äÒì(±êÊ¶·û¸Äºó×º kConnectingMUT/MessageBoxWMUT)ºì 1(619) -> »Ö¸´ -> clean-first Ë«Åä 63/404 0e0w¡£
-- È«Á¿: ¹¹½¨ 0e0w; ctest 116/116 100% passed¡£
-- ÊÂ¹Ê¼ÇÂ¼: ±äÒì³¢ÊÔÓÃ'°´Ë÷ÒıÉ¾³ıÇø¼ä'ÆÆ»µÔ´Âë½á¹¹(¶à³ö '}' ÇÒ cliprdr.Poll Óë×¢ÊÍÕ³Á¬), ÒÑ´Ó±¸·İ»Ö¸´²¢¸ÄÓÃ±êÊ¶·ûºó×º·¨(²»É¾ĞĞ), ±ÜÃâÔÙ´Î½á¹¹ÆÆ»µ¡£
+## ï¿½ï¿½883: autoreconnect ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½Ä¬ï¿½Ë´ï¿½(ï¿½Ş¸ï¿½, #13)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: .rdp ï¿½ï¿½ 'autoreconnection enabled:i:0' Ê±ï¿½á»°ï¿½Ï¿ï¿½ï¿½ï¿½ if Ö®ï¿½ï¿½ï¿½ break, ï¿½È²ï¿½ï¿½ï¿½ï¿½Â±ï¿½ï¿½ï¿½Ò²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ -> ï¿½ï¿½ï¿½ï¿½Ö±ï¿½ï¿½ï¿½ï¿½Ê§, ï¿½ï¿½Ûµï¿½Í¬ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ï¿ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½Ä¾ï¿½/ï¿½ï¿½ï¿½ï¿½ï¿½Ø½ï¿½Ê§ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½)ï¿½ï¿½ï¿½Ğ±ï¿½ï¿½ï¿½+MessageBoxï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ break Ç°ï¿½ï¿½ captions Ñ­ï¿½ï¿½ï¿½ï¿½ kDisconnected ï¿½ï¿½ï¿½ï¿½ + MessageBoxW('RTSC: connection lost'), Ô­ï¿½ï¿½È¡ last_reconnect_error ï¿½Ç¿ï¿½ï¿½ï¿½ï¿½ï¿½Ö®ï¿½ï¿½ï¿½ï¿½ errorï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_session_end_always_reports_to_the_operator), ï¿½ï¿½ downloaded_files.clear()+continue Îªï¿½ï¿½ã¡¢cliprdr.Poll Îªï¿½Õµï¿½ç¶¨ï¿½ï¿½ï¿½Ã·ï¿½Ö§, ï¿½ï¿½ï¿½Ôºï¿½ kDisconnected ï¿½ï¿½ MessageBoxWï¿½ï¿½
+- ï¿½ï¿½Ö¤: 2 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(617/618); ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½Ê¶ï¿½ï¿½ï¿½Äºï¿½×º kConnectingMUT/MessageBoxWMUT)ï¿½ï¿½ 1(619) -> ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 63/404 0e0wï¿½ï¿½
+- È«ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ 0e0w; ctest 116/116 100% passedï¿½ï¿½
+- ï¿½Â¹Ê¼ï¿½Â¼: ï¿½ï¿½ï¿½ì³¢ï¿½ï¿½ï¿½ï¿½'ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½É¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½'ï¿½Æ»ï¿½Ô´ï¿½ï¿½á¹¹(ï¿½ï¿½ï¿½ '}' ï¿½ï¿½ cliprdr.Poll ï¿½ï¿½×¢ï¿½ï¿½Õ³ï¿½ï¿½), ï¿½Ñ´Ó±ï¿½ï¿½İ»Ö¸ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã±ï¿½Ê¶ï¿½ï¿½ï¿½ï¿½×ºï¿½ï¿½(ï¿½ï¿½É¾ï¿½ï¿½), ï¿½ï¿½ï¿½ï¿½ï¿½Ù´Î½á¹¹ï¿½Æ»ï¿½ï¿½ï¿½
 
-## Åú884: ÊäÈëĞ´Ê§°Ü¾²Ä¬ÍË´°(ĞŞ¸´, #14, Óë#13Í¬ĞÍ)(Íê³É)
-- È±Ïİ: Ctrl+Alt+Del/Pause ·¢ËÍÊ§°ÜÖ» printf ºó¹Ø±ÕÈ«²¿´°¿Ú -> ×ÀÃæÆô¶¯Ê±´°?¿ÚÎŞ¹ÊÏûÊ§¡£
-- ÊµÏÖ: Ê§°Ü·ÖÖ§ printf ºó¡¢Close Ç°²¹ MessageBoxW('RTSC: input write failed', ¸½ cmd_error)¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_input_write_failure_reports_before_closing), ¶ÏÑÔ printf Óë break Ö®¼äº¬ 'MessageBoxW(' ÍêÕûµ÷ÓÃ¡£
-- ºìÖ¤ 1 Ê§°Ü(644)¡£
-- ±äÒì½ÌÑµ(Á½´Î¼ÙÂÌ): (a) ¸Ä±êÌâÎÄ±¾ -> ÈÔÂÌ(Î´´¥¼°ÅĞ¶¨); (b) MessageBoxW ¸Ä³É MessageBoxWMUT -> ÈÔÂÌ, ÒòÎªÊØÎÀÓÃ×Ó´® 'MessageBoxW'¡£ÊÕ½ôÎª 'MessageBoxW(' ºó¸Ã±äÒìºì; Í¬ĞÍÊÕ½ôÅú883 ÊØÎÀ(620 ĞĞ)¡£
-- ÑéÖ¤: »Ö¸´ -> clean-first Ë«Åä 64/407 0e0w -> È«Á¿ 116/116 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµ·¢ËÍÊ§°Ü³¡¾°(Ğè¶ÏÁ´»á»°)Î´×öÔËĞĞÊ±ÑéÖ¤¡£
+## ï¿½ï¿½884: ï¿½ï¿½ï¿½ï¿½Ğ´Ê§ï¿½Ü¾ï¿½Ä¬ï¿½Ë´ï¿½(ï¿½Ş¸ï¿½, #14, ï¿½ï¿½#13Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: Ctrl+Alt+Del/Pause ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½Ö» printf ï¿½ï¿½Ø±ï¿½È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½?ï¿½ï¿½ï¿½Ş¹ï¿½ï¿½ï¿½Ê§ï¿½ï¿½
+- Êµï¿½ï¿½: Ê§ï¿½Ü·ï¿½Ö§ printf ï¿½ï¿½Close Ç°ï¿½ï¿½ MessageBoxW('RTSC: input write failed', ï¿½ï¿½ cmd_error)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_input_write_failure_reports_before_closing), ï¿½ï¿½ï¿½ï¿½ printf ï¿½ï¿½ break Ö®ï¿½äº¬ 'MessageBoxW(' ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã¡ï¿½
+- ï¿½ï¿½Ö¤ 1 Ê§ï¿½ï¿½(644)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½Ñµ(ï¿½ï¿½ï¿½Î¼ï¿½ï¿½ï¿½): (a) ï¿½Ä±ï¿½ï¿½ï¿½ï¿½Ä±ï¿½ -> ï¿½ï¿½ï¿½ï¿½(Î´ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¶ï¿½); (b) MessageBoxW ï¿½Ä³ï¿½ MessageBoxWMUT -> ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½Îªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ó´ï¿½ 'MessageBoxW'ï¿½ï¿½ï¿½Õ½ï¿½Îª 'MessageBoxW(' ï¿½ï¿½Ã±ï¿½ï¿½ï¿½ï¿½; Í¬ï¿½ï¿½ï¿½Õ½ï¿½ï¿½ï¿½883 ï¿½ï¿½ï¿½ï¿½(620 ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 64/407 0e0w -> È«ï¿½ï¿½ 116/116 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü³ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½á»°)Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½Ö¤ï¿½ï¿½
 
-## Åú885: ÊäÈë¶ÓÁĞÊ§°Üºó¶ªÆúÊ£ÓàÊÂ¼ş(ĞŞ¸´, #15, Êı¾İ¶ªÊ§)(Íê³É)
-- È±Ïİ: pending_input ½Ú×à·¢ËÍÑ­»·ÄÚ SendInput Ê§°ÜÊ±Ö» break; Ñ­»·ºó erase(..., n) ÈÔ°´¼Æ»®ÅúÁ¿É¾³ı -> Ê§°ÜµãÖ®ºóµÄ n-i ÌõÊäÈë±»¾²Ä¬¶ªÆú, ÇÒÎŞ´íÎóÊä³ö¡£
-- ÊµÏÖ: ÒıÈë size_t consumed; Ã¿³É¹¦·¢ËÍÒ»Ìõ ++consumed; Ê§°Ü·ÖÖ§²¹ printf(input_error); erase ¸ÄÓÃ consumed¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_pending_input_erase_matches_what_was_sent): Ê§°Ü·ÖÖ§Ğëº¬ input_error Óë std::printf, erase Êµ²ÎĞëº¬ consumed; ÃªµãÓÃ kCmdSendCtrlAltDel Ö®ºóµÄ input write failed(¸Ã´®ÏÖÓĞÁ½´¦)¡£
-- ºìÖ¤ 1 Ê§°Ü(667); ±äÒì consumed->n ºì 1(677) -> »Ö¸´ -> clean-first Ë«Åä 65/413 0e0w -> È«Á¿ 116/116 100% passed¡£
-- Í¬ĞÍÅÅ²é: Ö÷Ñ­»· 17 ´¦ break/return È«Ã¶¾ÙºË¶ÔÍê³É¡£
-- Î´ÑéÖ¤: ÕæÊµ¶ÏÁ´ÏÂÊäÈë¶ªÆúĞèÕæ»ú¸´ÏÖ¡£
-## Åú886: ±£´æÊ§°Ü¾²Ä¬(½ØÍ¼/Á¬½ÓÎÄ¼ş)(ĞŞ¸´, #16, Óë#13/#14Í¬ĞÍ)(Íê³É)
-- È±Ïİ: ½ØÍ¼±£´æÊ§°Ü(kCmdSaveScreenshot µÄ SaveScreenshotBmp else ·ÖÖ§)Óë .rdp ±£´æÈı´¦Ê§°Ü(cannot encode / cannot write / write failed)È«²¿Ö» printf, ×ÀÃæÆô¶¯Ê±ÓÃ»§¿´²»µ½ÈÎºÎÔ­Òò¡£
-- ÊµÏÖ: ½ØÍ¼Ê§°Ü·ÖÖ§²¹ MessageBoxW('RTSC: screenshot not saved', ¸½ shot_error); rdp Èı´¦Ê§°Ü¸÷²¹ MessageBoxW('RTSC: connection file not saved')¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_save_failures_are_reported_to_the_operator), ¶Ô 3 ¸öÊ§°Ü±ê¼Ç¸÷×Ô¼ì²éÆäºó 400 ×Ö·ûÄÚ±ØĞë³öÏÖ 'MessageBoxW('¡£
-- ºìÖ¤ 1 Ê§°Ü(703)¡£±äÒì: (a) ¸Ä±êÌâÎÄ±¾ -> ÈÔÂÌ(Î´´¥¼°ÅĞ¶¨); (b) ½ØÍ¼´¦ MessageBoxW ¼Óºó×º -> ºì 1; (c) rdp cannot write ´¦¼Ó¸Çºó×º -> ÏÈÈÔÂÌ(ÊØÎÀ´°¿ÚÏòºó¸²¸Ç½èÓÃÁËÁÚ¾Ó·ÖÖ§µÄ box), ÊÕ½ôÎª½öÏòºó 400 ×Ö·ûºóºì 1¡£
-- ÑéÖ¤: »Ö¸´ -> clean-first Ë«Åä 66/419 0e0w -> È«Á¿ 116/116 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµĞ´ÅÌÊ§°Ü(Ö»¶ÁÄ¿Â¼/´ÅÅÌÂú)ÏÂµÄµ¯´°ĞèÕæ»ú¸´ÏÖ¡£
-## Åú887: ÖÇÄÜ¿¨Ê¹ÄÜÊ§°Ü¾²Ä¬(ĞŞ¸´, #17, Óë#13/#14/#16Í¬ĞÍ)(Íê³É)
-- È±Ïİ: kCmdToggleSmartCard ÔÚ winscard.dll ²»¿ÉÓÃÊ±Ö» printf, ²Ëµ¥Ïî±£³ÖÎ´¹´Ñ¡ -> ÓÃ»§ÊÓ½ÇÊÇ"µã»÷ÎŞ·´Ó¦", ÎŞÈÎºÎÔ­ÒòÌáÊ¾¡£
-- ÊµÏÖ: ¸ÃÊ§°Ü·ÖÖ§²¹ MessageBoxW('RTSC: smart card redirection', ËµÃ÷·şÎñ²»¿ÉÓÃ)¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_smartcard_enable_failure_is_reported), ¶ÏÑÔ 'cannot enable redirection' Ö®ºó 700 ×Ö·ûÄÚ³öÏÖ 'MessageBoxW('¡£
-- ºìÖ¤ 1 Ê§°Ü(724); ±äÒì MessageBoxW ¼Óºó×º -> ºì 1(724) -> »Ö¸´ -> clean-first Ë«Åä 67/421 0e0w -> È«Á¿¹¹½¨ 0e0w -> ctest 116/116 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµÈ±ÉÙ winscard.dll »·¾³ÏÂµÄµ¯´°ĞèÕæ»ú¸´ÏÖ¡£
-## Åú888: Æô¶¯ÆÚÊ§°ÜÎŞÈË¿É¼û(ĞŞ¸´, #18, Óë#13/#14/#16/#17Í¬ĞÍ)(Íê³É)
-- È±Ïİ: Èı´¦Æô¶¯ÆÚÖÂÃü´íÎóÖ» printf ºó return 2: (1) --rdp-file ´ò²»¿ª; (2) .rdp µÄ full address ÎŞĞ§; (3) Æ¾¾İÈ±Ê§ÇÒ .rdp Éè prompt for credentials:i:0¡£×ÀÃæË«»÷Æô¶¯Ê±ÎŞ¿ØÖÆÌ¨, ³ÌĞòÖ±½ÓÏûÊ§ÇÒÎŞÈÎºÎ´°?¿Ú, ÊÇ×îÄÑÕï¶ÏµÄÊ§°ÜĞÎÌ¬¡£
-- ÊµÏÖ: Èı´¦¸÷²¹ MessageBoxW(ERROR Í¼±ê), ·Ö±ğËµÃ÷: ÎŞ·¨´ò¿ªÁ¬½ÓÎÄ¼ş(¸½Â·¾¶)/ Á¬½ÓÎÄ¼şÈ±ÉÙ¿ÉÓÃ full address / Æ¾¾İÈ±Ê§ÇÒÎÄ¼ş½ûÖ¹ÌáÊ¾¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_startup_failures_are_reported_before_exit), ¶Ô 3 ¸ö±ê¼Ç¸÷¼ì²éÆäºó 700 ×Ö·ûÄÚµÄ MessageBoxW(¡£
-- ºìÖ¤ 3 ¶ÏÑÔÊ§°Ü(749x3)¡£
-- ±äÒì: Èı´¦Öğ¸ö°Ñ MessageBoxW ¸Ä³É MessageBoxWMUT -> Èı´ÎÈ«²¿ºì(749)¡£»Ö¸´ºó left=0¡£
-- ÑéÖ¤: clean-first Ë«Åä 68/427 0e0w -> È«Á¿¹¹½¨ 0e0w -> ctest 116/116 100% passed¡£
-- ±àÒëÒ»´ÎÊ§°Ü: ×Ö·û´®×ÖÃæÁ¿¿çĞĞÎ´±ÕºÏ(C2001, 1310/1554-1556), ÒÑ°´ÕıÈ·Æ´½Ó(L"... " »»ĞĞ L"...")ĞŞÕı¡£
-- Î´ÑéÖ¤: ×ÀÃæË«»÷³¡¾°µÄÕæÊµµ¯´°ĞèÕæ»ú¸´ÏÖ¡£
-## Åú889: --save-rdp Èı´¦Ê§°Ü¾²Ä¬(ĞŞ¸´, #19, Óë#13/#14/#16/#17/#18Í¬ĞÍ)(Íê³É)
-- È±Ïİ: --save-rdp Æô¶¯ÆÚ±£´æÂ·¾¶µÄ 3 ´¦Ê§°Ü(cannot encode / cannot write / write failed)Ö» printf ºó return 2, ×ÀÃæË«»÷Ê±ÎŞÈÎºÎ·´À¡¡£
-- ÊµÏÖ: Èı´¦¸÷²¹ MessageBoxW(WARNING Í¼±ê, 'RTSC: connection file not saved', ¸½Â·¾¶»òËµÃ÷)¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_save_rdp_flag_reports_and_carries_live_settings), 3 ¸ö±ê¼Ç¸÷¼ì²éÆäºó 700 ×Ö·ûÄÚº¬ MessageBoxW(¡£
-- ºìÖ¤ 6 ¶ÏÑÔÊ§°Ü(772/773/774 + 786x3)¡£
-- ÖØÒª¸üÕı: ÎÒ×î³õ»¹ÏëÈÃÆô¶¯±£´æµãÒ²´« color_bpp/tls/smartcard, µ«±àÒë±¨ C2065 'rdpdr' Î´ÉùÃ÷ ¡ª¡ª Æô¶¯ÆÚ rdpdr ÉĞ²»´æÔÚ, ¸Ã²ÎÊı»¯²»¿ÉĞĞ, ÒÑ»ØÍË²¢°ÑÊØÎÀÊÕÕ­Îª½öĞ£Ñéµ¯´°(¸½×¢ÊÍËµÃ÷ live-value ½ÓÏßÊôÓÚ»á»°ÄÚ±£´æµã, ÒÑÓÉÅú875/876/878/879 ¸²¸Ç)¡£
-- ÏİÚå¸´ÏÖ: ¸Ã±àÒëÊ§°ÜÆÚ¼ä²âÊÔ¶ş½øÖÆÈÔÏÔÊ¾ 69/438 È«ÂÌ ¡ª¡ª ÔÙ´ÎÑéÖ¤"²âÊÔÍ¨¹ı¡ÙÖ÷³ÌĞò±àÒëÍ¨¹ı"(Åú888 ÒÑ¼Ç)¡£
-- ±äÒì: Èı´¦Öğ¸ö MessageBoxW -> MessageBoxWMUT, Èı´ÎÈ«²¿ºì(781)¡£»Ö¸´ºó left=0¡£
-- ÑéÖ¤: clean-first Ë«Åä 69/434 0e0w -> È«Á¿¹¹½¨ 0e0w -> ctest 116/116 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµĞ´ÅÌÊ§°ÜµÄµ¯´°ĞèÕæ»ú¸´ÏÖ¡£
-## Åú890: ¶àÏÔÊ¾Æ÷Ëõ·ÅÏÂÆäÓà´°¿Ú±êÌâ¹ıÆÚ(ĞŞ¸´, #21)(Íê³É)
-- Îó±¨³ÎÇå: ÎÒ×î³õÅĞ¶¨²Ëµ¥Ëõ·ÅÔ¤ÉèÓëÖÇÄÜËõ·Å"Áã´¦Àí"(kCmdZoomPresetFirst/kCmdToggleSmartSizing/kCmdFit ÔÚ main.cpp ÁãÃüÖĞ), È¡Ö¤ºó·ñ¾ö ¡ª¡ª ApplyZoomInput(src/client/view.cpp) µÄ kUiCommand ·ÖÖ§ÍêÕû´¦ÀíËüÃÇ, main.cpp ÊÓÍ¼¿ØÖÆ¶Î¶ÔËùÓĞ·Ç¹öÂÖÊÂ¼şµ÷ÓÃ¸Ãº¯Êı; test_view.cpp µÄ zoom_menu_command_selects_each_preset ¸²¸ÇÈ«²¿ 13 µµÇÒ 72/7607 È«ÂÌ¡£¸ÃÎó±¨Î´½øÈë´úÂë¡£
-- ÕæÈ±Ïİ: ÊÓÍ¼¿ØÖÆ consumed ·ÖÖ§Ö»¶Ô windows[0] µ÷ SetTitle, ¶ø½ôËæÆäºóµÄ²Ëµ¥¹´Ñ¡Ñ­»·±éÀúÈ«²¿´°¿Ú -> /multimon ÏÂÆäÓàÏÔÊ¾Æ÷±êÌâÍ£ÁôÔÚ¾ÉËõ·ÅÖµ, ´°¿Ú¼ä×´Ì¬²»Ò»ÖÂ¡£
-- ÊµÏÖ: ¸ÄÎª for (auto& w : windows) w->SetTitle(title)¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_zoom_updates_every_window_title), ¶ÏÑÔ¸Ã¿é²»º¬ windows[0]->SetTitle(title) ÇÒº¬ w->SetTitle(title)¡£
-- ºìÖ¤ 2 ¶ÏÑÔÊ§°Ü(800/801); ±äÒì(¸Ä»Ø windows[0]->SetTitle)ºì 2 -> »Ö¸´ left=0¡£
-- ÑéÖ¤: clean-first Ë«Åä 70/437 0e0w -> È«Á¿¹¹½¨ 0e0w -> ctest 116/116 100% passed¡£
-- Î´ÑéÖ¤: /multimon Õæ»ú¶àÏÔÊ¾Æ÷ÏÂµÄ±êÌâÍ¬²½ĞèÕæ»ú¸´ÏÖ¡£
-## Åú891: Á¬½ÓÖĞ±êÌâÖ»ÉèÊ×´°¿Ú(ĞŞ¸´, #22, #21Í¬ĞÍ)(Íê³É)
-- È±Ïİ: »á»°¿ªÊ¼Ç°µÄ kConnecting ±êÌâÖ»¶Ô windows[0] ÉèÖÃ, /multimon ÏÂÆäÓàÏÔÊ¾Æ÷´°¿Ú±£³ÖÄ¬ÈÏ±êÌâ, Ö±µ½äÖÈ¾Ñ­»·²Å±»¸²¸Ç; ÇÒ½ôÁÚ×¢ÊÍÇ¿µ÷"¶à»á»°¿ÉÇø·Ö"¡£
-- ÊµÏÖ: ¸ÄÎª for (auto& w : windows) w->SetTitle(WindowTitleText(host, port, zs, kConnecting))¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_connecting_title_reaches_every_window), ÒÔ 'WindowConnectionState::kConnecting));' ÎªÃªµã¼ì²éÆäÇ° 400 ×Ö·û: ²»µÃº¬ windows[0]->SetTitle(, ±ØĞëº¬ w->SetTitle(¡£
-- ºìÖ¤ 2 ¶ÏÑÔÊ§°Ü(820/821); ±äÒì¸Ä»Ø windows[0]->SetTitle ºì 2 -> »Ö¸´ left=0¡£
-- ÑéÖ¤: clean-first Ë«Åä 71/440 0e0w -> È«Á¿¹¹½¨ 0e0w -> ctest 116/116 100% passed¡£
-- Í¬ĞÍÅÅ²é: main.cpp ¹² 35 ´¦ windows[0] ÒıÓÃ, ÖğÌõºË¶Ô·ÖÀàÍê³É ¡ª¡ª äÖÈ¾/±íÃæ/¿ìÕÕ/DPI Ëõ·ÅÊôµ¥±íÃæÉè¼ÆÖĞ±ØÒª(äÖÈ¾Ä¿±êÊÇ windows[0] µÄ surface), ±êÌâÓë²Ëµ¥Àà²ÅĞè±éÀúÈ«²¿´°¿Ú; ±¾ÅúÒÑ¸²¸ÇËùÓĞ±êÌâÀà¡£
-- Î´ÑéÖ¤: /multimon Õæ»ú¶àÏÔÊ¾Æ÷ĞèÕæ»ú¸´ÏÖ¡£
-## Åú892: È«Á¿Ë«ÅäÖÃ»Ø¹é±©Â¶ Debug ±ÀÀ£(ĞŞ¸´, #23, use-after-free)(Íê³É)
-- ·¢ÏÖ: Ê×´ÎÖ´ĞĞ ctest -C Debug È«Á¿, rdpei_client Ê§°Ü(unhandled-seh, 0xC0000005)¡£Õ»: ~RdpeiClient -> StopCapture -> device_->ok() -> device_->Close()¡£
-- ¸ùÒò: tests/test_rdpei_client.cpp µÄ Harness ³ÉÔ±ÉùÃ÷Ë³ĞòÎª sent/transport/client/device/sink¡£C++ °´ÉùÃ÷ÄæĞòÎö¹¹ -> device(unique_ptr) ÏÈÊÍ·Å, Ëæºó ~RdpeiClient µ÷ StopCapture() ½âÒıÓÃĞü´¹ÂãÖ¸Õë device_¡£Release ÒòÄÚ´æÒ³Î´»ØÊÕ¶ø½ÄĞÒ²»±À, Ö»ÓĞ Debug ±©Â¶¡£
-- ÊµÏÖ: µ÷ÕûÉùÃ÷Ë³ĞòÎª sent/transport/device/sink/client, Ê¹ client ×îºóÎö¹¹; ×¢ÊÍËµÃ÷¸ÃË³ĞòÊÇÕıÈ·ĞÔÔ¼Êø¶ø·Ç·ç¸ñ¡£
-- ºìÖ¤: ĞŞ¸´Ç° Debug ÔËĞĞ EXIT=3 + crash dump(rtsc_rdpei_client_tests-20261129-075752)¡£ĞŞ¸´ºó 12 tests/95 checks EXIT=0¡£
-- ±äÒì: °ÑË³Ğòµ÷»Ø client ÔÚ device Ö®Ç° -> Debug ÔÙ´Î unhandled-seh(EXIT=3); »Ö¸´ºó EXIT=0¡£
-- ÑéÖ¤: Debug ctest 116/116 100% passed; Release ctest 116/116 100% passed; Á½ÅäÖÃ¹¹½¨ 0e0w¡£
-- ½ÌÑµ: ½èÓÃÂãÖ¸ÕëµÄ¶ÔÏó±ØĞëÔÚËùÓĞÈ¨³ÖÓĞÕßÖ®ºóÉùÃ÷; Release Í¨¹ı²»ÄÜÖ¤Ã÷ÎŞ UB¡£
-## Åú893: ÂãÖ¸Õë½èÓÃ/Îö¹¹Ë³Ğò C9 Í¬ĞÍÅÅ²é(ÅÅ²éÍê³É, ÎŞĞÂÈ±Ïİ)(ÅÅ²é½áÂÛ)
-- ·¶Î§: include ÏÂ 27 ´¦ÂãÖ¸Õë½èÓÃ³ÉÔ± + 5 ¸ö channel ¿Í»§¶ËÎö¹¹º¯Êı + main.cpp »á»°¶ÔÏóÉùÃ÷Ë³Ğò + Client ÄÚ²¿³ÉÔ±Ë³Ğò¡£
-- ²úÆ·²àºË¶Ô(È«²¿ÕıÈ·, ÎŞĞè¸Ä¶¯):
-  * main.cpp: transport(1825) ÔçÓÚ client(1898); local_clipboard(2066) ÔçÓÚ cliprdr(2078); serial/printer_backend(2168/2199) ÔçÓÚ rdpdr(2231); drdynvc(2494) ÔçÓÚ disp/rdpgfx/rdpusb(2495/2496/2682)¡£ÄæĞòÎö¹¹ÏÂ½èÓÃÕßÏÈÓÚËùÓĞÕßÏú»Ù¡£
-  * client.h: audio_input_transport_(413) ÔçÓÚ audio_input_(414)¡£
-  * Client ÎŞÏÔÊ½Îö¹¹, ²»»áÔÚÎö¹¹ÆÚ·ÃÎÊ transport¡£
-  * CliprdrClient/RdpsndClient µÄÎö¹¹ÊÇ default, ²»·ÃÎÊ½èÓÃÖ¸Õë; RdpeiClient/RdpUsbClient/RdpdrClient Ö»ÔÚÎö¹¹ÖĞ×ö RemoveListener / ¹Ø±Õ×ÔÉí×ÊÔ´, ÓÉ main.cpp µÄÉùÃ÷Ë³Ğò±£Ö¤°²È«¡£
-- ½áÂÛ: ¸ÃÈ±Ïİ½ö´æÔÚÓÚ tests/test_rdpei_client.cpp µÄ Harness(ÒÑĞŞ, Åú892), ²úÆ·´úÂëÎŞÍ¬ĞÍÎÊÌâ¡£
-- Î´ÑéÖ¤: Î´×öÔËĞĞÊ± UAF ¼ì²â(ÎŞ ASan/PageHeap »·¾³), ÒÔÉÏÎªÉùÃ÷Ë³ĞòµÄ¾²Ì¬ÂÛÖ¤¡£
-## Åú894: CLI ×ÀÃæ³ß´ç·¶Î§ÓëĞ­Òé²»Ò»ÖÂ(ĞŞ¸´, #24)(Íê³É)
-- È±Ïİ: ParseDimensionArg ½ÓÊÜ 1..65535, ¶ø¸ÃÖµ×îÖÕÒªÂú×ã DISPLAYCONTROL ¼àÊÓÆ÷·¶Î§ 200..8192 ([MS-RDPEDISP] 2.2.2.2.1, include/rtsc/proto/display_control.h:50 "200..8192")¡£--width 100 --disp ¿ÉÆô¶¯, Ëæºó MakePrimaryMonitorFromViewport ¾²Ä¬Ê§°Ü¡£
-- ÊµÏÖ: ParseDimensionArg ¸ÄÎª 200..8192, ÒıÈë kMinDesktopDimension=200 / kMaxDesktopDimension=8192, Èı´¦´íÎóÎÄ°¸Í¬²½¡£
-- ÊØÎÀ: test_cli_args.cpp +1(cli_parse_dimension_enforces_the_protocol_desktop_range): ½ÓÊÜ 200/1024/8192, ¾Ü¾ø 199/8193/100; ²¢¶ÏÑÔ ParseOptionalDim ÈÔ½ÓÊÜ 0/1(Ëü·şÎñÓÚ --multimon µÈ¿ª¹Ø, ²»Ó¦Ì×ÓÃ³ß´ç·¶Î§)¡£
-- ¼ÈÓĞ²âÊÔÍ¬²½: cli_parse_dimension_requires_a_positive_decimal µÄ "65535" ¶ÏÑÔ¸ÄÎª "8192"(·¶Î§ÊÕ½ôºóµÄÕıÈ·ÆÚÍû)¡£
-- ºìÖ¤ 3 ¶ÏÑÔÊ§°Ü(107/108/109); ±äÒì(value < kMinDesktopDimension - 100)ºì 2(107/109) -> »Ö¸´ left=0¡£
-- ÑéÖ¤: clean-first Ë«Åä 7/62 0e0w -> È«Á¿¹¹½¨ 0e0w -> Release 116/116 + Debug 116/116 Ë«ÅäÖÃ 100% passed¡£
-- Æ«²î¼ÇÂ¼: ±äÒì³¢ÊÔÁ½´Î´¥·¢ C2220(³£Á¿±»ÆúÓÃ/Î´ÉùÃ÷), µÚÈı´ÎÓÖÒò Replace È«¾ÖÆ¥ÅäÎóÉË ParseOptionalDim µÄ else ·ÖÖ§¶øÆÆ»µÎÄ¼ş; ÒÑ´ÓÅú´ÎÆğÊ¼±¸·İÖØ½¨²¢ÖØĞÂÓ¦ÓÃĞŞ¸´, ×îÖÕ±äÒì¸ÄÎª±£³Ö³£Á¿ÒıÓÃµÄ (kMinDesktopDimension - 100) ²ÅµÃµ½ÓĞĞ§ºìÖ¤¡£
-- Î´ÑéÖ¤: ÕæÊµ --width 199 --disp µÄ¶Ëµ½¶Ë¾Ü¾øĞèÕæ»ú(ÏÖÒÑÔÚ½âÎöÆÚ¾Ü¾ø, ²»»á½øÈë»á»°)¡£
-## Åú895: --port 0 ¾²Ä¬¸ÄÁ¬ 3389(ĞŞ¸´, #25)(Íê³É)
-- È±Ïİ: ParsePort ½ÓÊÜ 0..65535 ²¢±» RDP Ä¿±ê¶Ë¿ÚÓë --ui-debug-port ¹²ÓÃ¡£--port 0 / Î»ÖÃ²ÎÊı "0" Í¨¹ı½âÎöºó, ResolveEndpoint(mstsc_args.cpp) °´ "explicit_port != 0 ? explicit_port : 3389" °Ñ 0 µ±×÷"Î´¸ø¶¨", ÓÚÊÇÓÃ»§Ã÷È·ÊäÈë 0 È´Á¬µ½ 3389¡£
-- ¹Ø¼üÈ¡Ö¤: Æğ³õÎÒÅĞ¶¨"ParsePort Ó¦¾Ü¾ø 0", µ« test_cli_args.cpp:51 ¼ÈÓĞ¶ÏÑÔ ParsePort("0") ÎªÕæ, ×·²é·¢ÏÖ ui_debug_server.h:67 Ã÷È· "Port 0 asks the OS for an ephemeral port" ¡ª¡ª 0 ¶Ô --ui-debug-port ÊÇºÏ·¨ÓïÒå, ²»ÄÜÈ«¾ÖÊÕ½ô¡£
-- ÊµÏÖ: ĞÂÔö cli::ParseTargetPort(text,out) = ParsePort ºó¾Ü¾ø 0(´íÎóÎÄ°¸ "must be at least 1"); main.cpp ¼ÓÍ¬Ãû×ª·¢; ½öÎ»ÖÃ²ÎÊıÄ¿±ê¶Ë¿Ú¸ÄÓÃ ParseTargetPort(--ui-debug-port Á½´¦±£³Ö ParsePort)¡£cli_args.h ×¢ÊÍËµÃ÷Á½ÓïÒå²îÒì¡£
-- ÊØÎÀ: test_cli_args.cpp +1(cli_port_parser_distinguishes_unset_from_explicit_zero): ParsePort("0") ÈÔÕæ(ephemeral ÓïÒå±£È«), ParseTargetPort ¾Ü¾ø 0/65536/abc¡¢½ÓÊÜ 1/3389/65535¡£
-- ºìÖ¤: ±àÒëÆÚ C3861 ParseTargetPort Î´ÉùÃ÷(3 ´¦ÒıÓÃ)¡£
-- ±äÒì: ParseTargetPort ÄÚ if (value == 0) ¸Ä if (value == 0 && false) -> ºì 1(130) -> »Ö¸´ left=0¡£
-- ÑéÖ¤: Ö÷±àÒë MAIN_EXIT=0; clean-first Ë«Åä 8/69 0e0w; È«Á¿¹¹½¨ 0e0w; Release 116/116 + Debug 116/116 Ë«ÅäÖÃ 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµ --port 0 µÄ¶Ëµ½¶Ë¾Ü¾ø(ÏÖÒÑÔÚ½âÎöÆÚ¾Ü¾ø, ²»½øÈë»á»°)¡£
-## Åú896: .rdp session bpp Â© 4bpp(ĞŞ¸´, #26)(Íê³É)
-- È±Ïİ: src/config/rdp_file.cpp µÄ "session bpp" ½âÎöÖ»½ÓÊÜ 8/15/16/24/32, Â© 4¡£¶øĞ­Òé²à ApplyClientColorDepth Ö§³Ö 4(HIGH_COLOR_4BPP, connect_machine.cpp:617)¡¢CLI µÄ --bpp Ò²½ÓÊÜ 4 -> ÃüÁîĞĞ¿ÉÓÃµ« .rdp Ğ´ session bpp:i:4 ±»¾²Ä¬ºöÂÔ»ØÍËÄ¬ÈÏ¡£
-- ÊµÏÖ: ½âÎöÖµÓò¼Ó 4¡£
-- ÊØÎÀ: test_rdp_file.cpp ÔÚ rdp_file_round_trips_session_bpp ÄÚ¼Ó 4bpp ÓÃÀı(Ö±½Ó½âÎö + Ğ´ÅÌÍù·µ), ²¢°Ñ"È«²¿Éî¶È"Ñ­»·¸ÄÎª {4,8,15,16,24,32}¡£
-- ºìÖ¤ 3 ¶ÏÑÔÊ§°Ü(588/592/600); ±äÒì(ÒÆ³ı depth == 4 ||)ºì 3 -> »Ö¸´¡£
-- ÑéÖ¤: MAIN_EXIT=0; clean-first Ë«Åä 30/214 0e0w; È«Á¿¹¹½¨ 0e0w; Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: 4bpp »á»°µÄ¶Ëµ½¶ËÏÔÊ¾ĞèÕæ»ú·şÎñÆ÷¡£
-## Åú897: ±£´æ¶ªÊ§ Experience/Á¬½ÓÀàÉèÖÃ(ĞŞ¸´, #27, ÑÏÖØ)(Íê³É)
-- È±Ïİ: Á½²ãÈ±Ê§¡£(1) BuildSessionRdpFile Ö»Ìî GUI ×Ô¼ºÇı¶¯µÄ×Ö¶Î, 15 ¸ö"½ö±»Ïû·Ñ"µÄÉèÖÃ(connection type¡¢9 ¸öĞÔÄÜ±êÖ¾¡¢keyboardhook¡¢enablecredsspsupport¡¢autoreconnection enabled¡¢remoteapplicationmode¡¢dynamic resolution¡¢prompt for credentials)±£³Ö½á¹¹Ä¬ÈÏ; (2) WriteRdpFile ¸ù±¾Ã»ÓĞ connection type Óë 9 ¸öĞÔÄÜ±êÖ¾µÄĞ´³ö·ÖÖ§(Ö»ÓĞ½âÎö)¡£½á¹û: ´ò¿ª´øÕâĞ©ÉèÖÃµÄ .rdp ÔÙ±£´æ, È«²¿¶ªÊ§, ÖØ¿ªµÃµ½²»Í¬»á»°¡£
-- ÊµÏÖ: ĞÂÔö rtsc::config::CarryConsumedSettings(from, to), ½öÔÚÔ´×Ö¶Î set Ê±¸´ÖÆ(±£³Ö mstsc µÄ"Ê¡ÂÔ=Ä¬ÈÏ"); WriteRdpFile ²¹ connection type + 9 ¸öĞÔÄÜ±êÖ¾µÄĞ´³ö(¸÷ÒÔ _set ÎªÌõ¼ş); main.cpp Á½´¦±£´æµã(BuildSessionRdpFile ºó)µ÷ÓÃ CarryConsumedSettings(have_rdp_file Ê±), ²¢°Ñ const ¸ÄÎª¿É±ä¡£
-- ÊØÎÀ: test_rdp_file.cpp +1(rdp_file_save_preserves_experience_and_connection_settings): Ô´ÎÄ¼şĞ´È« 15 Ïî -> ½âÎöĞ£Ñé -> Build+Carry+Write+Parse -> ÖğÏî¶ÏÑÔÖµ/set ±êÖ¾/PerformanceFlagsOverride Î»¡£
-- ºìÖ¤: C2039 CarryConsumedSettings ²»´æÔÚ; ÊµÏÖ API ºóÈÔÓĞ 5 ¶ÏÑÔÊ§°Ü(connection_type 0¡¢perf Î»Îª 0) -> Ö¤Ã÷ WriteRdpFile È±Ğ´³ö·ÖÖ§¡£
-- ±äÒì: CarryConsumedSettings Àï to.disable_wallpaper_set ¸Ä false -> ºì 1(729) -> »Ö¸´ left=0¡£
-- ÑéÖ¤: MAIN_EXIT=0; clean-first Ë«Åä 31/241 0e0w; È«Á¿¹¹½¨ 0e0w; Release 116/116 + Debug 116/116 Ë«ÅäÖÃ 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµ mstsc ¶ÔÕâĞ©¼üµÄÍù·µ¼æÈİĞÔÎ´×öÍâ²¿¶ÔÕÕ¡£
-## Åú898: .rdp ×Ö¶ÎÈı·½¶ÔÕÕ + äÖÈ¾ÔàÇøºË¶Ô + ¼ÇÒä²Ã¼ô(ÅÅ²éÍê³É)
-- Èı·½¶ÔÕÕ(builder ¸³Öµ / CarryConsumedSettings / WriteRdpFile Ğ´³ö): ÓÃÕıÔòÌáÈ¡Èı·İ¼¯ºÏÇó²î -> WRITER_BUT_NOT_CARRIED=0, ÎŞ²ĞÁôÈ±¿Ú¡£NEVER_CARRIED ±¨³öµÄ comports/printers/span ¾­ºËÊµÊÇ BuildSessionRdpFile µÄº¯Êı²ÎÊı(rdp_file.h:171-173), ·Ç½á¹¹Ìå×Ö¶Î, ÊôÕıÔòÎó±¨¡£
-- Ğ´Èë°²È«: WriteRdpFile ¶Ô 9 ¸ö×Ö·û´®×Ö¶ÎÍ³Ò» HasLineBreak ¼ì²é, ÈÎÒ»ÎªÕæ¼´·µ»Ø¿Õ´®(¾Ü¾øĞ´³ö), ÎŞ×¢ÈëÃæ¡£
-- ½âÎö±ß½ç: ParseRdpFile ÖğĞĞÉ¨Ãè, ´¦Àí '\n' È±Ê§(Ä©ĞĞ)Óë '\r' °şÀë, ¿ÕÖµÓë·Ç·¨Öµ×ß SetInt µÄ·¶Î§ÊØÎÀ¡£
-- äÖÈ¾ÔàÇø: view_dirty ÎªÕæÊ±ÒÔ"Ô´±íÃæÈ«³ß´ç"¹¹Ôì dirty ¾ØĞÎ(main.cpp:4244-4253), ×¢ÊÍÃ÷È·ËµÃ÷±ØĞëÓÃÔ´×ø±ê¶ø·Ç´°¿Ú×ø±ê, Ëõ·Å/¶àÏÔÊ¾Æ÷Ê×Ö¡²»»áÖ»»­Ò»½Ç¡£
-- ¼ÇÒä²Ã¼ô(W8): plan.md 224665B/1579 ĞĞ -> 3724B(129 ÕÂ½Ú²Ãµ½×î½ü 20), ÀúÊ·¹éµµ .opencode/plan-archive.md(217481B); process.md 169807B -> 19904B(²Ãµ½×î½ü 20 ÕÂ½Ú), ¹éµµ .opencode/process-archive.md(147770B); memory.md(ÏîÄ¿½á¹¹ÎÄµµ, ·ÇÁ÷Ë®)Óë discover.md(50 Ìõ)±£ÁôÔ­Ñù¡£
-- ±¾ÂÖÁã´úÂë¸Ä¶¯: Èı·½¶ÔÕÕÓëäÖÈ¾ºË¶Ô¾ùÎ´·¢ÏÖÈ±Ïİ, ½áÂÛÎª"ÎŞÈ±Ïİ", ÒÀ¾İÎªÉÏÁĞÈ¡Ö¤¡£
-- Î´ÑéÖ¤: ÎŞ(±¾ÂÖÎª¾²Ì¬Éó¼ÆÓëÎÄµµ²Ã¼ô)¡£
-## Åú899: --record-microphone Â¼Òô½á¹ûÎŞÈË¿É¼û(ĞŞ¸´, #28)(Íê³É)
-- È±Ïİ: RdpeiClient::recording_path() ÔÚ GUI ²àÁãÏû·ÑÕß(main.cpp ÃüÖĞ 0)¡£Â¼ÒôÆ÷ÔÚ MSG_SNDIN_OPEN Ê±²Å´ò¿ªÎÄ¼ş, ´ò¿ªÊ§°ÜÊ± rdpei_client.cpp:236 Ö» recording_path_.clear(), ÎŞÈÎºÎÓÃ»§¿É¼ûÌáÊ¾¡£--record-microphone ÓÃ»§¼È²»ÖªµÀÎÄ¼şÂäÔÚÄÄ, Ò²²»ÖªµÀÂ¼ÖÆÆäÊµÊ§°ÜÁË¡£
-- ÊµÏÖ: »á»°½áÊø»ã×Ü´¦(bitmap_cache Êä³öÖ®ºó)ĞÂÔö: record_microphone ÎªÕæÊ±¶Á client.audio_input()->recording_path(), ·Ç¿Õ´òÓ¡ "audio-input: microphone recording saved to %s", Îª¿Õ´òÓ¡ "...was requested but no file was written (capture never started or the file could not be opened)"¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_microphone_recording_is_reported_to_the_operator), ¶ÏÑÔ main.cpp º¬ recording_path()(ĞŞ¸´Ç°Îª 0 ÃüÖĞ)¡£
-- ÊØÎÀĞŞÕı: ³õ°æÍ¬Ê±¶ÏÑÔ audio_input() Óë¿í·ºµÄ "recording" ×Ó´® ¡ª¡ª audio_input() ±¾¾Í 3 ´¦ÃüÖĞ¡¢"recording" µ½´¦³öÏÖ, Á½Õß¶¼ÊÇ¼ÙÂÌÔ´; ÒÑÊÕ½ôÎª½ö recording_path()¡£
-- ºìÖ¤ 1 ¶ÏÑÔÊ§°Ü(839); ±äÒì input->recording_path() ¸Ä std::string() -> ºì 1(839) -> »Ö¸´(ÃüÖĞ 1 ´¦, L4947)¡£
-- ÑéÖ¤: MAIN_EXIT=0; clean-first Ë«Åä 72/441 0e0w; È«Á¿¹¹½¨ 0e0w; Release 116/116 + Debug 116/116 Ë«ÅäÖÃ 100% passed¡£
-- Î´ÑéÖ¤: ÕæÊµÂó¿Ë·ç»á»°ÏÂµÄÂ¼ÒôÎÄ¼şÄÚÈİÍêÕûĞÔÓë WAV Í·ÕıÈ·ĞÔ(ĞèÕæ»ú + Â¼ÒôÉè±¸)¡£
-## Åú900: Âó¿Ë·çÊäÈë¼ÆÊıÎŞÏû·ÑÕß(ĞŞ¸´, #29, #28Í¬ĞÍ)(Íê³É)
-- È±Ïİ: RdpeiClient ÓĞ data_incoming_count() / bytes_captured() Á½¸öÕï¶Ï¼ÆÊı(Ã¿Ö¡ÔÚ rdpei_client.cpp:311/317 µİÔö), µ«È«²ÖÁãÏû·ÑÕß¡£Âó¿Ë·çÎŞÉùÊ±ÎŞ·¨Çø·Ö"·şÎñÆ÷Î´·¢ SNDIN_DATA"Óë"±¾µØ²É¼¯Î´²ú³ö¿é"¡£
-- ÊµÏÖ: »á»°½áÊø»ã×Ü´¦(Â¼Òô½á¹ûÖ®ºó)ĞÂÔö: Ö»Òª client.audio_input() ·Ç¿Õ¾Í´òÓ¡ "<n> data blocks, <m> capture bytes"¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_microphone_input_counters_are_reported), ¶ÏÑÔ main.cpp Í¬Ê±º¬ data_incoming_count() Óë bytes_captured()(ĞŞ¸´Ç°¾ùÎª 0 ÃüÖĞ)¡£
-- ºìÖ¤ 2 ¶ÏÑÔÊ§°Ü(854/855); ±äÒì°ÑÁ½¼ÆÊıÊµ²ÎÌæ»»Îª 0u/0 -> ºì 2(854/855) -> »Ö¸´(L4962 ÃüÖĞ)¡£
-- ÑéÖ¤: MAIN_EXIT=0; clean-first Ë«Åä 73/443 0e0w; È«Á¿¹¹½¨ 0e0w; Release 116/116 + Debug 116/116¡£
-- C9 Í¬ĞÍÅÅ²é: É¨Ãè include ÏÂ 403 ¸ö getter, ÆäÖĞ 233 ¸öÔÚ src/tools ÖĞÁã»ò½ö×ÔÉíÃüÖĞ; ÖğÒ»·ÖÀàºóÈ·ÈÏ¾ø´ó¶àÊıÊô²âÊÔ×¨ÓÃ(*_for_test)¡¢·şÎñ¶Ë(rdpdr_server/rdpsnd_server µÈ)»òĞ­ÒéÄÚ²¿Õï¶Ï, ²»¹¹³ÉÓÃ»§¿É¸ĞÈ±Ïİ; ±¾ÅúÖ»ĞŞÁË¿Í»§¶Ë²àÓÃ»§¿É¸ĞµÄÂó¿Ë·ç¼ÆÊı¡£
-- Î´ÑéÖ¤: ÕæÊµÂó¿Ë·ç»á»°ÖĞ¼ÆÊı·ÇÁãĞèÕæ»ú + Â¼ÒôÉè±¸¡£
-## Åú901: ¿Í»§¶ËÁãÏû·ÑÕß getter ÉóºË(Îó±¨Ö¤Î±, Áã¸Ä¶¯)(ÅÅ²éÍê³É)
-- É¨Ãè·¶Î§: include/rtsc/client ÏÂËùÓĞ getter, Óë src/tools È«Á¿±È¶Ô, µÃµ½ 2 ¸öÁãÏû·ÑÕß: audio_input_attached() Óë slowpath_rejected_pdu_dump()¡£
-- Îó±¨Ö¤Î±: ÎÒ¾İ´ËÅĞ¶¨"ÂıÂ·¾¶»ûĞÎ PDU Õï¶ÏÍ¨Â·¿Õ×ª"²¢Ğ´ÁËÊØÎÀ gui_rejected_slowpath_pdu_is_reported(¶ÏÑÔ main.cpp º¬ SetRejectedPduSink)¡£¸ÃÊØÎÀÔÚºìÖ¤½×¶ÎÖ±½ÓÍ¨¹ı ¡ª¡ª È¡Ö¤·¢ÏÖ main.cpp:1949 ÔçÒÑ½ÓÏß: RTSC_PDU_REJECT_TRACE »·¾³±äÁ¿´æÔÚÊ± fopen Ä¿±êÎÄ¼ş²¢ client.SetRejectedPduSink(...) Ğ´ÈëÊ®Áù½øÖÆĞĞ¡£slowpath_rejected_pdu_dump() Ö»ÊÇÍ¬Ò»Êı¾İµÄÁíÒ»³ö¿Ú, Ä¬ÈÏÂ·¾¶£¨ÎŞ¸Ã»·¾³±äÁ¿£©²»²É¼¯, ÊôÉè¼Æ¶ø·ÇÈ±Ïİ¡£
-- ´¦ÖÃ: ÒÑ´Ó test_connection_dialog.cpp ÒÆ³ı¸ÃÊØÎÀ£¨¶ÏÑÔÌõ¼ş²»³ÉÁ¢¼´Îª¼ÙÂÌ, ±£Áô»áÎóµ¼£©¡£ÒÆ³ıºó Release ¹¹½¨ 0e0w, rtsc_connection_dialog_tests 73/443 ÂÌ, È«Á¿ 116/116¡£
-- ¸½´øºË¶Ô: WavRecorder µÄ RIFF/fmt/data ³ß´çÔÚÃ¿´Î Write Óë Close Ê±ÓÉ RewriteSizes »ØÌî(wav_recorder.h ×¢ÊÍ + wav_recorder.cpp:138/159/164), ÖĞ¶ÏµÄ»á»°ÈÔÁôÏÂ¿É²¥·ÅÎÄ¼ş, ÎŞÈ±Ïİ¡£
-- audio_input_attached(): ½ö setter/±êÖ¾ÓÃÍ¾, getter Î´±»µ÷ÓÃµ«×´Ì¬±¾ÉíÍ¨¹ı StartAudioInput µÄ·µ»ØÖµ¶ÔÍâ¿É¼û, ²»¹¹³ÉÓÃ»§¿É¸ĞÈ±Ïİ¡£
-- Î´ÑéÖ¤: RTSC_PDU_REJECT_TRACE Êµ¼Ê²úÉú trace ÎÄ¼şĞèÕæ»ú + ¹ÊÕÏÁ÷Á¿¡£
-## Åú902: Â¼Òô×Ö½ÚÊı²»¿É¼û(ĞŞ¸´, #31, #28/#29 Í¬ĞÍ)(Íê³É)
-- È±Ïİ: WavRecorder::data_bytes() Í³¼ÆÒÑĞ´ PCM ×Ö½ÚÊı, src/tools ÖĞÁã GUI Ïû·Ñ(main.cpp ÃüÖĞ 0)¡£Åú899 ÒÑ´òÓ¡Â¼ÒôÂ·¾¶, µ«"´ò¿ªÁËÎÄ¼şÈ´È«³Ì¾²Òô"Óë"Õı³£Â¼ÖÆ"ÔÚÊä³öÉÏÍêÈ«ÏàÍ¬ ¡ª¡ª Ö»ÓĞÂ·¾¶Ã»ÓĞÊı¾İÁ¿, ÎŞ·¨·Ö±æ¡£
-- ÊµÏÖ: Â¼Òô³É¹¦·ÖÖ§¸ÄÎª´òÓ¡ "...saved to <path> (<n> bytes of PCM)", n È¡ recorder->data_bytes()(recorder Îª¿ÕÊ± 0)¡£
-- ÊØÎÀ: test_connection_dialog.cpp +1(gui_microphone_recording_reports_its_size), ¶ÏÑÔ main.cpp º¬ recorder->data_bytes()(ĞŞ¸´Ç° 0 ÃüÖĞ)¡£
-- ºìÖ¤ 1 ¶ÏÑÔÊ§°Ü(869); ±äÒì°ÑÈ¡Êı¸Ä³É 0u -> ºì 1(869) -> »Ö¸´(L4956 ÃüÖĞ)¡£
-- ÑéÖ¤: MAIN_EXIT=0; clean-first Ë«Åä 74/444 0e0w; È«Á¿¹¹½¨ 0e0w; Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: ÕæÊµÂó¿Ë·çÏÂ×Ö½ÚÊı·ÇÁãĞèÕæ»ú + Â¼ÒôÉè±¸¡£
-## Åú903: --help Î´¼ÇÂ¼×ÀÃæ³ß´ç·¶Î§(ĞŞ¸´, #32)(Íê³É)
-- È±Ïİ: Åú894 °Ñ ParseDimensionArg ÊÕ½ôµ½ 200..8192, µ« usage/--help ÈÔÖ»Ğ´ "width/height default to the desktop size the server grants", ÓÃ»§ÊäÈë --width 100 ±»¾Ü¾øÊ±Ã»ÓĞÈÎºÎ·¶Î§ÏßË÷¡£
-- ÊµÏÖ: usage ÎÄ±¾¸ÄÎª "width/height: 200-8192, defaulting to the desktop size the server grants (1280x1024) ... Values outside 200-8192 are rejected: they cannot be expressed in a DISPLAYCONTROL monitor layout."
-- ÊØÎÀ: ÎÒ×î³õ°ÑÊØÎÀĞ´½ø tests/test_cli_args.cpp, µ«¸Ã target ¼ÈÃ»ÓĞ RTSC_SOURCE_DIR Ò²Ã»°üº¬ <fstream>, ±àÒë±¨ C2079/C2065 ¡ª¡ª ÒÑ³·Ïú¸Ã´¦, ¸Ä·Åµ½ÓĞ ReadSource µÄ test_connection_dialog.cpp(gui_usage_documents_the_desktop_range, ¶ÏÑÔ main.cpp º¬ "width/height: 200-8192")¡£
-- ºìÖ¤ 1 ¶ÏÑÔÊ§°Ü(884); ±äÒì°Ñ¸Ã´®¸Ä³É "width/height: any size" -> ºì 1(884) -> »Ö¸´(L231 ÃüÖĞ)¡£
-- ÑéÖ¤: MAIN_EXIT=0; clean-first Ë«Åä 75/445 0e0w; È«Á¿¹¹½¨ 0e0w; Release 116/116 + Debug 116/116¡£
-- ¸½´øºË¶Ô(ÎŞÈ±Ïİ): usage ÖĞÁĞ³öµÄ /admin¡¢/public¡¢/edit¡¢/migrate ¾ùÓĞ½âÎö·ÖÖ§; /password ÊÇÎ»ÖÃ²ÎÊı(args[4])¶ø·Ç¿ª¹Ø, ÎÄµµĞ´·¨ÕıÈ·¡£
-- Î´ÑéÖ¤: ÎŞ(´¿ÎÄµµÓëÔ´ÂëÎÄ±¾)¡£
-## Åú904: --help Ëõ·Å¿ì½İ¼üÖ»Ğ´ Ctrl+1..4(#33)(Íê³É)
-- È±Ïİ: usage Ğ´ "Ctrl+1..4 select 100/125/150/200%", ¶ø view.cpp:284 ×¢ÊÍÓë´úÂë (digit > 7, kDigitZoom[7]) Êµ¼ÊÖ§³Ö Ctrl+1..7 -> 100/125/150/200/300/400/500%¡£Èı¸ö¿ÉÓÃ¿ì½İ¼üÎ´ÔÚ°ïÖúÀï³öÏÖ, ÓÃ»§ÎŞ´Ó·¢ÏÖ¡£
-- ÊµÏÖ: usage ¸ÄÎª "Ctrl+1..7 select 100/125/150/200/300/400/500%, Ctrl+0 fits"(²ğÁ½ĞĞ±£³Ö 80 ÁĞÄÚ)¡£
-- ÊØÎÀ: gui_usage_documents_all_zoom_shortcuts(test_connection_dialog.cpp), Ë«¶ÏÑÔ: ¾É´® "Ctrl+1..4" ±ØĞëÏûÊ§ + ĞÂ´® "Ctrl+1..7" ±ØĞë´æÔÚ¡£
-- ºìÖ¤ 2 Ïî(898/899); ±äÒì Ctrl+1..7 -> Ctrl+1..4 ºóÈÔºì 2 Ïî; »Ö¸´ L277¡£
-- Æ«²îÓë¾ÀÕı(ÖØÒª): ÉÏÂÖÓÃ PowerShell Ë«ÒıºÅ here-string Æ´Ìæ»»´®, ·´ÒıºÅ±»µ±×ªÒå×Ö·û, ½á¹û°Ñ×ÖÃæ `n` Óë·´ÒıºÅĞ´½øÁË main.cpp(L277 ±ä³Éµ¥ĞĞÇÒ´ø `n`)¡£±¾ÂÖÓÃ -split ¼ÆÊı¶¨Î»(H=1)ºóÒÔµ¥ÒıºÅ + ÏÔÊ½ CRLF Æ´½ÓĞŞÕı, ±àÒëÁã´íÎó¡£
-- ÑéÖ¤: 76/447 Ë«Åä 0e0w; È«Á¿ Release ¹¹½¨ 0e0w; ctest Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: ÎŞ(´¿ÎÄ±¾)¡£
-## Åú905: --drives='*' °´ÎÄµµÓ¦¹²ÏíÈ«²¿È´¹²Ïí 0 ¸ö(#34)(Íê³É)
-- È±Ïİ: usage Ğ´ "share local drives (spec like 'c', 'c,d', or '*')", µ« SelectDrives(src/rdpdr/drive_enum_win32.cpp:63) Ö»Ê¶±ğ×ÖÃæÁ¿ "ALL"; "*" Âäµ½µ¥×ÖÄ¸ token ·ÖÖ§ -> ³¤¶È¼ì²éÊ§°Ü -> ·µ»Ø¿Õ¡£ÓÃ»§ÕÕÎÄµµĞ´ --drives='*' »á¾²Ä¬Ò»¸öÅÌ¶¼²»¹²Ïí(°²È«Òş»¼µÄ·´Ãæ: ¹¦ÄÜÊ§Ğ§ÇÒÎŞÈÎºÎÌáÊ¾)¡£DriveRedirectToSpec ÔçÒÑ°Ñ .rdp µÄ "*" Ó³ÉäÎª "ALL"(L117), CLI ²àÈ±Í¬Ñù¹éÒ»»¯¡£
-- ÊµÏÖ: Ìõ¼ş¸ÄÎª if (whole == "ALL" || whole == "*"), ¸½×¢ÊÍËµÃ÷Á½ÖÖÆ´Ğ´Í¬Òå¡£
-- ÊØÎÀ: drive_enum_star_matches_the_documented_spec(test_drive_enum.cpp), ¶ÏÑÔ Names(SelectDrives(candidates,"*")) == "C:,D:,E:,F:,R:,X:"¡£
-- ºìÖ¤ 1(80); ±äÒì»Ø if (whole == "ALL") ºóÈÔºì 1(80); »Ö¸´ºó Release/Debug ¾ù 11/53 0 Ê§°Ü¡£
-- Æ«²îÓë¾ÀÕı: »Ö¸´Ô´ÂëºóÏÈÓÃ¾É Release ¶ş½øÖÆÅÜ, ÏÔÊ¾ 1 Ê§°Ü ¡ª¡ª ÄÇÊÇÎ´ÖØ±àµÄ±äÒì¶ş½øÖÆ, ÖØĞÂ --build Release ºó¼´ 0 Ê§°Ü¡£½ÌÑµ: ±äÒì-»Ö¸´Ñ­»·Àï±ØĞëÃ¿´ÎÖØ±àÔÙÅĞÂÌ¡£
-- ÑéÖ¤: rtsc_gui µ¥±à 0e0w; È«Á¿ Release 0e0w; ctest Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: Õæ»ú --drives='*' Êµ¼Ê¹²Ïí½á¹û(Ğè RDP ·şÎñÆ÷ÅäºÏ)¡£
-## Åú906: --usb-spec / --no-usb Î´ÔÚ --help ³öÏÖ(#35)(Íê³É)
-- È±Ïİ: main.cpp ½âÎö --usb-spec=<spec>(L889) Óë --no-usb(L898), ÓïÒåÍêÕû(°×Ãûµ¥, ÏÔÊ½Çå¿Õ, Ë«Ïò¸²¸Ç RTSC_REDIRECT_USB Óë .rdp), µ« usage ¿éÁã´¦Ìá¼°Á½¸ö¿ª¹Ø; ÓÃ»§Ö»ÄÜ¶ÁÔ´Âë²ÅÄÜ·¢ÏÖ¹¦ÄÜ¡£
-- ÊØÎÀÇ¿¶È½ÌÑµ(±¾ÂÖÒ»´ÎÆ«²î, ÒÑ¾ÀÕı): Ê×°æÊØÎÀÓÃÈ«ÎÄ src.find, --no-usb ÃüÖĞµÄÊÇ½âÎö·ÖÖ§±¾Éí(L898), ĞŞ¸´Ç°¾Í"Í¨¹ı", ¼´¼ÙÊØÎÀ¡£¸ÄÎªÏÈ¶¨Î» "void usage(" µ½ "\n}" µÄÇĞÆ¬ÔÙ¶ÏÑÔ, ºìÖ¤²ÅÕæÕı³ÉÁ¢(2 Ïî, 929/930)¡£
-- ÊµÏÖ: ÔÚ --drives ¶Îºó²¹Á½ĞĞ: "--usb-spec=<spec> / --no-usb: share local USB devices (spec like 'ALL' or 'VID:PID,VID:PID'); --no-usb clears the request. A malformed token rejects the whole spec instead of widening it."
-- ±äÒì: ¢Ù ¸Ä --usb-spec ĞĞ -> 929 ºì; ¢Ú µ¥¶À¸Ä --no-usb ÎÄ±¾ -> 929+930 Ë«ºì¡£»Ö¸´ºó usage ¿é¸´ºË usb_spec=True no_usb=True oldform=False¡£
-- Æ«²î¶ş: ±äÒì½Å±¾ÀïÓÃ·´ÒıºÅÆ´ CRLF µ¼ÖÂµÚ¶ş´¦Ìæ»»Î´ÉúĞ§(H=1 µ«ÄÚÈİ²»Æ¥Åä), ¸ÄÎª´¿ÎÄ±¾Ãªµãºó³É¹¦¡£ÔÙ´ÎÓ¡Ö¤ memory ÀïµÄ·´ÒıºÅ½ûÇø¡£
-- ÑéÖ¤: 77/449 Ë«Åä 0e0w; È«Á¿ Release 0e0w; ctest Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: Õæ»ú --usb-spec=VID:PID Êµ¼ÊÉè±¸Æ¥Åä(Ğè USB Éè±¸Óë RDP ·şÎñÆ÷)¡£
-## Åú907: help ¶ÎÂä±»ÉÏÒ»Åú²åÈë²ğ¶Ï(#37) + --drives='*' ±£´æÊ±¶ªÊ§(#38)(Íê³É)
-- #37 È±Ïİ: Åú906 °Ñ --usb-spec ¶Î²åµ½ÁË --drives ¾ä×ÓÖĞ¼ä, °ïÖúÎÄ±¾±ä³É "--drives=<spec> ... (spec like / --usb-spec= ... / 'ALL' or 'VID:PID' ... / 'c', 'c,d', or '*'); --no-drives clears the request." ¡ª¡ª Á½¸öÑ¡ÏîµÄ¾ä×Ó»¥ÏàÇĞ¶Ï, ¶ÁÆğÀ´ÊÇÂÒÂë¡£
-- #37 ÊØÎÀ gui_usage_keeps_each_option_paragraph_contiguous: ¶ÏÑÔ "'c', 'c,d', or '*'" ±ØĞë³öÏÖÔÚ "--usb-spec=<spec>" Ö®Ç°¡£ºì 1(970); ±äÒì°ÑÁ½¶Î»»»Ø½»´íË³ĞòºóÈÔºì 1(970); »Ö¸´ºó 78/453 ÂÌ¡£
-- #38 È±Ïİ(C9 Í¬ĞÍÅÅ²é #34 µÄÏÂÓÎ): Åú905 ÈÃ SelectDrives ½ÓÊÜ "*", µ« SpecToDriveRedirect ÈÔÖ»ÈÏ "ALL"; --drives='*' »á»°±£´æÊ± drive_redirect_text Îª¿Õ, .rdp µÄ drivestoredirect ±»¾²Ä¬Çå¿Õ¡£
-- #38 ÊØÎÀ drive_enum_spec_to_redirect_round_trips_star: CHECK(SpecToDriveRedirect("*") == "*")¡£ºì 1(167); ±äÒì»Øµ¥Ìõ¼şºóÈÔºì 1; »Ö¸´ºó 12/54 Ë«ÅäÂÌ¡£
-- ÊµÏÖ: SelectDrives Óë SpecToDriveRedirect ¾ù½ÓÊÜ "ALL" || "*"¡£
-- Ö¤Î±(ÎŞÈ±Ïİ, Î´¸ÄÂë): ¢Ù if (!transport) { ÓĞ 2 ´¦µ«ÊØÎÀËø¶¨Ê×¸ö L1866, ¸Ã¿éÈ·ÓĞ MessageBoxW, ¶ÏÑÔ³ÉÁ¢; ¢Ú audio_redirect 3 ´¦¾ùÔÚ session-active ¿éÄÚ(2947/2952/2960)ÇÒ¸Ã¿éÓĞ MessageBoxW(2956), ÊØÎÀ³ÉÁ¢; ¢Û dialog_state ÃüÖĞ connect_dialog_win32.cpp:347 ´úÂëĞĞ¶ø·Ç×¢ÊÍ; ¢Ü multimon ÊäÈë×ø±ê: windows.size()>1 Ö»ÔÚ multi_window(L2868), ¸ÃÄ£Ê½×ß L4088 ·ÖÖ§ÓÃ wi + ¼àÊÓÆ÷Æ«ÒÆ, L4158 µÄ windows[0] ½öµ¥´°¿ÚÂ·¾¶(³ß´çÎ¨Ò»); ¢İ pending_input Ö»Ôö input_sends ²»Ôö input_forwarded ÊÇÉè¼Æ(CDP ×¢Èëµ¥¶À¼ÆÊı, gui_debug_host.h:54-58)¡£
-- ÊØÎÀ¼ÙÑôĞÔÉó¼Æ: ÓÃ½Å±¾±È¶Ô 223 Ìõ .find() ×Ö·û´®ÔÚ main.cpp / connect_dialog_win32.cpp µÄÃüÖĞĞĞ, ÅĞ¶¨"½öÔÚ×¢ÊÍÃüÖĞ"µÄºòÑ¡ = 1(dialog_state), ¸´ºËºóÎª´úÂëĞĞÃüÖĞ¡£½áÂÛ: ±¾ÂÖÎŞÆäËû¼ÙÊØÎÀ(Î´·¢ÏÖ ¡Ù ÒÑÖ¤Ã÷¸²¸ÇÈ«²¿, ½ö¸²¸ÇÕâÁ½¸öÎÄ¼ş)¡£
-- ÑéÖ¤: È«Á¿ Release 0e0w; ctest Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: Õæ»ú --drives='*' ±£´æºóÔÚ mstsc ÖĞ´ò¿ªµÄĞ§¹û(Ğè RDP ·şÎñÆ÷Óë mstsc)¡£
-## Åú908: ÍÏ·ÅÎÄ¼şĞ´¼ôÌù°åÊ§°ÜÍêÈ«¾²Ä¬(#39)(Íê³É)
-- È±Ïİ: window_win32.cpp µÄ WM_DROPFILES ´¦Àí(Ô­ L913-920)ÔÚ clipboard_->write() Ê§°ÜÊ±Ê²Ã´¶¼²»×ö: ²»´¥·¢ clipboard_callback_(ËùÒÔ cliprdr ²»»áÏòÔ¶¶Ë¹ã¸æÎÄ¼şÁĞ±í), ²»´òÓ¡, ²»µ¯¿ò¡£ÓÃ»§ÍÏÈëÎÄ¼şºóÔ¶¶ËºÁÎŞ·´Ó¦, ÇÒÃ»ÓĞÈÎºÎ½âÊÍ¡£write() ÓĞÖÁÉÙÈıÌõÊ§°ÜÂ·¾¶(clipboard.cpp:136 OpenClipboard ±»Õ¼ÓÃ, :141 GlobalAlloc Ê§°Ü, :151 SetClipboardData ¾Ü¾ø)¡£
-- ÊµÏÖ: °ÑĞ´³É¹¦/Ê§°Ü·Ö³ÉÁ½Ö§; ³É¹¦²Å´¥·¢»Øµ÷, Ê§°Üµ¯ MessageBoxW(hwnd_, "RTSC: the dropped files could not be shared with the session. Another application may be holding the clipboard open, or the clipboard rejected the write. Try the drag again.", "RTSC: file drop not shared", MB_OK|MB_ICONWARNING)¡£
-- ÊØÎÀ: window_win32_drop_failure_is_reported_to_the_user(test_ui.cpp), ÇĞÆ¬ WM_DROPFILES µ½ WM_PAINT Ö®¼ä, ¶ÏÑÔ¿éÄÚ³öÏÖ MessageBoxW( ÇÒÈÔÓĞ !hdrop.empty() ·ÖÖ§¡£
-- ºìÖ¤ 1(3454); ±äÒì: ¢Ù MessageBoxW->MessageBoxA ±àÒëÊ§°Ü(C2664 ¿í×Ö·û²»¼æÈİ), ¸Ã±äÒìÎŞĞ§; ¢Ú Ö»¸Ä±êÌâ´®ÈÔÂÌ(ËµÃ÷¶ÏÑÔÃüÖĞµÄÊÇº¯Êıµ÷ÓÃ±¾Éí, ·ÇÎÄ°¸); ¢Û É¾³ıÕû¸ö MessageBoxW ¿é -> ºì 1(3454) ÓĞĞ§¡£»Ö¸´ºó Release 124/706 + Debug 124/704 ÂÌ¡£
-- Æ«²î(ÖØÒª, ÒÑ¾ÀÕı): »Ö¸´±äÒìÊ±ÓÃÈ«¾Ö Replace °Ñ L"RTSC" »»»Ø MessageBox ±êÌâ, ÎóÉËÁË L235 CreateWindowExW µÄ´°¿Ú±êÌâ(±ä³É "RTSC: file drop not shared")¡£¾­ --no-index Ç°µÄ Compare-Object Óë git diff ¸´ºË, µ¥¶ÀĞŞ»Ø L235; ×îÖÕ Compare-Object ½ö 17 ĞĞ²îÒì, È«²¿Îª±¾È±Ïİ¸Ä¶¯¡£
-- ÑéÖ¤: È«Á¿ Release/Debug ¸÷ 0e0w; ctest Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: Õæ»úÍÏ·ÅÊ§°ÜÊ±µÄ MessageBox Êµ¼Ê³ÊÏÖ(ĞèÖÆÔì¼ôÌù°åÕ¼ÓÃ)¡£
-## Åú909: Ô¶¶Ë¼ôÌù°åÓ¦ÓÃÊ§°ÜÎŞÈÎºÎ¿É¹Û²â³ö¿Ú(#40)(Íê³É)
-- È±Ïİ: cliprdr_client.cpp µÄ OnFormatDataResponse ÓÃ clipboard_->write() Ó¦ÓÃÔ¶¶ËÄÚÈİ(Ô­ L486), Ê§°ÜÊ±Ê²Ã´¶¼²»×ö¡£´ËÊ±±¾µØ¼ôÌù°åÈÔÊÇÉÏÒ»´ÎµÄÄÚÈİ, ÓÃ»§Õ³ÌùµÃµ½¾ÉÊı¾İ, ÇÒÃ»ÓĞÈÎºÎ¼£Ïó±íÃ÷¸´ÖÆÃ»ÂäµØ¡£Ğ´Ê§°ÜÂ·¾¶ÕæÊµ´æÔÚ(clipboard.cpp:136 OpenClipboard ±»Õ¼ÓÃ / :141 GlobalAlloc / :151 SetClipboardData)¡£Åú908 ĞŞµÄÊÇ·´·½Ïò(±¾µØÍÏ·Å->Ô¶¶Ë), ±¾ÌõÊÇËüµÄ¶ÔÅ¼¡£
-- ÊµÏÖ: ¢Ù CliprdrClient ĞÂÔö local_apply_fail_count()/local_apply_fail_count_(Ê§°Ü·ÖÖ§ ++); ¢Ú ClipboardSummaryCounters ĞÂÔö apply_fail ×Ö¶Î, FormatClipboardSummaryLine Êä³ö "apply_fail=N"; ¢Û main.cpp Õï¶Ï¿é°´×Ö¶ÎË³Ğò´«Èë cliprdr.local_apply_fail_count()¡£
-- ºìÖ¤/±äÒì: ¢Ù ÏÈÒÆ³ı¸ñÊ½»¯ĞĞÔÙÅÜ -> 2 Ïî¶ÏÑÔºì(871/875); »Ö¸´ºó 43/210 ÂÌ¡£¢Ú ¼ÆÊıÆ÷±äÒì ++local_apply_fail_count_ -> (void)0 -> test_cliprdr ÏÖÓĞÊ§°ÜĞ´ÓÃÀıĞÂÔöµÄ¶ÏÑÔºì(693, got 0); »Ö¸´ºó 158/861 ÂÌ¡£
-- Æ«²î(ÒÑ¾ÀÕı): È«Á¿¹¹½¨Ê§°Ü C2664 ¡ª¡ª ÎÒ°Ñ local_apply_fail_count() ×·¼Óµ½¾ÛºÏ³õÊ¼»¯ÁĞ±íÄ©Î², ¶ø½á¹¹Ìå×Ö¶ÎË³ĞòÊÇ apply_fail ÔÚ temp_dir Ö®Ç°; ¾ÛºÏ³õÊ¼»¯°´Î»ÖÃ°ó¶¨, ÓÚÊÇ int->std::string¡£°´×Ö¶ÎË³ĞòÖØÅÅºó 0e0w¡£
-- ÑéÖ¤: rtsc_cliprdr 158/861 + rtsc_diag_format 43/210 Ë«Åä 0e0w; È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Î´ÑéÖ¤: Õæ»úÉÏÖÆÔì¼ôÌù°åÕ¼ÓÃºóµÄ apply_fail Êµ¼ÊÊä³ö(ĞèÍâ²¿½ø³Ì³ÖËø)¡£
-## Åú910: ¹ØÓÚ/Á¬½ÓĞÅÏ¢¶Ô»°¿òÎ´×ö DPI Ëõ·Å(#41)(Íê³É)
-- È±Ïİ: Á¬½Ó¶Ô»°¿òÃ¿¸ö¶ÈÁ¿¶¼¹ı Sx()(connect_dialog_win32.cpp:224/481), µ« help_dialog_win32.cpp Óë connection_info_dialog_win32.cpp È«²¿ÓÃÂã 96-DPI ³£Á¿(help L20/21/67/150-159, conninfo L28-34/84/174-183/225-259)¡£150% Ëõ·ÅÏÂÕâÁ½¸ö´°¿ÚÓë¿Ø¼şÃ÷ÏÔÆ«Ğ¡, ÊÇÓÃ»§Ö±½Ó¿É¸ĞµÄ"³ó"¡£
-- ÊµÏÖ: ¢Ù help ¶Ô»°¿ò: ĞÂÔö ScaleMetric(value,dpi) Óë DialogDpi(parent), ³ÉÔ± scale_ ÓÉ DialogDpi(parent_) ÔÚ´´½¨´°¿ÚÇ°È¡µÃ; ´°¿Ú rect¡¢ËÄ¸ö STATIC¡¢È·¶¨°´Å¥È«²¿¹ı Sx(v)=ScaleMetric(v,scale_)¡£¢Ú conninfo: ³£Á¿¸ÄÃûÎª *Base, ÀàÄÚĞÂÔö Sx() Óë kClientWidthFn()/kFullClientHeightFn()/kCollapsedClientHeightFn()/kButtonBottomGapFn()/kDetailTopFn()/kDetailHeightFn(); ´´½¨´°¿ÚÇ°ÓÃ parent DPI Éè scale_; È«²¿¿Ø¼ş×ø±ê/³ß´çÓë PlaceButton µÄ x Æ«²î¹ı Sx¡£
-- ÊØÎÀ: gui_info_and_help_dialogs_scale_for_dpi(test_connection_dialog.cpp) ¶ÔÁ½¸öÎÄ¼ş¶ÏÑÔ: ´æÔÚ GetDpiForWindow¡¢´æÔÚ scale_¡¢´æÔÚ Sx(¡¢ÇÒ²»´æÔÚ "RECT <name>{0, 0, kClientWidth..." µÄÂãÓÃ(ÓÃ std::regex ¾«È·Æ¥ÅäÂã±êÊ¶·û, ±ÜÃâ kClientWidthFn() Îó±¨)¡£
-- ºìÖ¤ 8 Ïî(2102/2103/2105/2107 ¸÷Á½´Î); ±äÒì°Ñ help µÄ´°¿Ú rect ¸Ä»ØÂã³£Á¿ -> ºì 1(2111); »Ö¸´ºó 79/461 + 124/706(Release)/124/704(Debug) È«ÂÌ¡£
-- Á¬´øĞŞ¸´: ¼ÈÓĞ test_ui.cpp:1907-1913 µÄÈıÌõ¶ÏÑÔÒıÓÃÁË¸ÄÃûÇ°µÄ±êÊ¶·û, ÒÑÍ¬²½Îª kButtonBottomGapFn()/kClientWidthFn()-Sx(92)/kCollapsedClientHeightBase; ÓïÒå²»±ä¡£
-- Æ«²î: ¢Ù Ê×´Î°Ñ GetDpiForWindow Ğ´ÔÚ CreateWindowExW Ö®Ç°µ«´« hwnd_(null) ¡ª¡ª ¸ÄÎªÈ¡ parent_ µÄ DPI; ¢Ú ×ÔÓÉº¯ÊıÓë³ÉÔ±Í¬Ãû Sx µ¼ÖÂ C2660/C2039, ×ÔÓÉº¯Êı¸ÄÃû ScaleMetric; ¢Û help ¶Ô»°¿òÎÄ¼ş»»ĞĞÓÉ LF ±ä»ìºÏ, Öğ´¦×Ö·û´®Ìæ»»Á¬Ğø 3 ´Î H=0, ¸ÄÓÃ ReadAllLines/WriteAllLines ÖğĞĞ´¦Àí²ÅÉúĞ§¡£
-- ÑéÖ¤: È«Á¿ Release/Debug ¸÷ 0e0w; ctest Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: ÕæÊµ 150%/200% ÏÔÊ¾Æ÷ÉÏµÄÊµ¼ÊÏñËØĞ§¹û(Ğè¶à DPI »·¾³)¡£
-## Åú911: ¹ØÓÚ/Á¬½ÓĞÅÏ¢¶Ô»°¿ò²»ÏìÓ¦ WM_DPICHANGED(#42)(Íê³É)
-- È±Ïİ: Á¬½Ó¶Ô»°¿ò´¦Àí WM_DPICHANGED ²¢ÖØ½¨¿Ø¼ş(connect_dialog_win32.cpp:583), µ« help_dialog Óë connection_info_dialog ¾ùÎª 0 ´¦¡£°ÑÕâÁ½¸ö´°¿ÚÍÏµ½ÁíÒ» DPI µÄÏÔÊ¾Æ÷ºó, batch910 ¼ÓµÄËõ·Å²»ÔÙÖØËã, ´°¿ÚÏà¶ÔÖÜÎ§ÔªËØÃ÷ÏÔ²»¶Ô¡£
-- ÊµÏÖ: ¢Ù help: case WM_DPICHANGED È¡ HIWORD(wp) ÎªĞÂ DPI, Èô²»Í¬ÓÚ scale_ Ôò¸üĞÂ²¢±éÀú GW_CHILD Öğ¸ö DestroyWindow, ÔÙ CreateControls()(¸Ã¶Ô»°¿òÎŞ¿É±à¼­×´Ì¬Ğè±£Áô), Ö®ºó½» DefWindowProcW ²ÉÓÃÏµÍ³½¨Òé¾ØĞÎ¡£¢Ú conninfo: Í¬ÉÏ, ¶îÍâ detail_controls_.clear() ºóÖØ½¨, ²¢°´ expanded_ ÖØÉèÏêÇé×é¿É¼ûĞÔ, ×îºó ApplyInfo(collect_()) °ÑÊµÊ±ÎÄ±¾Ìî»Ø¡£
-- ÊØÎÀ: gui_info_and_help_dialogs_follow_dpi_changes, ¶ÏÑÔÁ½¸öÎÄ¼şº¬ "WM_DPICHANGED:"(´øÃ°ºÅ)¡£
-- ºìÖ¤ 2 Ïî; ±äÒì: Ê×°æÊØÎÀÓÃ²»´øÃ°ºÅµÄ "WM_DPICHANGED", °Ñ case ¸Ä³É WM_DPICHANGED_MUTATED ºóÈÔÂÌ ¡ª¡ª ËµÃ÷ÊÇ×Ó´®¼ÙÊØÎÀ; ¸ÄÎª "WM_DPICHANGED:" ºóÍ¬Ò»±äÒìºì 1(2133)¡£»Ö¸´ºó 80/463 Ë«ÅäÂÌ¡£
-- ÑéÖ¤: rtsc_gui µ¥±à 0e0w; È«Á¿ Release/Debug ¸÷ 0e0w; ctest Release 116/116 + Debug 116/116¡£
-- Î´ÑéÖ¤: ÕæÊµ¿ç DPI ÏÔÊ¾Æ÷ÍÏ¶¯ºóµÄÊµ¼Ê²¼¾Ö(Ğè¶à DPI »·¾³)¡£
-## Åú912: ÕÛµş°´Å¥Âã 8(#43) + DPI ±ä¸üÎ´ÖØÉè´°¿Ú(#44)(Íê³É)
-- #43 È±Ïİ: connection_info µÄ ToggleDetails() ÓÃ PlaceButton(details_button_, 8, button_y), ¶ø´´½¨Ê±ÓÃ Sx(8); ¸ß DPI ÏÂÃ¿´ÎÕÛµş/Õ¹¿ª°´Å¥ºáÏòÌø¶¯ (Sx(8)-8) px, ÇÒÍ¬º¯ÊıÀï ok °´Å¥ÒÑÓÃ Sx(92), Êô×ÔÏàÃ¬¶Ü¡£
-  ÊµÏÖ: ¸ÄÎª Sx(8)¡£ÊØÎÀ gui_info_dialog_toggle_keeps_dpi_scaled_margins ÇĞÆ¬ ToggleDetails ¿é¶ÏÑÔ¸ÃĞĞ; ºì 1(2157); ±äÒì»ØÂã 8 ºóºì 1; »Ö¸´ 81/466 Ë«ÅäÂÌ¡£Á¬´ø test_ui.cpp:1909 ¾ÉÎÄ±¾¶ÏÑÔÍ¬²½¸üĞÂ(ÓïÒå²»±ä)¡£
-- #44 È±Ïİ(ÎÒÅú911 ×Ô¼ºÒıÈëµÄ²»ÍêÕûĞŞ¸´): conninfo µÄ WM_DPICHANGED Ö»ÖØ½¨×Ó¿Ø¼ş, Î´ÖØÉè´°¿Ú frame ³ß´ç¡£frame ÈÔÊÇ¾É DPI µÄÏñËØ¸ß¶È, ¶ø ToggleDetails() ÓÃĞÂ DPI Ëã¸ß¶È => Ç¨ÒÆºóÕÛµşÒ»´Î, ´°¿ÚÓë°´Å¥ĞĞ²»Ò»ÖÂ¡£
-  ÊµÏÖ: ÔÚ ApplyInfo Ö®ºó°´ expanded_ ÖØĞÂËã new_h¡¢AdjustWindowRect¡¢SetWindowPos ÖØÉè frame¡£
-  ÊØÎÀ gui_info_dialog_dpi_change_resizes_the_frame: ÇĞÆ¬ WM_DPICHANGED..WM_TIMER ¿é¶ÏÑÔº¬ "SetWindowPos(hwnd"; ºì 1(2179)¡£
-- ±äÒìÓĞĞ§ĞÔ: ¢Ù SetWindowPos -> SetWindowPos_DISABLED ºìµ«±àÒëÊ§°Ü(·ûºÅ²»´æÔÚ), ÎŞĞ§; ¢Ú RECT fr{...} ¸Ä {0,0,0,0} ´¥·¢ C2220(/WX Î´Ê¹ÓÃ), ÎŞĞ§; ¢Û ±£Áô fr µ«°Ñ SetWindowPos »»³É (void)fr -> ±àÒëÍ¨¹ıÇÒºì 1(2179), ÓĞĞ§¡£
-- ÑéÖ¤: rtsc_ui 124/706 + 124/704, rtsc_connection_dialog 82/469 Ë«Åä 0e0w; È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Î´ÑéÖ¤: ÕæÊµ¿ç DPI ÏÔÊ¾Æ÷ÍÏ¶¯ºóµÄÏñËØ²¼¾Ö(Ğè¶à DPI »·¾³)¡£
-## Åú913: ToggleFullscreen Öğ´°¿ÚÈ¡·´µ¼ÖÂÎŞ·¨ÊÕÁ²(#45)(Íê³É)
-- È±Ïİ: window.cpp:91 µÄ ToggleFullscreen ¶ÔÃ¿¸ö´°¿ÚÖ´ĞĞ SetFullscreen(!w->fullscreen())¡£È«ÆÁÊÇ»á»°¼¶¾ö²ß(ÆäËû´°¿Ú´Ó windows[0] ÖØ½¨, ±£´æ .rdp Ò²È¡ windows[0]), µ«´¥·¢·½Ö»ÓĞµ¥¸ö´°¿Ú(ËüµÄ ESC ´¦Àí»òÁ¬½ÓÀ¸»Ö¸´°´Å¥)¡£Ò»µ©¸÷´°¿Ú×´Ì¬Æ¯ÒÆ(²¿·Ö´´½¨¡¢µ¥´°¿Ú»Ö¸´¹ı), ÏÂÒ»´ÎÇĞ»»»áÈÃËüÃÇ»¥Ïà·´Ïà, ÓÀÔ¶ÎŞ·¨Ò»ÖÂ¡£
-- ÊµÏÖ: ÏÈÈ¡ const bool target = !windows.front()->fullscreen(), ÔÙ¶ÔÈ«²¿´°¿Ú SetFullscreen(target); ²¹ windows.empty() ÌáÇ°·µ»Ø¡£
-- ÊØÎÀ: window_toggle_fullscreen_applies_one_target_to_all(test_ui.cpp), ÇĞÆ¬ ToggleFullscreen º¯ÊıÌå, ¶ÏÑÔ´æÔÚ !windows.front()->fullscreen() ÇÒ²»´æÔÚ SetFullscreen(!w->fullscreen())¡£
-- ºìÖ¤ 2 Ïî(3484/3485)¡£
-- ±äÒìÓĞĞ§ĞÔ: ¢Ù Ö±½Ó°ÑÑ­»·Ìå¸Ä»Ø !w->fullscreen() ´¥·¢ /WX C2220(target Î´Ê¹ÓÃ), ±àÒëÊ§°Ü => ÎŞĞ§; ¢Ú É¾³ı target ĞĞ²¢°ÑÑ­»·Ìå¸ÄÎª w->SetFullscreen(w->fullscreen() ? false : true) => ±àÒëÍ¨¹ıÇÒºì 1(3484), ÓĞĞ§¡£»Ö¸´ºó Release 125/709 + Debug 125/707 ÂÌ¡£
-- Æ«²î: »Ö¸´Ê±ÏÈÖ»»¹Ô­ÁËÑ­»·Ìå, ÍüÁË»¹Ô­ target ÉùÃ÷, ±àÒëÍ¨¹ıµ«ÓïÒå´í(ÒıÓÃÎ´¶¨Òå±äÁ¿¡ª¡ªÊµ¼Ê±» /WX À¹×¡); ¾­ÖğĞĞÖØ½¨²Å²¹Æë¡£½ÌÑµ: »Ö¸´ºó±ØĞë»Ø¶Áº¯ÊıÌåÈ«ÎÄ, ²»ÄÜÖ»¿´±àÒëÍË³öÂë¡£
-- ÑéÖ¤: È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Î´ÑéÖ¤: Õæ»ú /multimon ÏÂ°´ ESC ºóËùÓĞ´°¿ÚÍ¬Ê±ÍËÈ«ÆÁ(Ğè¶àÏÔÊ¾Æ÷)¡£
-## Åú913 ²¹³ä: 6 ÏîÖ¤Î±(Î´¸ÄÂë)
-- ¢Ù ApplyZoomInput ´¦Àí kCmdFit(14)/kCmdToggleSmartSizing(15): view.cpp:295/302, ¾­ main.cpp L4130 ×ª·¢ ¡ª¡ª ÎÒ×î³õ°´³£Á¿ÃûÔÚ main.cpp Àï grep µÃ 0 ÃüÖĞ, ÊÇ´íÓÃÁËÃû×Ö(kCmdToggleSmartSizing Êµ¼ÊÔÚ view.cpp Ïû·Ñ)¡£½ÌÑµ: ÅĞ¶¨"ÃüÁîÎŞ´¦Àí"±ØĞëÔÚÈ«²Ö¿â·¶Î§²é, ²»ÄÜÖ»¿´ main.cpp¡£
-- ¢Ú kCmdToggleSmartCard(18)/kCmdCycleWinKey(25)/kCmdConnectionInfo(17) ¾ùÓĞ´¦Àí: main.cpp L4012/L3823/L4052¡£
-- ¢Û View ²Ëµ¥ÁùÏî(È«ÆÁ/ÖÇÄÜ³ß´ç/Á¬½ÓĞÅÏ¢/±£´æ½ØÍ¼/±£´æÁ¬½ÓÎÄ¼ş/ÖÇÄÜ¿¨/Windows ¼ü)È«²¿ AppendMenuW ÇÒÓĞ¶ÔÓ¦ kMenu ³£Á¿¡£
-- ¢Ü kWinKeyLabels 3 ÏîÓë WinKeyMode 3 ÖµÒ»Ò»¶ÔÓ¦¡£
-- ¢İ count_non_black / black runs / view Õï¶ÏĞĞ¶¼ÔÚ 1 ÃëÍ³¼Æ¿éÄÚÖÜÆÚÊä³ö, ·ÇÒ»´ÎĞÔ¡£
-- ¢Ş ParseRdpFile ÓÃ std::string::find ÖğĞĞÇĞ·Ö, ÎŞĞĞ³¤ÉÏÏŞ½Ø¶Ï; SplitLine µÄ value ´ÓµÚ¶ş¸öÃ°ºÅºóÈ¡Æğ, ÕıÈ·±£Áô "host:3389" ÕâÀàÄÚº¬Ã°ºÅµÄÖµ¡£
-- ¢ß WindowTitleText µÄ "host:port - RTSC - zoom N%" Ë«Á¬×Ö·û¸ñÊ½ÊÇ¼ÈÓĞ²âÊÔ¶ÏÑÔ(test_view.cpp:1217-1224)µÄ¼ÈÓĞÆõÔ¼, ·ÇÈ±Ïİ¡£
-- ¢à WinKeyMode Èı¸öĞ´Èëµã(L1987/L2871/L3835)È«²¿ÊÇ for(auto& w : windows) È«´°¿ÚÑ­»·, ²»»áÆ¯ÒÆ, ¹Ê L3824 ÓÃ windows[wi] ¶ÁÈ¡µ±Ç°Öµ°²È«¡£
-## Åú914: PresentRect ÓÃ surface_ ²Ã¼ôÈ´Ğ´ DIB »º³åÇø(#46)(Íê³É)
-- È±Ïİ: Resize() ÏÈ surface_ = Surface(w,h) ÔÙ RecreateBitmap(); ºóÕßÔÚ CreateDIBSection Ê§°Ü(³¬´ó³ß´ç/ÄÚ´æ²»×ã/ÁãÎ¬)Ê±¾²Ä¬ return, ²»¸üĞÂ dib_width_/dib_height_, Ò²²»Ìæ»» back_bits_¡£´ËÊ± PresentRect ÓÃ surface_ ²Ã¼ô²¢Ëã row_bytes/offset, È´Ğ´ÈëÈÔÊô¾ÉĞ¡»º³åµÄ back_bits_ => Ô½½çĞ´(¶ÑÆÆ»µ, ÓÃ»§±íÏÖÎª±ÀÀ£»ò»­ÃæËğ»µ)¡£Windows µ¥´°¿Ú³ß´ç×î´ó 8192x8192 Ê± CreateDIBSection ĞèÒª 256MB x2, ÔÚµÍÄÚ´æ»úÆ÷ÉÏÈ·Êµ»áÊ§°Ü¡£
-- ÊµÏÖ: PresentRect ÒıÈë const int dib_w/dib_h = dib_width_/dib_height_, ²Ã¼ôÉÏÏŞÓë row_bytes È«²¿¸ÄÓÃ DIB Êµ¼Ê³ß´ç; ±£ÁôÔ­×¢ÊÍ²¢ËµÃ÷ÎªºÎ²»ÄÜĞÅ surface_¡£
-- ÊØÎÀ: window_present_rect_respects_the_dib_extent(test_ui.cpp), ÇĞÆ¬ PresentRect º¯ÊıÌå¶ÏÑÔº¬ dib_width_ Óë dib_height_¡£
-- ºìÖ¤ 2 Ïî(3512/3513); ±äÒì°ÑÉÏÏŞ¸Ä»Ø surface_.width()/height() ²¢É¾µôÁ½¸ö dib_* ¾Ö²¿ -> ºì 2; »Ö¸´ºó Release 126/713 + Debug 126/711 ÂÌ¡£
-- Æ«²î: ´Ó±¸·İ»Ö¸´Ê±Ö»Ìæ»»ÁË¿éÊ××¢ÊÍÓëÉÏÏŞ±í´ïÊ½, Â©ÁË dib_w/dib_h ÉùÃ÷, µ¼ÖÂ±àÒëÆÚÒıÓÃÎ´¶¨Òå(C0 À¹ÏÂ); ¸ÄÓÃ ReadAllLines ÖğĞĞÖØ½¨²¢»Ø¶Á L401-413 È·ÈÏºó²Å±àÒëÍ¨¹ı¡£ÕâÊÇ±¾ÂÖµÚ¶ş´Î"»Ö¸´²»ÍêÕû"¡ª¡ªÒÔºóÒ»ÂÉÓÃÖğĞĞÖØ½¨ + »Ø¶ÁÄ¿±ê¶Î, ²»ÓÃ¶à¶Î Replace Æ´»Ö¸´¡£
-- ÑéÖ¤: È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Î´ÑéÖ¤: Õæ»úµÍÄÚ´æÏÂ CreateDIBSection Ê§°ÜºóµÄ±íÏÖ(Ğè¹¹Ôì 8192x8192 »á»°)¡£
-## Åú915: »º³åÇøÈİÁ¿¶¨ÏòÅÅ²é(9 ÏîÖ¤Î±) + #47 ¼ÙÉè±»ÎÒ×ÔĞĞ²µ»Ø(Î´¸Ä²úÆ·Âë)
-- ¶¨ÏòÅÅ²é(°´ memory ÒÑÖªÄ£Ê½"»º³åÇøÈİÁ¿"):
-  ¢Ù RecreateBitmap ÄÚ²¿±ß½ç: ÓĞ kMaxDibBytes ÉÏÏŞ + old_width/old_height Óë surface È¡ min, memcpy Ë«ÖØĞ£Ñé, ÕıÈ·¡£
-  ¢Ú CreateConnectionBarDib: ÏÈ DeleteObject ¾ÉµÄÔÙÖØ½¨(L1443-1447), Îö¹¹Ò²³É¶ÔÊÍ·Å bar_bitmap_/bar_dc_(L1259-1267), ÎŞĞ¹Â©¡£
-  ¢Û PaintConnectionBarToDib: bar_bits_ Îª null Ê±ÌáÇ°·µ»Ø(L1472), w/h<=0 ¼ì²é(L1481), ÕıÈ·¡£
-  ¢Ü Surface::Blit: x0=max(0,dst_x)/sx=x0-dst_x ºã >=0, x1=min(width_,dst_x+src_w), n<=src_w, Ô´/Ä¿±êÆ«ÒÆ¾ùÔÚ½çÄÚ¡£
-  ¢İ RgbaToBgraU64/Tail/SSSE3: ¾ùÒÔ o+16<=bytes / o+4<=bytes Ñ­»·, Î²²¿Öğ×Ö½Ú, ÎŞÔ½½ç¡£
-  ¢Ş FormatFullAddress: IPv6 ¼ÓÀ¨ºÅÇÒÒÑ´øÀ¨ºÅÊ±²»ÖØ¸´; Ä¬ÈÏ¶Ë¿Ú 3389 ²»×·¼Ó, ÕıÈ·¡£
-  ¢ß ParseMstscEndpoint: À¨ºÅ·ÖÖ§/µ¥Ã°ºÅ·ÖÖ§/¶àÃ°ºÅ(Âã IPv6)·ÖÖ§ÆëÈ«, ¿Õ host Óë½ûÓÃ×Ö½Ú¾ù¾Ü¾ø¡£
-  ¢à Local ParsePort(mstsc_args.cpp:19): ³¤¶È<=5 + È«Êı×Ö + 1..65535, ÕıÈ·¡£
-  ¢á ResolveEndpoint: ÏÔÊ½ host ÓÅÏÈ, ¶Ë¿Ú 0 »ØÍË 3389, Óë FormatFullAddress ¶Ô³Æ¡£
-- #47 ¼ÙÉè(±»²µ»Ø, Î´¸Ä²úÆ·Âë): ÎÒÒ»¶ÈÈÏÎª /w://h: ÓÃ 1..65535 ¶øÎ»ÖÃ²ÎÊıÓÃ 200..8192 ÊÇÈ±Ïİ, ²¢ÒÑ¸ÄÊµÏÖ + Ğ´ÊØÎÀ¡£Ëæºó¼ÈÓĞ²âÊÔ test_mstsc_args.cpp:59-64 Ö±½ÓÊ§°Ü, Ö¤Ã÷ 1..65535 ÊÇ mstsc ¼æÈİÆõÔ¼(/w:N ÊÇ mstsc ÃüÁîĞĞÑ¡Ïî, ÆäÖµÓòÎ´¼û¶ş½øÖÆÖ¤¾İÖ§³ÖÊÕ½ô)¡£ÒÀ memory ¶¥¼¶¼ÍÂÉ"ÈÎºÎ¹ØÓÚÎ¢ÈíĞĞÎªµÄÂÛ¶Ï±ØĞë¸½¶ş½øÖÆÖ¤¾İ", ÎÒ³·»Ø¸Ä¶¯: »Ö¸´ mstsc_args.cpp:91 Ô­±í´ïÊ½, É¾³ı¸ÃÊØÎÀ¡£µ±Ç° 82/469 + 32/235 È«ÂÌ¡£
-- ·´Ë¼: ±¾ÅúÃ»ÓĞ²ú³ö²úÆ·´úÂëĞŞ¸´¡£Ô­ÒòÊÇÎÒ°Ñ"ÄÚ²¿²»Ò»ÖÂ"µ±³ÉÁËÈ±Ïİ, ¶ø CLI ¼æÈİ²ãµÄ²»Ò»ÖÂ±¾Éí¾ÍÊÇÉè¼Æ(mstsc ÓïÒå vs RTSCC ÓïÒå)¡£ÅĞ¶¨ĞÅºÅ: ÈÎºÎÉæ¼° mstsc ¼æÈİÑ¡ÏîÖµÓòµÄ¸Ä¶¯, ±ØĞëÏÈÕÒ test_mstsc_args.cpp µÄ¼ÈÓĞ¶ÏÑÔ×÷ÎªÆõÔ¼Ö¤¾İ¡£´ËÌõÒÑÈë memory¡£
-## Åú916: ³¬´ó resize ÎŞÉÏÏŞĞ£Ñé(#48)(Íê³É)
-- È±Ïİ: µ÷ÊÔÍ¨µÀ ResizeRequest ½ÓÊÜ width/height 1..65535(gui_debug_host.cpp:321-330), ¶ø Window::Resize ¡ú RecreateBitmap ÔÚ·ÖÅäÇ°²»Ğ£Ñé kMaxDibBytes¡£65535x65535x4 = 16 GiB, Ğè·ÖÅäÁ½¿é DIB¡£±¾ÎÄ¼şÁíÍâÈı´¦(L1406-1409/L1425)¶¼ÒÑĞ£Ñé kMaxDibBytes, Î¨¶ÀÕæÕı·ÖÅäµÄµØ·½Ã»ÓĞ¡£
-- ÊµÏÖ: Resize() ÔÚÌæ»» surface_ Ö®Ç°Ëã frame_bytes = width*height*4, ÈôÎª 0 »ò > kMaxDibBytes Ö±½Ó return; ×¢ÊÍËµÃ÷ÎªºÎ±ØĞëÔÚ surface_ ¸³ÖµÖ®Ç°¾Ü¾ø¡£
-- ÊØÎÀ: window_resize_rejects_a_frame_above_the_dib_limit(test_ui.cpp), ÇĞÆ¬ Resize º¯ÊıÌå¶ÏÑÔº¬¿ÉÖ´ĞĞ±È½Ï "frame_bytes > kMaxDibBytes"¡£
-- ºìÖ¤ 1(3542); ±äÒì: ¢Ù (void)frame_bytes ±£Áô×¢ÊÍ -> ÈÔÂÌ(×¢ÊÍº¬ kMaxDibBytes)=×Ó´®¼ÙÊØÎÀ; ¢Ú ¸ÄÎª MUTATED ×¢ÊÍ²¢É¾µôÈıĞĞ -> ±àÒëÍ¨¹ıÇÒºì 1, ÓĞĞ§; ¢Û Ö±½Ó°Ñ±È½Ï»»³É (void) Ò²Òò×¢ÊÍ²ĞÁô¶øÎŞĞ§¡£»Ö¸´ºó Release 127/716 + Debug 127/714 ÂÌ¡£
-- Æ«²î: Ê×°æÊØÎÀÓÃ block.find("kMaxDibBytes"), ¶øÎÒĞ´µÄ×¢ÊÍÀï¾ÍÓĞÕâ¸ö´Ê, µ¼ÖÂ±äÒìÎŞ·¨±äºì¡£ÓëÅú911 Í¬ĞÍ(WM_DPICHANGED vs WM_DPICHANGED_MUTATED)¡£ÒÑ¸ÄÎª¶ÏÑÔÍêÕûµÄ¿ÉÖ´ĞĞ±í´ïÊ½¡£
-- ÑéÖ¤: È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Î´ÑéÖ¤: Õæ»úÍ¨¹ıµ÷ÊÔÍ¨µÀÇëÇó 65535x65535 ÊÇ·ñ±»¾Ü(ĞèÔËĞĞÊµÀı)¡£
-## Åú917: Resize ãĞÖµÓë Surface ÉÏÏŞ²»Ò»ÖÂ(#49)(Íê³É)
-- È±Ïİ(ÎÒÅú916 ÒıÈëµÄ²»ÍêÕûĞŞ¸´): Åú916 ¸ø Resize ¼ÓÁË kMaxDibBytes(1 GiB) ÉÏÏŞ, µ« Surface ×ÔÉíÔÚ kMaxSurfacePixels(8192*8192 px = 256 MiB) ´¦¾Í°Ñ³ß´çÇå³É 0x0¡£Çø¼ä (256 MiB, 1 GiB] ÄÚ Resize »áÍ¨¹ı, surface_ È´ÍË»¯Îª¿Õ, RecreateBitmap Ëæ¼´ÓÃ 0 ³ß´ç½¨ DIB ¡ª¡ª ´°¿ÚÊ²Ã´¶¼²»»­¡£
-- ÊµÏÖ: ¢Ù ÉÏÏŞ¸ÄÓÃ kMaxSurfacePixels(Óë Surface Í¬Ô´); ¢Ú Surface ¸³ÖµºóÁ¢¼´Ğ£Ñé surface_.width()/height() ·ÇÁã, Î´²ÉÄÉÔòÖ±½Ó return, ²»°ÑÎ´²ÉÄÉµÄÖ¡½»¸ø presenter¡£
-- ÊØÎÀ: window_resize_uses_the_same_limit_as_surface ¶ÏÑÔ¿éÄÚº¬ "kMaxSurfacePixels" Óë "surface_.width() == 0"; Í¬Ê±°ÑÅú916 µÄÊØÎÀ´Ó "frame_bytes > kMaxDibBytes" ¸üĞÂÎª "pixels > kMaxSurfacePixels"(Í¬Ò»ÓïÒå, ¾Ü¾ø³¬´óÖ¡)¡£
-- ºìÖ¤ 2 Ïî(3572/3573); ±äÒì°ÑÉÏÏŞ±È½Ï¸Ä³ÉÖ»ÅĞ pixels == 0 ¡ª¡ª ²âÊÔÈÔÂÌ, µ«ÕâÊÇµÚ¶şµÀ surface_.width()==0 ÊØÎÀÔÚÆğ×÷ÓÃ(Éî¶È·ÀÓù), ²»ÊÇ¼ÙÊØÎÀ; ÒÑÓÃµ¥¶À¹¹½¨È·ÈÏµÚ¶şµÀÊØÎÀ¿É¶ÀÁ¢±àÒë¡£
-- ÑéÖ¤: rtsc_ui 128/719(Release) + 128/717(Debug) 0e0w; È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Ö¤Î±: #50 ¼ÙÉè(ParseInputEvents ÓÃ desktop_width ¶ø·Ç surface ¿í¸ßĞ£ÑéÊó±ê×ø±ê) ¡ª¡ª test_gui_debug_host.cpp:306-314 Ã÷È·¶ÏÑÔ x=1280 ÔÚ 1280 ¿í×ÀÃæÏÂ±»¾Ü, ÊÇ¼ÈÓĞÆõÔ¼, ²»¸Ä¡£
-- Î´ÑéÖ¤: Õæ»úÇëÇó 300 MiB ¼¶Ö¡Ê±µÄĞĞÎª(Ğèµ÷ÊÔÍ¨µÀ)¡£
-## Åú918: Ïà»¥Ò»ÖÂĞÔÉó²é(4 ÏîÖ¤Î±, ÎŞ²úÆ·¸Ä¶¯)
-- Éó²éÎÒÕâ 15 Åú(903-917)¸Ä¶¯µÄÏà»¥Ò»ÖÂĞÔ, ÒÔ¼°Í¬×ÊÔ´µÄµÚ¶ş´¦ÊµÏÖ:
-  ¢Ù D2dPresenter::Resize(L172-206): ÏÈ¸Ä width_/height_ ÔÙ CreateBitmap, Ê§°ÜÊ±¶şÕß·Ö²æ¡£µ« Upload Ê×ĞĞ¼ì²é bitmap_ == nullptr Ö±½Ó·µ»Ø false, Present Ëæ¼´ presenter_.reset() ½µ¼¶µ½ GDI DIB Â·¾¶(window_win32.cpp:432), ²»»áÔ½½ç»òºÚÆÁ ¡ª¡ª ¹¦ÄÜ°²È«¡£
-  ¢Ú ConnectionBar ÔÚ WM_DPICHANGED ºóµÄ×´Ì¬ÖØ½¨(L539-557): bar_ ÖØ½¨ºó visible_=false, ËæºóÏÈ SetPinned ÔÙ SetFullscreen; SetFullscreen(true) ÄÚ²¿»áµ÷ Show, ËùÒÔ pinned À¸²»»á¶ª¡£Ë³ĞòÕıÈ·¡£
-  ¢Û ConnectionBar::Tick(L52-58): pinned_ Ê±Ö±½Ó return, ¹Ì¶¨À¸²»»á±» auto-hide ¹Øµô¡£
-  ¢Ü usage ÓëÊµÏÖÒ»ÖÂĞÔ¸´¼ì: width/height 200-8192 Óë cli_args kMin/kMaxDesktopDimension ¶ÔÆë; Ctrl+1..7 Óë view.cpp kDigitZoom[7] ¶ÔÆë; --usb-spec ÎÄµµÖ»³ĞÅµ ALL Óë VID:PID, usb_spec.cpp:33/44-58 Ç¡ºÃÖ»Ö§³ÖÕâÁ½ÖÖ, ÎŞ¶àÓà³ĞÅµ¡£
-- ¹ØÓÚ --drives Ö§³Ö '*' ¶ø --usb-spec ²»Ö§³Ö: ¶şÕß¹æ¸ñ²»Í¬Ô´(.rdp µÄ drivestoredirect ÓÃ '*' ±íÊ¾È«²¿, ¶ø USB Ã»ÓĞ¶ÔÓ¦ÎÄ¼şÊôĞÔ), ·ÇÈ±Ïİ¡£
-- È«Á¿ÑéÖ¤: Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Î´ÑéÖ¤: ÉÏÊö 4 Ïî¾ùÎª¾²Ì¬ºË¶Ô½áÂÛ, Î´¾­Õæ»úÔËĞĞÑéÖ¤¡£
-## Åú919: usage Â©¼Ç 4 ¸öÒÑÊµÏÖ¿ª¹Ø(#51)(Íê³É)
-- È±Ïİ: main.cpp ½âÎö²¢ÕæÊµÏû·Ñ --bitmap-cache-dir=( L1097, Ïû·Ñ L1759/L1922/L3937 ¡ú session_setup L489 ½¨³Ö¾Ã»º´æ)¡¢--rail(L1123, Ïû·Ñ L1121/L1914/L2472/L3422 + BuildStaticChannelNames L134)¡¢--no-redirect-com(L851, Ïû·Ñ L703 ÓïÒå"ÏÔÊ½¹Ø±ØĞëÑ¹¹ı»·¾³Óë .rdp")¡¢--no-redirect-printers(L863, Í¬ĞÍ) ¡ª¡ª ËÄÕß usage() È«²¿ÁãÌá¼°, Ö»ÄÜ¶ÁÔ´Âë²ÅÖª¡£ÓëÅú906 #35(--usb-spec)Í¬ĞÍ¸´·¢¡£
-- ºìÖ¤: tests/test_connection_dialog.cpp:974 gui_usage_documents_the_remaining_parsed_switches, ÇĞÆ¬ usage() Ìå (ÑØÓÃÅú907 ½ÌÑµ, ½ûÕûÎÄ¼ş find), ¶ÏÑÔËÄÌõ; ĞŞ¸´Ç°ÅÜ³ö 4 ÌõÈ« FAIL(L998-L1001)¡£
-- ÊµÏÖ: ½ö¸Ä usage() ÎÄ±¾, Èı´¦Ãªµã·Ö±ğÀ©Ğ´ (--redirect-com/--no-redirect-com Óë --redirect-printers/--no-redirect-printers ¸÷À©³ÉÁ½¾ä, --shell-wd ¶Îºó²åÈë --bitmap-cache-dir Óë --rail Á½¶Î); ÎŞ²úÆ·Âß¼­¸Ä¶¯¡£
-- ±äÒì: °Ñ "--rail: RemoteApp mode" ¸Ä³É "--rail RemoteApp mode" ¡ú 1 failing test, ¶ÏÑÔÈ·ÊµÒ§×¡¿ÉÖ´ĞĞÎÄ±¾; »Ö¸´ºó»Ø¶Á L264 È·ÈÏÔ­ÎÄ, Compare-Object Óë±¸·İ²îÒìÇ¡Îª 9 Ôö 2 É¾(Ô¤ÆÚ)¡£
-- ÑéÖ¤: rtsc_connection_dialog_tests 83/473 0 Ê§°Ü; rtsc_gui µ¥¶À±àÒë 0e0w; È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- ¸²¸ÇÂÊ¸´ºË: usage ÏÖÌá 35 ¸öÑ¡Ïî, È«ÎÄ¼ş 37 ¸öºòÑ¡; ½öÊ£ --long(L1195 ×¢ÊÍ "any remaining --long option is a typo" µÄÎ±Ñ¡Ïî) Óë --no-(--no-* Í¨ÅäĞ´·¨) Î´Ìá, ¾ùÎª×¢ÊÍÎ±Ïî, Ö¤Î±¡£
-- Î´ÑéÖ¤: ĞèÕæ»ú¹Û²ì --rail Á¬½Óµ½ RemoteApp ·şÎñÆ÷¡¢--bitmap-cache-dir Ä¿Â¼ÏÂ Cache*.bin ÂäÅÌ¡¢--no-redirect-* Óë RTSC_REDIRECT_* »·¾³±äÁ¿µÄ»¥³â¡£
-## Åú920: connect ¶Ô»°¿òÔ­Éú EDIT ²»Ëæ DPI Ëõ·Å×ÖÌå(#52)(Íê³É)
-- È±Ïİ: connect_dialog_win32.cpp µÄ×Ô»æÎÄ×ÖÈ«²¿¾­ PaintContent µÄ MM_ANISOTROPIC(96 -> scale_)Ó³Éä, µ« 8 ¸öÔ­Éú EDIT ¿Ø¼şÈ«ÎÄ¼ş´ÓÎ´ WM_SETFONT; CreateUiFont(-22/-15/-14) ÊÇ¹Ì¶¨ÏñËØ¸ß¶È, Ò²²»Ëæ DPI ±ä¡£¸ß DPI ÏÂ±êÇ©±ä´ó¶øÊäÈë¿òÎÄ×Ö±£³ÖÏµÍ³Ä¬ÈÏĞ¡×Ö¡£(µÚ2Ìõ+µÚ16Ìõ C7 Í¬ĞÍÒ»ÖÂĞÔ)
-- ºìÖ¤: tests/test_connection_dialog.cpp:2022 connection_dialog_edit_fields_use_the_scaled_font, Ö»ÇĞÆ¬ "const auto edit = " .. "return handle;" ¶ÏÑÔ WM_SETFONT; ĞŞ¸´Ç° FAIL(2038)¡£µÚÒ»´ÎĞ´ºìÖ¤ÓÃÃªµã "HWND edit(" Æ¥Åä²»µ½ ¡ú SKIP, Á¢¼´ĞŞÕıÎª "const auto edit = " ºóµÃµ½Õæ FAIL(½ÌÑµ: SKIP ²»ÊÇºìÖ¤)¡£
-- ÊµÏÖ: ¢Ù ĞÂÔö field_font_ ³ÉÔ±²¢°´ Sx(-14) ÔÚµ±Ç° DPI ÏÂÖØ½¨; ¢Ú edit() ÖĞ SendMessageW(handle, WM_SETFONT, field_font_, TRUE); ¢Û Îö¹¹¶ÔÏóÊı×é¼ÓÈë field_font_¡£
-- Ë³ĞòÈ±Ïİ×Ô¾À: Ê×°æ°Ñ DeleteObject(field_font_) ·ÅÔÚÏú»Ù¾É¿Ø¼şÖ®Ç°, »áÈÃÈÔÒıÓÃ¸Ã HFONT µÄ EDIT Ğü¿Õ; ÒÑ°ÑÖØ½¨¿éÒÆµ½ DestroyWindow Ñ­»·Ö®ºó, ²¢ÔÚ×¢ÊÍĞ´Ã÷Ë³ĞòÀíÓÉ(µÚ17Ìõ 1:1 ¶ÔÓ¦/ÉúÃüÖÜÆÚ)¡£
-- ÑéÖ¤: ±äÒì(WM_SETFONT -> WM_SETTEXT) ¡ú 1 failing, ¸ÄĞòºóÔÙ´Î±äÒìÈÔ 1 failing, »Ö¸´ºó 84/474 0 Ê§°Ü; rtsc_gui µ¥¶À±àÒë 0e0w; È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Î´ÑéÖ¤: Õæ»ú 125%/150%/200% DPI ÏÂ EDIT ÎÄ×ÖÓë±êÇ©µÄÊµ¼ÊÊÓ¾õÆ¥Åä; ¿ç DPI ÍÏ¶¯ºóÖØ½¨×ÖÌåµÄ¿É¶ÁĞÔ¡£
-## Åú921: help/conninfo Ô­Éú¿Ø¼ş×ÖÌå²»Ëæ DPI(#53)(Íê³É)
-- Í¬ĞÍÅÅ²é(µÚ16Ìõ C8): É¨ tools/rtsc_gui + src/ui È«²¿º¬ L"EDIT"/L"BUTTON"/L"STATIC" µÄ .cpp, µÃµ½Èı´¦: connect_dialog(ÒÑÓÚÅú920ĞŞ)¡¢help_dialog¡¢connection_info_dialog; ºóÁ½ÕßÖ»ÓĞÔ­Éú¿Ø¼ş¡¢Áã WM_SETFONT¡¢ÇÒ×ø±êÈ«²¿ Sx()/ScaleMetric(), ¸ß DPI ÏÂ±ØÈ»×ÖĞ¡¿ò´ó¡£
-- ºìÖ¤: tests/test_connection_dialog.cpp: gui_dialogs_assign_a_dpi_scaled_font_to_native_controls, ¶ÔÁ½¸öÎÄ¼ş¸÷¶ÏÑÔ (a) È«ÎÄ¼şÓĞ WM_SETFONT (b) CreateControls ÇĞÆ¬ÄÚÓĞ CreateFontW(; ĞŞ¸´Ç° 4 ÌõÈ« FAIL¡£
-- ÊµÏÖ: help_dialog ĞÂÔö ui_font_(-Sx(16), Microsoft YaHei UI) + apply_font lambda + Îö¹¹ DeleteObject; connection_info_dialog Í¬ĞÍ(¶îÍâ¸ø group box ÓëÁ½¸ö°´Å¥Ì× apply_font)¡£Á½´¦µÄ×ÖÌåÖØ½¨¶¼ÔÚ×Ó¿Ø¼şÏú»ÙÖ®ºó(WM_DPICHANGED Â·¾¶ÏÈÏú»ÙÈ«²¿ GW_CHILD ÔÙ CreateControls)¡£
-- ÑéÖ¤: ±äÒì(help µÄ WM_SETFONT -> WM_SETTEXT) 1 failing; ÔÙµ¥¶À±äÒì conninfo µÄ WM_SETFONT -> WM_SETTEXT Í¬Ñù 1 failing(Á½´Î¶¼Ö¤Ã÷ÊØÎÀÒ§×¡Á½¸öÎÄ¼ş); »Ö¸´ºó 85/482 0 Ê§°Ü; rtsc_gui µ¥¶À±àÒë 0e0w; È«Á¿ Release/Debug ¸÷ 0e0w; ctest 116/116 ¡Á2¡£
-- Ìá½»: f7b8d97 ÒÑÍÆËÍ origin/master¡£
-- Î´ÑéÖ¤: Õæ»ú 125%/150%/200% ÏÂÁ½¸ö¶Ô»°¿òµÄÊµ¼Ê¹Û¸Ğ(ĞèÓÃ»§Ä¿ÊÓ)¡£
+## ï¿½ï¿½885: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Üºï¿½ï¿½ï¿½Ê£ï¿½ï¿½ï¿½Â¼ï¿½(ï¿½Ş¸ï¿½, #15, ï¿½ï¿½ï¿½İ¶ï¿½Ê§)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: pending_input ï¿½ï¿½ï¿½à·¢ï¿½ï¿½Ñ­ï¿½ï¿½ï¿½ï¿½ SendInput Ê§ï¿½ï¿½Ê±Ö» break; Ñ­ï¿½ï¿½ï¿½ï¿½ erase(..., n) ï¿½Ô°ï¿½ï¿½Æ»ï¿½ï¿½ï¿½ï¿½ï¿½É¾ï¿½ï¿½ -> Ê§ï¿½Üµï¿½Ö®ï¿½ï¿½ï¿½ n-i ï¿½ï¿½ï¿½ï¿½ï¿½ë±»ï¿½ï¿½Ä¬ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Ş´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ size_t consumed; Ã¿ï¿½É¹ï¿½ï¿½ï¿½ï¿½ï¿½Ò»ï¿½ï¿½ ++consumed; Ê§ï¿½Ü·ï¿½Ö§ï¿½ï¿½ printf(input_error); erase ï¿½ï¿½ï¿½ï¿½ consumedï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_pending_input_erase_matches_what_was_sent): Ê§ï¿½Ü·ï¿½Ö§ï¿½ëº¬ input_error ï¿½ï¿½ std::printf, erase Êµï¿½ï¿½ï¿½ëº¬ consumed; Ãªï¿½ï¿½ï¿½ï¿½ kCmdSendCtrlAltDel Ö®ï¿½ï¿½ï¿½ input write failed(ï¿½Ã´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1 Ê§ï¿½ï¿½(667); ï¿½ï¿½ï¿½ï¿½ consumed->n ï¿½ï¿½ 1(677) -> ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 65/413 0e0w -> È«ï¿½ï¿½ 116/116 100% passedï¿½ï¿½
+- Í¬ï¿½ï¿½ï¿½Å²ï¿½: ï¿½ï¿½Ñ­ï¿½ï¿½ 17 ï¿½ï¿½ break/return È«Ã¶ï¿½ÙºË¶ï¿½ï¿½ï¿½É¡ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ë¶ªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½
+## ï¿½ï¿½886: ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü¾ï¿½Ä¬(ï¿½ï¿½Í¼/ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½)(ï¿½Ş¸ï¿½, #16, ï¿½ï¿½#13/#14Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½ï¿½Í¼ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(kCmdSaveScreenshot ï¿½ï¿½ SaveScreenshotBmp else ï¿½ï¿½Ö§)ï¿½ï¿½ .rdp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(cannot encode / cannot write / write failed)È«ï¿½ï¿½Ö» printf, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½Ã»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Îºï¿½Ô­ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½Í¼Ê§ï¿½Ü·ï¿½Ö§ï¿½ï¿½ MessageBoxW('RTSC: screenshot not saved', ï¿½ï¿½ shot_error); rdp ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü¸ï¿½ï¿½ï¿½ MessageBoxW('RTSC: connection file not saved')ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_save_failures_are_reported_to_the_operator), ï¿½ï¿½ 3 ï¿½ï¿½Ê§ï¿½Ü±ï¿½Ç¸ï¿½ï¿½Ô¼ï¿½ï¿½ï¿½ï¿½ï¿½ 400 ï¿½Ö·ï¿½ï¿½Ú±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 'MessageBoxW('ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1 Ê§ï¿½ï¿½(703)ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½: (a) ï¿½Ä±ï¿½ï¿½ï¿½ï¿½Ä±ï¿½ -> ï¿½ï¿½ï¿½ï¿½(Î´ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¶ï¿½); (b) ï¿½ï¿½Í¼ï¿½ï¿½ MessageBoxW ï¿½Óºï¿½×º -> ï¿½ï¿½ 1; (c) rdp cannot write ï¿½ï¿½ï¿½Ó¸Çºï¿½×º -> ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ó¸²¸Ç½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú¾Ó·ï¿½Ö§ï¿½ï¿½ box), ï¿½Õ½ï¿½Îªï¿½ï¿½ï¿½ï¿½ï¿½ 400 ï¿½Ö·ï¿½ï¿½ï¿½ï¿½ 1ï¿½ï¿½
+- ï¿½ï¿½Ö¤: ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 66/419 0e0w -> È«ï¿½ï¿½ 116/116 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ÊµĞ´ï¿½ï¿½Ê§ï¿½ï¿½(Ö»ï¿½ï¿½Ä¿Â¼/ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ÂµÄµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½
+## ï¿½ï¿½887: ï¿½ï¿½ï¿½Ü¿ï¿½Ê¹ï¿½ï¿½Ê§ï¿½Ü¾ï¿½Ä¬(ï¿½Ş¸ï¿½, #17, ï¿½ï¿½#13/#14/#16Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: kCmdToggleSmartCard ï¿½ï¿½ winscard.dll ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±Ö» printf, ï¿½Ëµï¿½ï¿½î±£ï¿½ï¿½Î´ï¿½ï¿½Ñ¡ -> ï¿½Ã»ï¿½ï¿½Ó½ï¿½ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½Ş·ï¿½Ó¦", ï¿½ï¿½ï¿½Îºï¿½Ô­ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½Ê§ï¿½Ü·ï¿½Ö§ï¿½ï¿½ MessageBoxW('RTSC: smart card redirection', Ëµï¿½ï¿½ï¿½ï¿½ï¿½ñ²»¿ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_smartcard_enable_failure_is_reported), ï¿½ï¿½ï¿½ï¿½ 'cannot enable redirection' Ö®ï¿½ï¿½ 700 ï¿½Ö·ï¿½ï¿½Ú³ï¿½ï¿½ï¿½ 'MessageBoxW('ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1 Ê§ï¿½ï¿½(724); ï¿½ï¿½ï¿½ï¿½ MessageBoxW ï¿½Óºï¿½×º -> ï¿½ï¿½ 1(724) -> ï¿½Ö¸ï¿½ -> clean-first Ë«ï¿½ï¿½ 67/421 0e0w -> È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w -> ctest 116/116 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ÊµÈ±ï¿½ï¿½ winscard.dll ï¿½ï¿½ï¿½ï¿½ï¿½ÂµÄµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½
+## ï¿½ï¿½888: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½ï¿½ï¿½ï¿½Ë¿É¼ï¿½(ï¿½Ş¸ï¿½, #18, ï¿½ï¿½#13/#14/#16/#17Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö» printf ï¿½ï¿½ return 2: (1) --rdp-file ï¿½ò²»¿ï¿½; (2) .rdp ï¿½ï¿½ full address ï¿½ï¿½Ğ§; (3) Æ¾ï¿½ï¿½È±Ê§ï¿½ï¿½ .rdp ï¿½ï¿½ prompt for credentials:i:0ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½Ş¿ï¿½ï¿½ï¿½Ì¨, ï¿½ï¿½ï¿½ï¿½Ö±ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½ï¿½ï¿½ï¿½ÎºÎ´ï¿½?ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ïµï¿½Ê§ï¿½ï¿½ï¿½ï¿½Ì¬ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ MessageBoxW(ERROR Í¼ï¿½ï¿½), ï¿½Ö±ï¿½Ëµï¿½ï¿½: ï¿½Ş·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½(ï¿½ï¿½Â·ï¿½ï¿½)/ ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½È±ï¿½Ù¿ï¿½ï¿½ï¿½ full address / Æ¾ï¿½ï¿½È±Ê§ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½Ö¹ï¿½ï¿½Ê¾ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_startup_failures_are_reported_before_exit), ï¿½ï¿½ 3 ï¿½ï¿½ï¿½ï¿½Ç¸ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 700 ï¿½Ö·ï¿½ï¿½Úµï¿½ MessageBoxW(ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 3 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(749x3)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ MessageBoxW ï¿½Ä³ï¿½ MessageBoxWMUT -> ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ï¿½ï¿½(749)ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ left=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: clean-first Ë«ï¿½ï¿½ 68/427 0e0w -> È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w -> ctest 116/116 100% passedï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½Ò»ï¿½ï¿½Ê§ï¿½ï¿½: ï¿½Ö·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î´ï¿½Õºï¿½(C2001, 1310/1554-1556), ï¿½Ñ°ï¿½ï¿½ï¿½È·Æ´ï¿½ï¿½(L"... " ï¿½ï¿½ï¿½ï¿½ L"...")ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½Ë«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½
+## ï¿½ï¿½889: --save-rdp ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü¾ï¿½Ä¬(ï¿½Ş¸ï¿½, #19, ï¿½ï¿½#13/#14/#16/#17/#18Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: --save-rdp ï¿½ï¿½ï¿½ï¿½ï¿½Ú±ï¿½ï¿½ï¿½Â·ï¿½ï¿½ï¿½ï¿½ 3 ï¿½ï¿½Ê§ï¿½ï¿½(cannot encode / cannot write / write failed)Ö» printf ï¿½ï¿½ return 2, ï¿½ï¿½ï¿½ï¿½Ë«ï¿½ï¿½Ê±ï¿½ï¿½ï¿½ÎºÎ·ï¿½ï¿½ï¿½ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ MessageBoxW(WARNING Í¼ï¿½ï¿½, 'RTSC: connection file not saved', ï¿½ï¿½Â·ï¿½ï¿½ï¿½ï¿½Ëµï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_save_rdp_flag_reports_and_carries_live_settings), 3 ï¿½ï¿½ï¿½ï¿½Ç¸ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 700 ï¿½Ö·ï¿½ï¿½Úºï¿½ MessageBoxW(ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 6 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(772/773/774 + 786x3)ï¿½ï¿½
+- ï¿½ï¿½Òªï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ò²ï¿½ï¿½ color_bpp/tls/smartcard, ï¿½ï¿½ï¿½ï¿½ï¿½ë±¨ C2065 'rdpdr' Î´ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ rdpdr ï¿½Ğ²ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½Ã²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½Ñ»ï¿½ï¿½Ë²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Õ­Îªï¿½ï¿½Ğ£ï¿½éµ¯ï¿½ï¿½(ï¿½ï¿½×¢ï¿½ï¿½Ëµï¿½ï¿½ live-value ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú»á»°ï¿½Ú±ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½875/876/878/879 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½å¸´ï¿½ï¿½: ï¿½Ã±ï¿½ï¿½ï¿½Ê§ï¿½ï¿½ï¿½Ú¼ï¿½ï¿½ï¿½Ô¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ 69/438 È«ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½Ù´ï¿½ï¿½ï¿½Ö¤"ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½"(ï¿½ï¿½888 ï¿½Ñ¼ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ MessageBoxW -> MessageBoxWMUT, ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ï¿½ï¿½(781)ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ left=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: clean-first Ë«ï¿½ï¿½ 69/434 0e0w -> È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w -> ctest 116/116 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ÊµĞ´ï¿½ï¿½Ê§ï¿½ÜµÄµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½
+## ï¿½ï¿½890: ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½à´°ï¿½Ú±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, #21)(ï¿½ï¿½ï¿½)
+- ï¿½ó±¨³ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¶ï¿½ï¿½Ëµï¿½ï¿½ï¿½ï¿½ï¿½Ô¤ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½ã´¦ï¿½ï¿½"(kCmdZoomPresetFirst/kCmdToggleSmartSizing/kCmdFit ï¿½ï¿½ main.cpp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½), È¡Ö¤ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ApplyZoomInput(src/client/view.cpp) ï¿½ï¿½ kUiCommand ï¿½ï¿½Ö§ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, main.cpp ï¿½ï¿½Í¼ï¿½ï¿½ï¿½Æ¶Î¶ï¿½ï¿½ï¿½ï¿½Ğ·Ç¹ï¿½ï¿½ï¿½ï¿½Â¼ï¿½ï¿½ï¿½ï¿½Ã¸Ãºï¿½ï¿½ï¿½; test_view.cpp ï¿½ï¿½ zoom_menu_command_selects_each_preset ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ 13 ï¿½ï¿½ï¿½ï¿½ 72/7607 È«ï¿½Ì¡ï¿½ï¿½ï¿½ï¿½ï¿½Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ë¡£
+- ï¿½ï¿½È±ï¿½ï¿½: ï¿½ï¿½Í¼ï¿½ï¿½ï¿½ï¿½ consumed ï¿½ï¿½Ö§Ö»ï¿½ï¿½ windows[0] ï¿½ï¿½ SetTitle, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä²Ëµï¿½ï¿½ï¿½Ñ¡Ñ­ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> /multimon ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Í£ï¿½ï¿½ï¿½Ú¾ï¿½ï¿½ï¿½ï¿½ï¿½Öµ, ï¿½ï¿½ï¿½Ú¼ï¿½×´Ì¬ï¿½ï¿½Ò»ï¿½Â¡ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½Îª for (auto& w : windows) w->SetTitle(title)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_zoom_updates_every_window_title), ï¿½ï¿½ï¿½Ô¸Ã¿é²»ï¿½ï¿½ windows[0]->SetTitle(title) ï¿½Òºï¿½ w->SetTitle(title)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(800/801); ï¿½ï¿½ï¿½ï¿½(ï¿½Ä»ï¿½ windows[0]->SetTitle)ï¿½ï¿½ 2 -> ï¿½Ö¸ï¿½ left=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: clean-first Ë«ï¿½ï¿½ 70/437 0e0w -> È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w -> ctest 116/116 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: /multimon ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ÂµÄ±ï¿½ï¿½ï¿½Í¬ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½
+## ï¿½ï¿½891: ï¿½ï¿½ï¿½ï¿½ï¿½Ğ±ï¿½ï¿½ï¿½Ö»ï¿½ï¿½ï¿½×´ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, #22, #21Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½á»°ï¿½ï¿½Ê¼Ç°ï¿½ï¿½ kConnecting ï¿½ï¿½ï¿½ï¿½Ö»ï¿½ï¿½ windows[0] ï¿½ï¿½ï¿½ï¿½, /multimon ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ï¿½ï¿½Ú±ï¿½ï¿½ï¿½Ä¬ï¿½Ï±ï¿½ï¿½ï¿½, Ö±ï¿½ï¿½ï¿½ï¿½È¾Ñ­ï¿½ï¿½ï¿½Å±ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½Ò½ï¿½ï¿½ï¿½×¢ï¿½ï¿½Ç¿ï¿½ï¿½"ï¿½ï¿½á»°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½Îª for (auto& w : windows) w->SetTitle(WindowTitleText(host, port, zs, kConnecting))ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_connecting_title_reaches_every_window), ï¿½ï¿½ 'WindowConnectionState::kConnecting));' ÎªÃªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç° 400 ï¿½Ö·ï¿½: ï¿½ï¿½ï¿½Ãºï¿½ windows[0]->SetTitle(, ï¿½ï¿½ï¿½ëº¬ w->SetTitle(ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(820/821); ï¿½ï¿½ï¿½ï¿½Ä»ï¿½ windows[0]->SetTitle ï¿½ï¿½ 2 -> ï¿½Ö¸ï¿½ left=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: clean-first Ë«ï¿½ï¿½ 71/440 0e0w -> È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w -> ctest 116/116 100% passedï¿½ï¿½
+- Í¬ï¿½ï¿½ï¿½Å²ï¿½: main.cpp ï¿½ï¿½ 35 ï¿½ï¿½ windows[0] ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½Ë¶Ô·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½È¾/ï¿½ï¿½ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½/DPI ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ±ï¿½Òª(ï¿½ï¿½È¾Ä¿ï¿½ï¿½ï¿½ï¿½ windows[0] ï¿½ï¿½ surface), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ëµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½ï¿½ï¿½ï¿½ï¿½Ñ¸ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ±ï¿½ï¿½ï¿½ï¿½à¡£
+- Î´ï¿½ï¿½Ö¤: /multimon ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½
+## ï¿½ï¿½892: È«ï¿½ï¿½Ë«ï¿½ï¿½ï¿½Ã»Ø¹é±©Â¶ Debug ï¿½ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, #23, use-after-free)(ï¿½ï¿½ï¿½)
+- ï¿½ï¿½ï¿½ï¿½: ï¿½×´ï¿½Ö´ï¿½ï¿½ ctest -C Debug È«ï¿½ï¿½, rdpei_client Ê§ï¿½ï¿½(unhandled-seh, 0xC0000005)ï¿½ï¿½Õ»: ~RdpeiClient -> StopCapture -> device_->ok() -> device_->Close()ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: tests/test_rdpei_client.cpp ï¿½ï¿½ Harness ï¿½ï¿½Ô±ï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½Îª sent/transport/client/device/sinkï¿½ï¿½C++ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> device(unique_ptr) ï¿½ï¿½ï¿½Í·ï¿½, ï¿½ï¿½ï¿½ ~RdpeiClient ï¿½ï¿½ StopCapture() ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ device_ï¿½ï¿½Release ï¿½ï¿½ï¿½Ú´ï¿½Ò³Î´ï¿½ï¿½ï¿½Õ¶ï¿½ï¿½ï¿½ï¿½Ò²ï¿½ï¿½ï¿½, Ö»ï¿½ï¿½ Debug ï¿½ï¿½Â¶ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½Îª sent/transport/device/sink/client, Ê¹ client ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ×¢ï¿½ï¿½Ëµï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È·ï¿½ï¿½Ô¼ï¿½ï¿½ï¿½ï¿½ï¿½Ç·ï¿½ï¿½
+- ï¿½ï¿½Ö¤: ï¿½Ş¸ï¿½Ç° Debug ï¿½ï¿½ï¿½ï¿½ EXIT=3 + crash dump(rtsc_rdpei_client_tests-20261129-075752)ï¿½ï¿½ï¿½Ş¸ï¿½ï¿½ï¿½ 12 tests/95 checks EXIT=0ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½Ë³ï¿½ï¿½ï¿½ï¿½ï¿½ client ï¿½ï¿½ device Ö®Ç° -> Debug ï¿½Ù´ï¿½ unhandled-seh(EXIT=3); ï¿½Ö¸ï¿½ï¿½ï¿½ EXIT=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: Debug ctest 116/116 100% passed; Release ctest 116/116 100% passed; ï¿½ï¿½ï¿½ï¿½ï¿½Ã¹ï¿½ï¿½ï¿½ 0e0wï¿½ï¿½
+- ï¿½ï¿½Ñµ: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½Ä¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö®ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; Release Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½ UBï¿½ï¿½
+## ï¿½ï¿½893: ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½ C9 Í¬ï¿½ï¿½ï¿½Å²ï¿½(ï¿½Å²ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½È±ï¿½ï¿½)(ï¿½Å²ï¿½ï¿½ï¿½ï¿½)
+- ï¿½ï¿½Î§: include ï¿½ï¿½ 27 ï¿½ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ï¿½Ã³ï¿½Ô± + 5 ï¿½ï¿½ channel ï¿½Í»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + main.cpp ï¿½á»°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½ + Client ï¿½Ú²ï¿½ï¿½ï¿½Ô±Ë³ï¿½ï¿½
+- ï¿½ï¿½Æ·ï¿½ï¿½Ë¶ï¿½(È«ï¿½ï¿½ï¿½ï¿½È·, ï¿½ï¿½ï¿½ï¿½Ä¶ï¿½):
+  * main.cpp: transport(1825) ï¿½ï¿½ï¿½ï¿½ client(1898); local_clipboard(2066) ï¿½ï¿½ï¿½ï¿½ cliprdr(2078); serial/printer_backend(2168/2199) ï¿½ï¿½ï¿½ï¿½ rdpdr(2231); drdynvc(2494) ï¿½ï¿½ï¿½ï¿½ disp/rdpgfx/rdpusb(2495/2496/2682)ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Â½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ù¡ï¿½
+  * client.h: audio_input_transport_(413) ï¿½ï¿½ï¿½ï¿½ audio_input_(414)ï¿½ï¿½
+  * Client ï¿½ï¿½ï¿½ï¿½Ê½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú·ï¿½ï¿½ï¿½ transportï¿½ï¿½
+  * CliprdrClient/RdpsndClient ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ default, ï¿½ï¿½ï¿½ï¿½ï¿½Ê½ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½; RdpeiClient/RdpUsbClient/RdpdrClient Ö»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ RemoveListener / ï¿½Ø±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô´, ï¿½ï¿½ main.cpp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½Ö¤ï¿½ï¿½È«ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½È±ï¿½İ½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ tests/test_rdpei_client.cpp ï¿½ï¿½ Harness(ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½892), ï¿½ï¿½Æ·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Í¬ï¿½ï¿½ï¿½ï¿½ï¿½â¡£
+- Î´ï¿½ï¿½Ö¤: Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê± UAF ï¿½ï¿½ï¿½(ï¿½ï¿½ ASan/PageHeap ï¿½ï¿½ï¿½ï¿½), ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½Ä¾ï¿½Ì¬ï¿½ï¿½Ö¤ï¿½ï¿½
+## ï¿½ï¿½894: CLI ï¿½ï¿½ï¿½ï¿½ß´ç·¶Î§ï¿½ï¿½Ğ­ï¿½é²»Ò»ï¿½ï¿½(ï¿½Ş¸ï¿½, #24)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ParseDimensionArg ï¿½ï¿½ï¿½ï¿½ 1..65535, ï¿½ï¿½ï¿½ï¿½Öµï¿½ï¿½ï¿½ï¿½Òªï¿½ï¿½ï¿½ï¿½ DISPLAYCONTROL ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î§ 200..8192 ([MS-RDPEDISP] 2.2.2.2.1, include/rtsc/proto/display_control.h:50 "200..8192")ï¿½ï¿½--width 100 --disp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ MakePrimaryMonitorFromViewport ï¿½ï¿½Ä¬Ê§ï¿½Ü¡ï¿½
+- Êµï¿½ï¿½: ParseDimensionArg ï¿½ï¿½Îª 200..8192, ï¿½ï¿½ï¿½ï¿½ kMinDesktopDimension=200 / kMaxDesktopDimension=8192, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä°ï¿½Í¬ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_cli_args.cpp +1(cli_parse_dimension_enforces_the_protocol_desktop_range): ï¿½ï¿½ï¿½ï¿½ 200/1024/8192, ï¿½Ü¾ï¿½ 199/8193/100; ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ParseOptionalDim ï¿½Ô½ï¿½ï¿½ï¿½ 0/1(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ --multimon ï¿½È¿ï¿½ï¿½ï¿½, ï¿½ï¿½Ó¦ï¿½ï¿½ï¿½Ã³ß´ç·¶Î§)ï¿½ï¿½
+- ï¿½ï¿½ï¿½Ğ²ï¿½ï¿½ï¿½Í¬ï¿½ï¿½: cli_parse_dimension_requires_a_positive_decimal ï¿½ï¿½ "65535" ï¿½ï¿½ï¿½Ô¸ï¿½Îª "8192"(ï¿½ï¿½Î§ï¿½Õ½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È·ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 3 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(107/108/109); ï¿½ï¿½ï¿½ï¿½(value < kMinDesktopDimension - 100)ï¿½ï¿½ 2(107/109) -> ï¿½Ö¸ï¿½ left=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: clean-first Ë«ï¿½ï¿½ 7/62 0e0w -> È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w -> Release 116/116 + Debug 116/116 Ë«ï¿½ï¿½ï¿½ï¿½ 100% passedï¿½ï¿½
+- Æ«ï¿½ï¿½ï¿½Â¼: ï¿½ï¿½ï¿½ì³¢ï¿½ï¿½ï¿½ï¿½ï¿½Î´ï¿½ï¿½ï¿½ C2220(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½/Î´ï¿½ï¿½ï¿½ï¿½), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ Replace È«ï¿½ï¿½Æ¥ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ParseOptionalDim ï¿½ï¿½ else ï¿½ï¿½Ö§ï¿½ï¿½ï¿½Æ»ï¿½ï¿½Ä¼ï¿½; ï¿½Ñ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¼ï¿½ï¿½ï¿½ï¿½ï¿½Ø½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ó¦ï¿½ï¿½ï¿½Ş¸ï¿½, ï¿½ï¿½ï¿½Õ±ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½ï¿½Ö³ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ãµï¿½ (kMinDesktopDimension - 100) ï¿½ÅµÃµï¿½ï¿½ï¿½Ğ§ï¿½ï¿½Ö¤ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµ --width 199 --disp ï¿½Ä¶Ëµï¿½ï¿½Ë¾Ü¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½Ú½ï¿½ï¿½ï¿½ï¿½Ú¾Ü¾ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½á»°)ï¿½ï¿½
+## ï¿½ï¿½895: --port 0 ï¿½ï¿½Ä¬ï¿½ï¿½ï¿½ï¿½ 3389(ï¿½Ş¸ï¿½, #25)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ParsePort ï¿½ï¿½ï¿½ï¿½ 0..65535 ï¿½ï¿½ï¿½ï¿½ RDP Ä¿ï¿½ï¿½Ë¿ï¿½ï¿½ï¿½ --ui-debug-port ï¿½ï¿½ï¿½Ã¡ï¿½--port 0 / Î»ï¿½Ã²ï¿½ï¿½ï¿½ "0" Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ResolveEndpoint(mstsc_args.cpp) ï¿½ï¿½ "explicit_port != 0 ? explicit_port : 3389" ï¿½ï¿½ 0 ï¿½ï¿½ï¿½ï¿½"Î´ï¿½ï¿½ï¿½ï¿½", ï¿½ï¿½ï¿½ï¿½ï¿½Ã»ï¿½ï¿½ï¿½È·ï¿½ï¿½ï¿½ï¿½ 0 È´ï¿½ï¿½ï¿½ï¿½ 3389ï¿½ï¿½
+- ï¿½Ø¼ï¿½È¡Ö¤: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¶ï¿½"ParsePort Ó¦ï¿½Ü¾ï¿½ 0", ï¿½ï¿½ test_cli_args.cpp:51 ï¿½ï¿½ï¿½Ğ¶ï¿½ï¿½ï¿½ ParsePort("0") Îªï¿½ï¿½, ×·ï¿½é·¢ï¿½ï¿½ ui_debug_server.h:67 ï¿½ï¿½È· "Port 0 asks the OS for an ephemeral port" ï¿½ï¿½ï¿½ï¿½ 0 ï¿½ï¿½ --ui-debug-port ï¿½ÇºÏ·ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ï¿½Õ½ï¿½ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ cli::ParseTargetPort(text,out) = ParsePort ï¿½ï¿½Ü¾ï¿½ 0(ï¿½ï¿½ï¿½ï¿½ï¿½Ä°ï¿½ "must be at least 1"); main.cpp ï¿½ï¿½Í¬ï¿½ï¿½×ªï¿½ï¿½; ï¿½ï¿½Î»ï¿½Ã²ï¿½ï¿½ï¿½Ä¿ï¿½ï¿½Ë¿Ú¸ï¿½ï¿½ï¿½ ParseTargetPort(--ui-debug-port ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ParsePort)ï¿½ï¿½cli_args.h ×¢ï¿½ï¿½Ëµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ì¡£
+- ï¿½ï¿½ï¿½ï¿½: test_cli_args.cpp +1(cli_port_parser_distinguishes_unset_from_explicit_zero): ParsePort("0") ï¿½ï¿½ï¿½ï¿½(ephemeral ï¿½ï¿½ï¿½å±£È«), ParseTargetPort ï¿½Ü¾ï¿½ 0/65536/abcï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 1/3389/65535ï¿½ï¿½
+- ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ C3861 ParseTargetPort Î´ï¿½ï¿½ï¿½ï¿½(3 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ParseTargetPort ï¿½ï¿½ if (value == 0) ï¿½ï¿½ if (value == 0 && false) -> ï¿½ï¿½ 1(130) -> ï¿½Ö¸ï¿½ left=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ MAIN_EXIT=0; clean-first Ë«ï¿½ï¿½ 8/69 0e0w; È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; Release 116/116 + Debug 116/116 Ë«ï¿½ï¿½ï¿½ï¿½ 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµ --port 0 ï¿½Ä¶Ëµï¿½ï¿½Ë¾Ü¾ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½Ú½ï¿½ï¿½ï¿½ï¿½Ú¾Ü¾ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½á»°)ï¿½ï¿½
+## ï¿½ï¿½896: .rdp session bpp Â© 4bpp(ï¿½Ş¸ï¿½, #26)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: src/config/rdp_file.cpp ï¿½ï¿½ "session bpp" ï¿½ï¿½ï¿½ï¿½Ö»ï¿½ï¿½ï¿½ï¿½ 8/15/16/24/32, Â© 4ï¿½ï¿½ï¿½ï¿½Ğ­ï¿½ï¿½ï¿½ ApplyClientColorDepth Ö§ï¿½ï¿½ 4(HIGH_COLOR_4BPP, connect_machine.cpp:617)ï¿½ï¿½CLI ï¿½ï¿½ --bpp Ò²ï¿½ï¿½ï¿½ï¿½ 4 -> ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¿ï¿½ï¿½Ãµï¿½ .rdp Ğ´ session bpp:i:4 ï¿½ï¿½ï¿½ï¿½Ä¬ï¿½ï¿½ï¿½Ô»ï¿½ï¿½ï¿½Ä¬ï¿½Ï¡ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½Öµï¿½ï¿½ï¿½ 4ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_rdp_file.cpp ï¿½ï¿½ rdp_file_round_trips_session_bpp ï¿½Ú¼ï¿½ 4bpp ï¿½ï¿½ï¿½ï¿½(Ö±ï¿½Ó½ï¿½ï¿½ï¿½ + Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½), ï¿½ï¿½ï¿½ï¿½"È«ï¿½ï¿½ï¿½ï¿½ï¿½"Ñ­ï¿½ï¿½ï¿½ï¿½Îª {4,8,15,16,24,32}ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 3 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(588/592/600); ï¿½ï¿½ï¿½ï¿½(ï¿½Æ³ï¿½ depth == 4 ||)ï¿½ï¿½ 3 -> ï¿½Ö¸ï¿½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: MAIN_EXIT=0; clean-first Ë«ï¿½ï¿½ 30/214 0e0w; È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: 4bpp ï¿½á»°ï¿½Ä¶Ëµï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+## ï¿½ï¿½897: ï¿½ï¿½ï¿½æ¶ªÊ§ Experience/ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, #27, ï¿½ï¿½ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½È±Ê§ï¿½ï¿½(1) BuildSessionRdpFile Ö»ï¿½ï¿½ GUI ï¿½Ô¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¶ï¿½, 15 ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(connection typeï¿½ï¿½9 ï¿½ï¿½ï¿½ï¿½ï¿½Ü±ï¿½Ö¾ï¿½ï¿½keyboardhookï¿½ï¿½enablecredsspsupportï¿½ï¿½autoreconnection enabledï¿½ï¿½remoteapplicationmodeï¿½ï¿½dynamic resolutionï¿½ï¿½prompt for credentials)ï¿½ï¿½ï¿½Ö½á¹¹Ä¬ï¿½ï¿½; (2) WriteRdpFile ï¿½ï¿½ï¿½ï¿½Ã»ï¿½ï¿½ connection type ï¿½ï¿½ 9 ï¿½ï¿½ï¿½ï¿½ï¿½Ü±ï¿½Ö¾ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½ï¿½Ö§(Ö»ï¿½Ğ½ï¿½ï¿½ï¿½)ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½ò¿ª´ï¿½ï¿½ï¿½Ğ©ï¿½ï¿½ï¿½Ãµï¿½ .rdp ï¿½Ù±ï¿½ï¿½ï¿½, È«ï¿½ï¿½ï¿½ï¿½Ê§, ï¿½Ø¿ï¿½ï¿½Ãµï¿½ï¿½ï¿½Í¬ï¿½á»°ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ rtsc::config::CarryConsumedSettings(from, to), ï¿½ï¿½ï¿½ï¿½Ô´ï¿½Ö¶ï¿½ set Ê±ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ mstsc ï¿½ï¿½"Ê¡ï¿½ï¿½=Ä¬ï¿½ï¿½"); WriteRdpFile ï¿½ï¿½ connection type + 9 ï¿½ï¿½ï¿½ï¿½ï¿½Ü±ï¿½Ö¾ï¿½ï¿½Ğ´ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ _set Îªï¿½ï¿½ï¿½ï¿½); main.cpp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(BuildSessionRdpFile ï¿½ï¿½)ï¿½ï¿½ï¿½ï¿½ CarryConsumedSettings(have_rdp_file Ê±), ï¿½ï¿½ï¿½ï¿½ const ï¿½ï¿½Îªï¿½É±ä¡£
+- ï¿½ï¿½ï¿½ï¿½: test_rdp_file.cpp +1(rdp_file_save_preserves_experience_and_connection_settings): Ô´ï¿½Ä¼ï¿½Ğ´È« 15 ï¿½ï¿½ -> ï¿½ï¿½ï¿½ï¿½Ğ£ï¿½ï¿½ -> Build+Carry+Write+Parse -> ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Öµ/set ï¿½ï¿½Ö¾/PerformanceFlagsOverride Î»ï¿½ï¿½
+- ï¿½ï¿½Ö¤: C2039 CarryConsumedSettings ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; Êµï¿½ï¿½ API ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 5 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(connection_type 0ï¿½ï¿½perf Î»Îª 0) -> Ö¤ï¿½ï¿½ WriteRdpFile È±Ğ´ï¿½ï¿½ï¿½ï¿½Ö§ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: CarryConsumedSettings ï¿½ï¿½ to.disable_wallpaper_set ï¿½ï¿½ false -> ï¿½ï¿½ 1(729) -> ï¿½Ö¸ï¿½ left=0ï¿½ï¿½
+- ï¿½ï¿½Ö¤: MAIN_EXIT=0; clean-first Ë«ï¿½ï¿½ 31/241 0e0w; È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; Release 116/116 + Debug 116/116 Ë«ï¿½ï¿½ï¿½ï¿½ 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµ mstsc ï¿½ï¿½ï¿½ï¿½Ğ©ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î´ï¿½ï¿½ï¿½â²¿ï¿½ï¿½ï¿½Õ¡ï¿½
+## ï¿½ï¿½898: .rdp ï¿½Ö¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + ï¿½ï¿½È¾ï¿½ï¿½ï¿½ï¿½ï¿½Ë¶ï¿½ + ï¿½ï¿½ï¿½ï¿½Ã¼ï¿½(ï¿½Å²ï¿½ï¿½ï¿½ï¿½)
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(builder ï¿½ï¿½Öµ / CarryConsumedSettings / WriteRdpFile Ğ´ï¿½ï¿½): ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È¡ï¿½ï¿½ï¿½İ¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> WRITER_BUT_NOT_CARRIED=0, ï¿½Ş²ï¿½ï¿½ï¿½È±ï¿½Ú¡ï¿½NEVER_CARRIED ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ comports/printers/span ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½ BuildSessionRdpFile ï¿½Äºï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(rdp_file.h:171-173), ï¿½Ç½á¹¹ï¿½ï¿½ï¿½Ö¶ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ó±¨¡ï¿½
+- Ğ´ï¿½ë°²È«: WriteRdpFile ï¿½ï¿½ 9 ï¿½ï¿½ï¿½Ö·ï¿½ï¿½ï¿½ï¿½Ö¶ï¿½Í³Ò» HasLineBreak ï¿½ï¿½ï¿½, ï¿½ï¿½Ò»Îªï¿½æ¼´ï¿½ï¿½ï¿½Ø¿Õ´ï¿½(ï¿½Ü¾ï¿½Ğ´ï¿½ï¿½), ï¿½ï¿½×¢ï¿½ï¿½ï¿½æ¡£
+- ï¿½ï¿½ï¿½ï¿½ï¿½ß½ï¿½: ParseRdpFile ï¿½ï¿½ï¿½ï¿½É¨ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ '\n' È±Ê§(Ä©ï¿½ï¿½)ï¿½ï¿½ '\r' ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½Öµï¿½ï¿½Ç·ï¿½Öµï¿½ï¿½ SetInt ï¿½Ä·ï¿½Î§ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½È¾ï¿½ï¿½ï¿½ï¿½: view_dirty Îªï¿½ï¿½Ê±ï¿½ï¿½"Ô´ï¿½ï¿½ï¿½ï¿½È«ï¿½ß´ï¿½"ï¿½ï¿½ï¿½ï¿½ dirty ï¿½ï¿½ï¿½ï¿½(main.cpp:4244-4253), ×¢ï¿½ï¿½ï¿½ï¿½È·Ëµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ï¿½Ö¡ï¿½ï¿½ï¿½ï¿½Ö»ï¿½ï¿½Ò»ï¿½Ç¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½Ã¼ï¿½(W8): plan.md 224665B/1579 ï¿½ï¿½ -> 3724B(129 ï¿½Â½Ú²Ãµï¿½ï¿½ï¿½ï¿½ 20), ï¿½ï¿½Ê·ï¿½éµµ .opencode/plan-archive.md(217481B); process.md 169807B -> 19904B(ï¿½Ãµï¿½ï¿½ï¿½ï¿½ 20 ï¿½Â½ï¿½), ï¿½éµµ .opencode/process-archive.md(147770B); memory.md(ï¿½ï¿½Ä¿ï¿½á¹¹ï¿½Äµï¿½, ï¿½ï¿½ï¿½ï¿½Ë®)ï¿½ï¿½ discover.md(50 ï¿½ï¿½)ï¿½ï¿½ï¿½ï¿½Ô­ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¶ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È¾ï¿½Ë¶Ô¾ï¿½Î´ï¿½ï¿½ï¿½ï¿½È±ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½Îª"ï¿½ï¿½È±ï¿½ï¿½", ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½ï¿½ï¿½È¡Ö¤ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½Ì¬ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Äµï¿½ï¿½Ã¼ï¿½)ï¿½ï¿½
+## ï¿½ï¿½899: --record-microphone Â¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë¿É¼ï¿½(ï¿½Ş¸ï¿½, #28)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: RdpeiClient::recording_path() ï¿½ï¿½ GUI ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(main.cpp ï¿½ï¿½ï¿½ï¿½ 0)ï¿½ï¿½Â¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ MSG_SNDIN_OPEN Ê±ï¿½Å´ï¿½ï¿½Ä¼ï¿½, ï¿½ï¿½Ê§ï¿½ï¿½Ê± rdpei_client.cpp:236 Ö» recording_path_.clear(), ï¿½ï¿½ï¿½Îºï¿½ï¿½Ã»ï¿½ï¿½É¼ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½--record-microphone ï¿½Ã»ï¿½ï¿½È²ï¿½Öªï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, Ò²ï¿½ï¿½Öªï¿½ï¿½Â¼ï¿½ï¿½ï¿½ï¿½ÊµÊ§ï¿½ï¿½ï¿½Ë¡ï¿½
+- Êµï¿½ï¿½: ï¿½á»°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ü´ï¿½(bitmap_cache ï¿½ï¿½ï¿½Ö®ï¿½ï¿½)ï¿½ï¿½ï¿½ï¿½: record_microphone Îªï¿½ï¿½Ê±ï¿½ï¿½ client.audio_input()->recording_path(), ï¿½Ç¿Õ´ï¿½Ó¡ "audio-input: microphone recording saved to %s", Îªï¿½Õ´ï¿½Ó¡ "...was requested but no file was written (capture never started or the file could not be opened)"ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_microphone_recording_is_reported_to_the_operator), ï¿½ï¿½ï¿½ï¿½ main.cpp ï¿½ï¿½ recording_path()(ï¿½Ş¸ï¿½Ç°Îª 0 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½Í¬Ê±ï¿½ï¿½ï¿½ï¿½ audio_input() ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ "recording" ï¿½Ó´ï¿½ ï¿½ï¿½ï¿½ï¿½ audio_input() ï¿½ï¿½ï¿½ï¿½ 3 ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¡ï¿½"recording" ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ß¶ï¿½ï¿½Ç¼ï¿½ï¿½ï¿½Ô´; ï¿½ï¿½ï¿½Õ½ï¿½Îªï¿½ï¿½ recording_path()ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(839); ï¿½ï¿½ï¿½ï¿½ input->recording_path() ï¿½ï¿½ std::string() -> ï¿½ï¿½ 1(839) -> ï¿½Ö¸ï¿½(ï¿½ï¿½ï¿½ï¿½ 1 ï¿½ï¿½, L4947)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: MAIN_EXIT=0; clean-first Ë«ï¿½ï¿½ 72/441 0e0w; È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; Release 116/116 + Debug 116/116 Ë«ï¿½ï¿½ï¿½ï¿½ 100% passedï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµï¿½ï¿½Ë·ï¿½á»°ï¿½Âµï¿½Â¼ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ WAV Í·ï¿½ï¿½È·ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ + Â¼ï¿½ï¿½ï¿½è±¸)ï¿½ï¿½
+## ï¿½ï¿½900: ï¿½ï¿½Ë·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½Ş¸ï¿½, #29, #28Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: RdpeiClient ï¿½ï¿½ data_incoming_count() / bytes_captured() ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ï¼ï¿½ï¿½ï¿½(Ã¿Ö¡ï¿½ï¿½ rdpei_client.cpp:311/317 ï¿½ï¿½ï¿½ï¿½), ï¿½ï¿½È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ß¡ï¿½ï¿½ï¿½Ë·ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½Ş·ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î´ï¿½ï¿½ SNDIN_DATA"ï¿½ï¿½"ï¿½ï¿½ï¿½Ø²É¼ï¿½Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½á»°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ü´ï¿½(Â¼ï¿½ï¿½ï¿½ï¿½ï¿½Ö®ï¿½ï¿½)ï¿½ï¿½ï¿½ï¿½: Ö»Òª client.audio_input() ï¿½Ç¿Õ¾Í´ï¿½Ó¡ "<n> data blocks, <m> capture bytes"ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_microphone_input_counters_are_reported), ï¿½ï¿½ï¿½ï¿½ main.cpp Í¬Ê±ï¿½ï¿½ data_incoming_count() ï¿½ï¿½ bytes_captured()(ï¿½Ş¸ï¿½Ç°ï¿½ï¿½Îª 0 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(854/855); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½ï¿½æ»»Îª 0u/0 -> ï¿½ï¿½ 2(854/855) -> ï¿½Ö¸ï¿½(L4962 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: MAIN_EXIT=0; clean-first Ë«ï¿½ï¿½ 73/443 0e0w; È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; Release 116/116 + Debug 116/116ï¿½ï¿½
+- C9 Í¬ï¿½ï¿½ï¿½Å²ï¿½: É¨ï¿½ï¿½ include ï¿½ï¿½ 403 ï¿½ï¿½ getter, ï¿½ï¿½ï¿½ï¿½ 233 ï¿½ï¿½ï¿½ï¿½ src/tools ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½ï¿½Ò»ï¿½ï¿½ï¿½ï¿½ï¿½È·ï¿½Ï¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½×¨ï¿½ï¿½(*_for_test)ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(rdpdr_server/rdpsnd_server ï¿½ï¿½)ï¿½ï¿½Ğ­ï¿½ï¿½ï¿½Ú²ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã»ï¿½ï¿½É¸ï¿½È±ï¿½ï¿½; ï¿½ï¿½ï¿½ï¿½Ö»ï¿½ï¿½ï¿½Ë¿Í»ï¿½ï¿½Ë²ï¿½ï¿½Ã»ï¿½ï¿½É¸Ğµï¿½ï¿½ï¿½Ë·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµï¿½ï¿½Ë·ï¿½á»°ï¿½Ğ¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + Â¼ï¿½ï¿½ï¿½è±¸ï¿½ï¿½
+## ï¿½ï¿½901: ï¿½Í»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ getter ï¿½ï¿½ï¿½(ï¿½ï¿½Ö¤Î±, ï¿½ï¿½Ä¶ï¿½)(ï¿½Å²ï¿½ï¿½ï¿½ï¿½)
+- É¨ï¿½è·¶Î§: include/rtsc/client ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ getter, ï¿½ï¿½ src/tools È«ï¿½ï¿½ï¿½È¶ï¿½, ï¿½Ãµï¿½ 2 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½: audio_input_attached() ï¿½ï¿½ slowpath_rejected_pdu_dump()ï¿½ï¿½
+- ï¿½ï¿½Ö¤Î±: ï¿½Ò¾İ´ï¿½ï¿½Ğ¶ï¿½"ï¿½ï¿½Â·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ PDU ï¿½ï¿½ï¿½Í¨Â·ï¿½ï¿½×ª"ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ gui_rejected_slowpath_pdu_is_reported(ï¿½ï¿½ï¿½ï¿½ main.cpp ï¿½ï¿½ SetRejectedPduSink)ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Úºï¿½Ö¤ï¿½×¶ï¿½Ö±ï¿½ï¿½Í¨ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ È¡Ö¤ï¿½ï¿½ï¿½ï¿½ main.cpp:1949 ï¿½ï¿½ï¿½Ñ½ï¿½ï¿½ï¿½: RTSC_PDU_REJECT_TRACE ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê± fopen Ä¿ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ client.SetRejectedPduSink(...) Ğ´ï¿½ï¿½Ê®ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¡ï¿½slowpath_rejected_pdu_dump() Ö»ï¿½ï¿½Í¬Ò»ï¿½ï¿½ï¿½İµï¿½ï¿½ï¿½Ò»ï¿½ï¿½ï¿½ï¿½, Ä¬ï¿½ï¿½Â·ï¿½ï¿½ï¿½ï¿½ï¿½Ş¸Ã»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½É¼ï¿½, ï¿½ï¿½ï¿½ï¿½Æ¶ï¿½ï¿½ï¿½È±ï¿½İ¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½Ñ´ï¿½ test_connection_dialog.cpp ï¿½Æ³ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½óµ¼£ï¿½ï¿½ï¿½ï¿½Æ³ï¿½ï¿½ï¿½ Release ï¿½ï¿½ï¿½ï¿½ 0e0w, rtsc_connection_dialog_tests 73/443 ï¿½ï¿½, È«ï¿½ï¿½ 116/116ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½Ë¶ï¿½: WavRecorder ï¿½ï¿½ RIFF/fmt/data ï¿½ß´ï¿½ï¿½ï¿½Ã¿ï¿½ï¿½ Write ï¿½ï¿½ Close Ê±ï¿½ï¿½ RewriteSizes ï¿½ï¿½ï¿½ï¿½(wav_recorder.h ×¢ï¿½ï¿½ + wav_recorder.cpp:138/159/164), ï¿½Ğ¶ÏµÄ»á»°ï¿½ï¿½ï¿½ï¿½ï¿½Â¿É²ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½, ï¿½ï¿½È±ï¿½İ¡ï¿½
+- audio_input_attached(): ï¿½ï¿½ setter/ï¿½ï¿½Ö¾ï¿½ï¿½Í¾, getter Î´ï¿½ï¿½ï¿½ï¿½ï¿½Ãµï¿½×´Ì¬ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ StartAudioInput ï¿½Ä·ï¿½ï¿½ï¿½Öµï¿½ï¿½ï¿½ï¿½É¼ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã»ï¿½ï¿½É¸ï¿½È±ï¿½İ¡ï¿½
+- Î´ï¿½ï¿½Ö¤: RTSC_PDU_REJECT_TRACE Êµï¿½Ê²ï¿½ï¿½ï¿½ trace ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+## ï¿½ï¿½902: Â¼ï¿½ï¿½ï¿½Ö½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½É¼ï¿½(ï¿½Ş¸ï¿½, #31, #28/#29 Í¬ï¿½ï¿½)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: WavRecorder::data_bytes() Í³ï¿½ï¿½ï¿½ï¿½Ğ´ PCM ï¿½Ö½ï¿½ï¿½ï¿½, src/tools ï¿½ï¿½ï¿½ï¿½ GUI ï¿½ï¿½ï¿½ï¿½(main.cpp ï¿½ï¿½ï¿½ï¿½ 0)ï¿½ï¿½ï¿½ï¿½899 ï¿½Ñ´ï¿½Ó¡Â¼ï¿½ï¿½Â·ï¿½ï¿½, ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½È´È«ï¿½Ì¾ï¿½ï¿½ï¿½"ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½Â¼ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½Í¬ ï¿½ï¿½ï¿½ï¿½ Ö»ï¿½ï¿½Â·ï¿½ï¿½Ã»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½Ş·ï¿½ï¿½Ö±æ¡£
+- Êµï¿½ï¿½: Â¼ï¿½ï¿½ï¿½É¹ï¿½ï¿½ï¿½Ö§ï¿½ï¿½Îªï¿½ï¿½Ó¡ "...saved to <path> (<n> bytes of PCM)", n È¡ recorder->data_bytes()(recorder Îªï¿½ï¿½Ê± 0)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: test_connection_dialog.cpp +1(gui_microphone_recording_reports_its_size), ï¿½ï¿½ï¿½ï¿½ main.cpp ï¿½ï¿½ recorder->data_bytes()(ï¿½Ş¸ï¿½Ç° 0 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(869); ï¿½ï¿½ï¿½ï¿½ï¿½È¡ï¿½ï¿½ï¿½Ä³ï¿½ 0u -> ï¿½ï¿½ 1(869) -> ï¿½Ö¸ï¿½(L4956 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: MAIN_EXIT=0; clean-first Ë«ï¿½ï¿½ 74/444 0e0w; È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµï¿½ï¿½Ë·ï¿½ï¿½ï¿½ï¿½Ö½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ + Â¼ï¿½ï¿½ï¿½è±¸ï¿½ï¿½
+## ï¿½ï¿½903: --help Î´ï¿½ï¿½Â¼ï¿½ï¿½ï¿½ï¿½ß´ç·¶Î§(ï¿½Ş¸ï¿½, #32)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½ï¿½894 ï¿½ï¿½ ParseDimensionArg ï¿½Õ½ï¿½ï¿½ï¿½ 200..8192, ï¿½ï¿½ usage/--help ï¿½ï¿½Ö»Ğ´ "width/height default to the desktop size the server grants", ï¿½Ã»ï¿½ï¿½ï¿½ï¿½ï¿½ --width 100 ï¿½ï¿½ï¿½Ü¾ï¿½Ê±Ã»ï¿½ï¿½ï¿½ÎºÎ·ï¿½Î§ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- Êµï¿½ï¿½: usage ï¿½Ä±ï¿½ï¿½ï¿½Îª "width/height: 200-8192, defaulting to the desktop size the server grants (1280x1024) ... Values outside 200-8192 are rejected: they cannot be expressed in a DISPLAYCONTROL monitor layout."
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ´ï¿½ï¿½ tests/test_cli_args.cpp, ï¿½ï¿½ï¿½ï¿½ target ï¿½ï¿½Ã»ï¿½ï¿½ RTSC_SOURCE_DIR Ò²Ã»ï¿½ï¿½ï¿½ï¿½ <fstream>, ï¿½ï¿½ï¿½ë±¨ C2079/C2065 ï¿½ï¿½ï¿½ï¿½ ï¿½Ñ³ï¿½ï¿½ï¿½ï¿½Ã´ï¿½, ï¿½Ä·Åµï¿½ï¿½ï¿½ ReadSource ï¿½ï¿½ test_connection_dialog.cpp(gui_usage_documents_the_desktop_range, ï¿½ï¿½ï¿½ï¿½ main.cpp ï¿½ï¿½ "width/height: 200-8192")ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1 ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(884); ï¿½ï¿½ï¿½ï¿½Ñ¸Ã´ï¿½ï¿½Ä³ï¿½ "width/height: any size" -> ï¿½ï¿½ 1(884) -> ï¿½Ö¸ï¿½(L231 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: MAIN_EXIT=0; clean-first Ë«ï¿½ï¿½ 75/445 0e0w; È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; Release 116/116 + Debug 116/116ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½Ë¶ï¿½(ï¿½ï¿½È±ï¿½ï¿½): usage ï¿½ï¿½ï¿½Ğ³ï¿½ï¿½ï¿½ /adminï¿½ï¿½/publicï¿½ï¿½/editï¿½ï¿½/migrate ï¿½ï¿½ï¿½Ğ½ï¿½ï¿½ï¿½ï¿½ï¿½Ö§; /password ï¿½ï¿½Î»ï¿½Ã²ï¿½ï¿½ï¿½(args[4])ï¿½ï¿½ï¿½Ç¿ï¿½ï¿½ï¿½, ï¿½Äµï¿½Ğ´ï¿½ï¿½ï¿½ï¿½È·ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½(ï¿½ï¿½ï¿½Äµï¿½ï¿½ï¿½Ô´ï¿½ï¿½ï¿½Ä±ï¿½)ï¿½ï¿½
+## ï¿½ï¿½904: --help ï¿½ï¿½ï¿½Å¿ï¿½İ¼ï¿½Ö»Ğ´ Ctrl+1..4(#33)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: usage Ğ´ "Ctrl+1..4 select 100/125/150/200%", ï¿½ï¿½ view.cpp:284 ×¢ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ (digit > 7, kDigitZoom[7]) Êµï¿½ï¿½Ö§ï¿½ï¿½ Ctrl+1..7 -> 100/125/150/200/300/400/500%ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã¿ï¿½İ¼ï¿½Î´ï¿½Ú°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½Ã»ï¿½ï¿½Ş´Ó·ï¿½ï¿½Ö¡ï¿½
+- Êµï¿½ï¿½: usage ï¿½ï¿½Îª "Ctrl+1..7 select 100/125/150/200/300/400/500%, Ctrl+0 fits"(ï¿½ï¿½ï¿½ï¿½ï¿½Ğ±ï¿½ï¿½ï¿½ 80 ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: gui_usage_documents_all_zoom_shortcuts(test_connection_dialog.cpp), Ë«ï¿½ï¿½ï¿½ï¿½: ï¿½É´ï¿½ "Ctrl+1..4" ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ + ï¿½Â´ï¿½ "Ctrl+1..7" ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú¡ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½(898/899); ï¿½ï¿½ï¿½ï¿½ Ctrl+1..7 -> Ctrl+1..4 ï¿½ï¿½ï¿½Ôºï¿½ 2 ï¿½ï¿½; ï¿½Ö¸ï¿½ L277ï¿½ï¿½
+- Æ«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½Òª): ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ PowerShell Ë«ï¿½ï¿½ï¿½ï¿½ here-string Æ´ï¿½æ»»ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½Å±ï¿½ï¿½ï¿½×ªï¿½ï¿½ï¿½Ö·ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ `n` ï¿½ë·´ï¿½ï¿½ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½ï¿½ main.cpp(L277 ï¿½ï¿½Éµï¿½ï¿½ï¿½ï¿½Ò´ï¿½ `n`)ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -split ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î»(H=1)ï¿½ï¿½ï¿½Ôµï¿½ï¿½ï¿½ï¿½ï¿½ + ï¿½ï¿½Ê½ CRLF Æ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: 76/447 Ë«ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release ï¿½ï¿½ï¿½ï¿½ 0e0w; ctest Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½(ï¿½ï¿½ï¿½Ä±ï¿½)ï¿½ï¿½
+## ï¿½ï¿½905: --drives='*' ï¿½ï¿½ï¿½Äµï¿½Ó¦ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½È´ï¿½ï¿½ï¿½ï¿½ 0 ï¿½ï¿½(#34)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: usage Ğ´ "share local drives (spec like 'c', 'c,d', or '*')", ï¿½ï¿½ SelectDrives(src/rdpdr/drive_enum_win32.cpp:63) Ö»Ê¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ "ALL"; "*" ï¿½äµ½ï¿½ï¿½ï¿½ï¿½Ä¸ token ï¿½ï¿½Ö§ -> ï¿½ï¿½ï¿½È¼ï¿½ï¿½Ê§ï¿½ï¿½ -> ï¿½ï¿½ï¿½Ø¿Õ¡ï¿½ï¿½Ã»ï¿½ï¿½ï¿½ï¿½Äµï¿½Ğ´ --drives='*' ï¿½á¾²Ä¬Ò»ï¿½ï¿½ï¿½Ì¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½È«ï¿½ï¿½ï¿½ï¿½ï¿½Ä·ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½Ê§Ğ§ï¿½ï¿½ï¿½ï¿½ï¿½Îºï¿½ï¿½ï¿½Ê¾)ï¿½ï¿½DriveRedirectToSpec ï¿½ï¿½ï¿½Ñ°ï¿½ .rdp ï¿½ï¿½ "*" Ó³ï¿½ï¿½Îª "ALL"(L117), CLI ï¿½ï¿½È±Í¬ï¿½ï¿½ï¿½ï¿½Ò»ï¿½ï¿½ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Îª if (whole == "ALL" || whole == "*"), ï¿½ï¿½×¢ï¿½ï¿½Ëµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Æ´Ğ´Í¬ï¿½å¡£
+- ï¿½ï¿½ï¿½ï¿½: drive_enum_star_matches_the_documented_spec(test_drive_enum.cpp), ï¿½ï¿½ï¿½ï¿½ Names(SelectDrives(candidates,"*")) == "C:,D:,E:,F:,R:,X:"ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1(80); ï¿½ï¿½ï¿½ï¿½ï¿½ if (whole == "ALL") ï¿½ï¿½ï¿½Ôºï¿½ 1(80); ï¿½Ö¸ï¿½ï¿½ï¿½ Release/Debug ï¿½ï¿½ 11/53 0 Ê§ï¿½Ü¡ï¿½
+- Æ«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½Ö¸ï¿½Ô´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã¾ï¿½ Release ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½Ê¾ 1 Ê§ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½Î´ï¿½Ø±ï¿½Ä±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ --build Release ï¿½ï¿½ 0 Ê§ï¿½Ü¡ï¿½ï¿½ï¿½Ñµ: ï¿½ï¿½ï¿½ï¿½-ï¿½Ö¸ï¿½Ñ­ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã¿ï¿½ï¿½ï¿½Ø±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ì¡ï¿½
+- ï¿½ï¿½Ö¤: rtsc_gui ï¿½ï¿½ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release 0e0w; ctest Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ --drives='*' Êµï¿½Ê¹ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ RDP ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½906: --usb-spec / --no-usb Î´ï¿½ï¿½ --help ï¿½ï¿½ï¿½ï¿½(#35)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: main.cpp ï¿½ï¿½ï¿½ï¿½ --usb-spec=<spec>(L889) ï¿½ï¿½ --no-usb(L898), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½Ê½ï¿½ï¿½ï¿½, Ë«ï¿½ò¸²¸ï¿½ RTSC_REDIRECT_USB ï¿½ï¿½ .rdp), ï¿½ï¿½ usage ï¿½ï¿½ï¿½ã´¦ï¿½á¼°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½Ã»ï¿½Ö»ï¿½Ü¶ï¿½Ô´ï¿½ï¿½ï¿½ï¿½Ü·ï¿½ï¿½Ö¹ï¿½ï¿½Ü¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½Ç¿ï¿½È½ï¿½Ñµ(ï¿½ï¿½ï¿½ï¿½Ò»ï¿½ï¿½Æ«ï¿½ï¿½, ï¿½Ñ¾ï¿½ï¿½ï¿½): ï¿½×°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ src.find, --no-usb ï¿½ï¿½ï¿½Ğµï¿½ï¿½Ç½ï¿½ï¿½ï¿½ï¿½ï¿½Ö§ï¿½ï¿½ï¿½ï¿½(L898), ï¿½Ş¸ï¿½Ç°ï¿½ï¿½"Í¨ï¿½ï¿½", ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Îªï¿½È¶ï¿½Î» "void usage(" ï¿½ï¿½ "\n}" ï¿½ï¿½ï¿½ï¿½Æ¬ï¿½Ù¶ï¿½ï¿½ï¿½, ï¿½ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(2 ï¿½ï¿½, 929/930)ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ --drives ï¿½Îºï¿½ï¿½ï¿½ï¿½ï¿½: "--usb-spec=<spec> / --no-usb: share local USB devices (spec like 'ALL' or 'VID:PID,VID:PID'); --no-usb clears the request. A malformed token rejects the whole spec instead of widening it."
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ ï¿½ï¿½ --usb-spec ï¿½ï¿½ -> 929 ï¿½ï¿½; ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ --no-usb ï¿½Ä±ï¿½ -> 929+930 Ë«ï¿½ì¡£ï¿½Ö¸ï¿½ï¿½ï¿½ usage ï¿½é¸´ï¿½ï¿½ usb_spec=True no_usb=True oldform=Falseï¿½ï¿½
+- Æ«ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½Å±ï¿½ï¿½ï¿½ï¿½Ã·ï¿½ï¿½ï¿½ï¿½ï¿½Æ´ CRLF ï¿½ï¿½ï¿½ÂµÚ¶ï¿½ï¿½ï¿½ï¿½æ»»Î´ï¿½ï¿½Ğ§(H=1 ï¿½ï¿½ï¿½ï¿½ï¿½İ²ï¿½Æ¥ï¿½ï¿½), ï¿½ï¿½Îªï¿½ï¿½ï¿½Ä±ï¿½Ãªï¿½ï¿½ï¿½É¹ï¿½ï¿½ï¿½ï¿½Ù´ï¿½Ó¡Ö¤ memory ï¿½ï¿½Ä·ï¿½ï¿½ï¿½ï¿½Å½ï¿½ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: 77/449 Ë«ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release 0e0w; ctest Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ --usb-spec=VID:PID Êµï¿½ï¿½ï¿½è±¸Æ¥ï¿½ï¿½(ï¿½ï¿½ USB ï¿½è±¸ï¿½ï¿½ RDP ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½907: help ï¿½ï¿½ï¿½ä±»ï¿½ï¿½Ò»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(#37) + --drives='*' ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½Ê§(#38)(ï¿½ï¿½ï¿½)
+- #37 È±ï¿½ï¿½: ï¿½ï¿½906 ï¿½ï¿½ --usb-spec ï¿½Î²åµ½ï¿½ï¿½ --drives ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¼ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½Ä±ï¿½ï¿½ï¿½ï¿½ "--drives=<spec> ... (spec like / --usb-spec= ... / 'ALL' or 'VID:PID' ... / 'c', 'c,d', or '*'); --no-drives clears the request." ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½Ñ¡ï¿½ï¿½Ä¾ï¿½ï¿½Ó»ï¿½ï¿½ï¿½ï¿½Ğ¶ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ë¡£
+- #37 ï¿½ï¿½ï¿½ï¿½ gui_usage_keeps_each_option_paragraph_contiguous: ï¿½ï¿½ï¿½ï¿½ "'c', 'c,d', or '*'" ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ "--usb-spec=<spec>" Ö®Ç°ï¿½ï¿½ï¿½ï¿½ 1(970); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î»ï¿½ï¿½Ø½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½ï¿½ï¿½Ôºï¿½ 1(970); ï¿½Ö¸ï¿½ï¿½ï¿½ 78/453 ï¿½Ì¡ï¿½
+- #38 È±ï¿½ï¿½(C9 Í¬ï¿½ï¿½ï¿½Å²ï¿½ #34 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½): ï¿½ï¿½905 ï¿½ï¿½ SelectDrives ï¿½ï¿½ï¿½ï¿½ "*", ï¿½ï¿½ SpecToDriveRedirect ï¿½ï¿½Ö»ï¿½ï¿½ "ALL"; --drives='*' ï¿½á»°ï¿½ï¿½ï¿½ï¿½Ê± drive_redirect_text Îªï¿½ï¿½, .rdp ï¿½ï¿½ drivestoredirect ï¿½ï¿½ï¿½ï¿½Ä¬ï¿½ï¿½Õ¡ï¿½
+- #38 ï¿½ï¿½ï¿½ï¿½ drive_enum_spec_to_redirect_round_trips_star: CHECK(SpecToDriveRedirect("*") == "*")ï¿½ï¿½ï¿½ï¿½ 1(167); ï¿½ï¿½ï¿½ï¿½Øµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ôºï¿½ 1; ï¿½Ö¸ï¿½ï¿½ï¿½ 12/54 Ë«ï¿½ï¿½ï¿½Ì¡ï¿½
+- Êµï¿½ï¿½: SelectDrives ï¿½ï¿½ SpecToDriveRedirect ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ "ALL" || "*"ï¿½ï¿½
+- Ö¤Î±(ï¿½ï¿½È±ï¿½ï¿½, Î´ï¿½ï¿½ï¿½ï¿½): ï¿½ï¿½ if (!transport) { ï¿½ï¿½ 2 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½×¸ï¿½ L1866, ï¿½Ã¿ï¿½È·ï¿½ï¿½ MessageBoxW, ï¿½ï¿½ï¿½Ô³ï¿½ï¿½ï¿½; ï¿½ï¿½ audio_redirect 3 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ session-active ï¿½ï¿½ï¿½ï¿½(2947/2952/2960)ï¿½Ò¸Ã¿ï¿½ï¿½ï¿½ MessageBoxW(2956), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½ï¿½ dialog_state ï¿½ï¿½ï¿½ï¿½ connect_dialog_win32.cpp:347 ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¶ï¿½ï¿½ï¿½×¢ï¿½ï¿½; ï¿½ï¿½ multimon ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½: windows.size()>1 Ö»ï¿½ï¿½ multi_window(L2868), ï¿½ï¿½Ä£Ê½ï¿½ï¿½ L4088 ï¿½ï¿½Ö§ï¿½ï¿½ wi + ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Æ«ï¿½ï¿½, L4158 ï¿½ï¿½ windows[0] ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Â·ï¿½ï¿½(ï¿½ß´ï¿½Î¨Ò»); ï¿½ï¿½ pending_input Ö»ï¿½ï¿½ input_sends ï¿½ï¿½ï¿½ï¿½ input_forwarded ï¿½ï¿½ï¿½ï¿½ï¿½(CDP ×¢ï¿½ëµ¥ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, gui_debug_host.h:54-58)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½Ã½Å±ï¿½ï¿½È¶ï¿½ 223 ï¿½ï¿½ .find() ï¿½Ö·ï¿½ï¿½ï¿½ï¿½ï¿½ main.cpp / connect_dialog_win32.cpp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½Ğ¶ï¿½"ï¿½ï¿½ï¿½ï¿½×¢ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½Äºï¿½Ñ¡ = 1(dialog_state), ï¿½ï¿½ï¿½Ëºï¿½Îªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¡ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(Î´ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ ï¿½ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: È«ï¿½ï¿½ Release 0e0w; ctest Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ --drives='*' ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ mstsc ï¿½Ğ´ò¿ªµï¿½Ğ§ï¿½ï¿½(ï¿½ï¿½ RDP ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ mstsc)ï¿½ï¿½
+## ï¿½ï¿½908: ï¿½Ï·ï¿½ï¿½Ä¼ï¿½Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½Ä¬(#39)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: window_win32.cpp ï¿½ï¿½ WM_DROPFILES ï¿½ï¿½ï¿½ï¿½(Ô­ L913-920)ï¿½ï¿½ clipboard_->write() Ê§ï¿½ï¿½Ê±Ê²Ã´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ clipboard_callback_(ï¿½ï¿½ï¿½ï¿½ cliprdr ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô¶ï¿½Ë¹ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½Ğ±ï¿½), ï¿½ï¿½ï¿½ï¿½Ó¡, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½Ô¶ï¿½Ëºï¿½ï¿½Ş·ï¿½Ó¦, ï¿½ï¿½Ã»ï¿½ï¿½ï¿½ÎºÎ½ï¿½ï¿½Í¡ï¿½write() ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½Â·ï¿½ï¿½(clipboard.cpp:136 OpenClipboard ï¿½ï¿½Õ¼ï¿½ï¿½, :141 GlobalAlloc Ê§ï¿½ï¿½, :151 SetClipboardData ï¿½Ü¾ï¿½)ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½Ğ´ï¿½É¹ï¿½/Ê§ï¿½Ü·Ö³ï¿½ï¿½ï¿½Ö§; ï¿½É¹ï¿½ï¿½Å´ï¿½ï¿½ï¿½ï¿½Øµï¿½, Ê§ï¿½Üµï¿½ MessageBoxW(hwnd_, "RTSC: the dropped files could not be shared with the session. Another application may be holding the clipboard open, or the clipboard rejected the write. Try the drag again.", "RTSC: file drop not shared", MB_OK|MB_ICONWARNING)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: window_win32_drop_failure_is_reported_to_the_user(test_ui.cpp), ï¿½ï¿½Æ¬ WM_DROPFILES ï¿½ï¿½ WM_PAINT Ö®ï¿½ï¿½, ï¿½ï¿½ï¿½Ô¿ï¿½ï¿½Ú³ï¿½ï¿½ï¿½ MessageBoxW( ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ !hdrop.empty() ï¿½ï¿½Ö§ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1(3454); ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ MessageBoxW->MessageBoxA ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(C2664 ï¿½ï¿½ï¿½Ö·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½), ï¿½Ã±ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§; ï¿½ï¿½ Ö»ï¿½Ä±ï¿½ï¿½â´®ï¿½ï¿½ï¿½ï¿½(Ëµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğµï¿½ï¿½Çºï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã±ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Ä°ï¿½); ï¿½ï¿½ É¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ MessageBoxW ï¿½ï¿½ -> ï¿½ï¿½ 1(3454) ï¿½ï¿½Ğ§ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ Release 124/706 + Debug 124/704 ï¿½Ì¡ï¿½
+- Æ«ï¿½ï¿½(ï¿½ï¿½Òª, ï¿½Ñ¾ï¿½ï¿½ï¿½): ï¿½Ö¸ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½È«ï¿½ï¿½ Replace ï¿½ï¿½ L"RTSC" ï¿½ï¿½ï¿½ï¿½ MessageBox ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ L235 CreateWindowExW ï¿½Ä´ï¿½ï¿½Ú±ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ "RTSC: file drop not shared")ï¿½ï¿½ï¿½ï¿½ --no-index Ç°ï¿½ï¿½ Compare-Object ï¿½ï¿½ git diff ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½Ş»ï¿½ L235; ï¿½ï¿½ï¿½ï¿½ Compare-Object ï¿½ï¿½ 17 ï¿½Ğ²ï¿½ï¿½ï¿½, È«ï¿½ï¿½Îªï¿½ï¿½È±ï¿½İ¸Ä¶ï¿½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½Ï·ï¿½Ê§ï¿½ï¿½Ê±ï¿½ï¿½ MessageBox Êµï¿½Ê³ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Õ¼ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½909: Ô¶ï¿½Ë¼ï¿½ï¿½ï¿½ï¿½ï¿½Ó¦ï¿½ï¿½Ê§ï¿½ï¿½ï¿½ï¿½ï¿½ÎºÎ¿É¹Û²ï¿½ï¿½ï¿½ï¿½(#40)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: cliprdr_client.cpp ï¿½ï¿½ OnFormatDataResponse ï¿½ï¿½ clipboard_->write() Ó¦ï¿½ï¿½Ô¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(Ô­ L486), Ê§ï¿½ï¿½Ê±Ê²Ã´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½ï¿½Ø¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ò»ï¿½Îµï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½Ã»ï¿½Õ³ï¿½ï¿½ï¿½Ãµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½Ã»ï¿½ï¿½ï¿½ÎºÎ¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã»ï¿½ï¿½Ø¡ï¿½Ğ´Ê§ï¿½ï¿½Â·ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½(clipboard.cpp:136 OpenClipboard ï¿½ï¿½Õ¼ï¿½ï¿½ / :141 GlobalAlloc / :151 SetClipboardData)ï¿½ï¿½ï¿½ï¿½908 ï¿½Şµï¿½ï¿½Ç·ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½Ï·ï¿½->Ô¶ï¿½ï¿½), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¶ï¿½Å¼ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ CliprdrClient ï¿½ï¿½ï¿½ï¿½ local_apply_fail_count()/local_apply_fail_count_(Ê§ï¿½Ü·ï¿½Ö§ ++); ï¿½ï¿½ ClipboardSummaryCounters ï¿½ï¿½ï¿½ï¿½ apply_fail ï¿½Ö¶ï¿½, FormatClipboardSummaryLine ï¿½ï¿½ï¿½ "apply_fail=N"; ï¿½ï¿½ main.cpp ï¿½ï¿½Ï¿é°´ï¿½Ö¶ï¿½Ë³ï¿½ï¿½ï¿½ï¿½ cliprdr.local_apply_fail_count()ï¿½ï¿½
+- ï¿½ï¿½Ö¤/ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ ï¿½ï¿½ï¿½Æ³ï¿½ï¿½ï¿½Ê½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> 2 ï¿½ï¿½ï¿½ï¿½Ôºï¿½(871/875); ï¿½Ö¸ï¿½ï¿½ï¿½ 43/210 ï¿½Ì¡ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ++local_apply_fail_count_ -> (void)0 -> test_cliprdr ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¶ï¿½ï¿½Ôºï¿½(693, got 0); ï¿½Ö¸ï¿½ï¿½ï¿½ 158/861 ï¿½Ì¡ï¿½
+- Æ«ï¿½ï¿½(ï¿½Ñ¾ï¿½ï¿½ï¿½): È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½ C2664 ï¿½ï¿½ï¿½ï¿½ ï¿½Ò°ï¿½ local_apply_fail_count() ×·ï¿½Óµï¿½ï¿½ÛºÏ³ï¿½Ê¼ï¿½ï¿½ï¿½Ğ±ï¿½Ä©Î², ï¿½ï¿½ï¿½á¹¹ï¿½ï¿½ï¿½Ö¶ï¿½Ë³ï¿½ï¿½ï¿½ï¿½ apply_fail ï¿½ï¿½ temp_dir Ö®Ç°; ï¿½ÛºÏ³ï¿½Ê¼ï¿½ï¿½ï¿½ï¿½Î»ï¿½Ã°ï¿½, ï¿½ï¿½ï¿½ï¿½ int->std::stringï¿½ï¿½ï¿½ï¿½ï¿½Ö¶ï¿½Ë³ï¿½ï¿½ï¿½ï¿½ï¿½Åºï¿½ 0e0wï¿½ï¿½
+- ï¿½ï¿½Ö¤: rtsc_cliprdr 158/861 + rtsc_diag_format 43/210 Ë«ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Õ¼ï¿½Ãºï¿½ï¿½ apply_fail Êµï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½â²¿ï¿½ï¿½ï¿½Ì³ï¿½ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½910: ï¿½ï¿½ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ï¢ï¿½Ô»ï¿½ï¿½ï¿½Î´ï¿½ï¿½ DPI ï¿½ï¿½ï¿½ï¿½(#41)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½ï¿½ï¿½Ó¶Ô»ï¿½ï¿½ï¿½Ã¿ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ Sx()(connect_dialog_win32.cpp:224/481), ï¿½ï¿½ help_dialog_win32.cpp ï¿½ï¿½ connection_info_dialog_win32.cpp È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 96-DPI ï¿½ï¿½ï¿½ï¿½(help L20/21/67/150-159, conninfo L28-34/84/174-183/225-259)ï¿½ï¿½150% ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø¼ï¿½ï¿½ï¿½ï¿½ï¿½Æ«Ğ¡, ï¿½ï¿½ï¿½Ã»ï¿½Ö±ï¿½Ó¿É¸Ğµï¿½"ï¿½ï¿½"ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ help ï¿½Ô»ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ ScaleMetric(value,dpi) ï¿½ï¿½ DialogDpi(parent), ï¿½ï¿½Ô± scale_ ï¿½ï¿½ DialogDpi(parent_) ï¿½Ú´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç°È¡ï¿½ï¿½; ï¿½ï¿½ï¿½ï¿½ rectï¿½ï¿½ï¿½Ä¸ï¿½ STATICï¿½ï¿½È·ï¿½ï¿½ï¿½ï¿½Å¥È«ï¿½ï¿½ï¿½ï¿½ Sx(v)=ScaleMetric(v,scale_)ï¿½ï¿½ï¿½ï¿½ conninfo: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Îª *Base, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ Sx() ï¿½ï¿½ kClientWidthFn()/kFullClientHeightFn()/kCollapsedClientHeightFn()/kButtonBottomGapFn()/kDetailTopFn()/kDetailHeightFn(); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç°ï¿½ï¿½ parent DPI ï¿½ï¿½ scale_; È«ï¿½ï¿½ï¿½Ø¼ï¿½ï¿½ï¿½ï¿½ï¿½/ï¿½ß´ï¿½ï¿½ï¿½ PlaceButton ï¿½ï¿½ x Æ«ï¿½ï¿½ï¿½ Sxï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: gui_info_and_help_dialogs_scale_for_dpi(test_connection_dialog.cpp) ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ GetDpiForWindowï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ scale_ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ Sx(ï¿½ï¿½ï¿½Ò²ï¿½ï¿½ï¿½ï¿½ï¿½ "RECT <name>{0, 0, kClientWidth..." ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ std::regex ï¿½ï¿½È·Æ¥ï¿½ï¿½ï¿½ï¿½ï¿½Ê¶ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ kClientWidthFn() ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 8 ï¿½ï¿½(2102/2103/2105/2107 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½); ï¿½ï¿½ï¿½ï¿½ï¿½ help ï¿½Ä´ï¿½ï¿½ï¿½ rect ï¿½Ä»ï¿½ï¿½ã³£ï¿½ï¿½ -> ï¿½ï¿½ 1(2111); ï¿½Ö¸ï¿½ï¿½ï¿½ 79/461 + 124/706(Release)/124/704(Debug) È«ï¿½Ì¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½Ş¸ï¿½: ï¿½ï¿½ï¿½ï¿½ test_ui.cpp:1907-1913 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë¸ï¿½ï¿½ï¿½Ç°ï¿½Ä±ï¿½Ê¶ï¿½ï¿½, ï¿½ï¿½Í¬ï¿½ï¿½Îª kButtonBottomGapFn()/kClientWidthFn()-Sx(92)/kCollapsedClientHeightBase; ï¿½ï¿½ï¿½å²»ï¿½ä¡£
+- Æ«ï¿½ï¿½: ï¿½ï¿½ ï¿½×´Î°ï¿½ GetDpiForWindow Ğ´ï¿½ï¿½ CreateWindowExW Ö®Ç°ï¿½ï¿½ï¿½ï¿½ hwnd_(null) ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ÎªÈ¡ parent_ ï¿½ï¿½ DPI; ï¿½ï¿½ ï¿½ï¿½ï¿½Éºï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô±Í¬ï¿½ï¿½ Sx ï¿½ï¿½ï¿½ï¿½ C2660/C2039, ï¿½ï¿½ï¿½Éºï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ScaleMetric; ï¿½ï¿½ help ï¿½Ô»ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ LF ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Ö·ï¿½ï¿½ï¿½ï¿½æ»»ï¿½ï¿½ï¿½ï¿½ 3 ï¿½ï¿½ H=0, ï¿½ï¿½ï¿½ï¿½ ReadAllLines/WriteAllLines ï¿½ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§ï¿½ï¿½
+- ï¿½ï¿½Ö¤: È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµ 150%/200% ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½Ïµï¿½Êµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§ï¿½ï¿½(ï¿½ï¿½ï¿½ DPI ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½911: ï¿½ï¿½ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ï¢ï¿½Ô»ï¿½ï¿½ï¿½ï¿½ï¿½Ó¦ WM_DPICHANGED(#42)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½ï¿½ï¿½Ó¶Ô»ï¿½ï¿½ï¿½ï¿½ï¿½ WM_DPICHANGED ï¿½ï¿½ï¿½Ø½ï¿½ï¿½Ø¼ï¿½(connect_dialog_win32.cpp:583), ï¿½ï¿½ help_dialog ï¿½ï¿½ connection_info_dialog ï¿½ï¿½Îª 0 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ïµï¿½ï¿½ï¿½Ò» DPI ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½ï¿½, batch910 ï¿½Óµï¿½ï¿½ï¿½ï¿½Å²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î§Ôªï¿½ï¿½ï¿½ï¿½ï¿½Ô²ï¿½ï¿½Ô¡ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ help: case WM_DPICHANGED È¡ HIWORD(wp) Îªï¿½ï¿½ DPI, ï¿½ï¿½ï¿½ï¿½Í¬ï¿½ï¿½ scale_ ï¿½ï¿½ï¿½ï¿½Â²ï¿½ï¿½ï¿½ï¿½ï¿½ GW_CHILD ï¿½ï¿½ï¿½ DestroyWindow, ï¿½ï¿½ CreateControls()(ï¿½Ã¶Ô»ï¿½ï¿½ï¿½ï¿½Ş¿É±à¼­×´Ì¬ï¿½è±£ï¿½ï¿½), Ö®ï¿½ï¿½ DefWindowProcW ï¿½ï¿½ï¿½ï¿½ÏµÍ³ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î¡ï¿½ï¿½ï¿½ conninfo: Í¬ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ detail_controls_.clear() ï¿½ï¿½ï¿½Ø½ï¿½, ï¿½ï¿½ï¿½ï¿½ expanded_ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½É¼ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ ApplyInfo(collect_()) ï¿½ï¿½ÊµÊ±ï¿½Ä±ï¿½ï¿½ï¿½Ø¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½: gui_info_and_help_dialogs_follow_dpi_changes, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ "WM_DPICHANGED:"(ï¿½ï¿½Ã°ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½; ï¿½ï¿½ï¿½ï¿½: ï¿½×°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã²ï¿½ï¿½ï¿½Ã°ï¿½Åµï¿½ "WM_DPICHANGED", ï¿½ï¿½ case ï¿½Ä³ï¿½ WM_DPICHANGED_MUTATED ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ Ëµï¿½ï¿½ï¿½ï¿½ï¿½Ó´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½ï¿½Îª "WM_DPICHANGED:" ï¿½ï¿½Í¬Ò»ï¿½ï¿½ï¿½ï¿½ï¿½ 1(2133)ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ 80/463 Ë«ï¿½ï¿½ï¿½Ì¡ï¿½
+- ï¿½ï¿½Ö¤: rtsc_gui ï¿½ï¿½ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest Release 116/116 + Debug 116/116ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµï¿½ï¿½ DPI ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½Ï¶ï¿½ï¿½ï¿½ï¿½Êµï¿½Ê²ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ DPI ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½912: ï¿½Ûµï¿½ï¿½ï¿½Å¥ï¿½ï¿½ 8(#43) + DPI ï¿½ï¿½ï¿½Î´ï¿½ï¿½ï¿½è´°ï¿½ï¿½(#44)(ï¿½ï¿½ï¿½)
+- #43 È±ï¿½ï¿½: connection_info ï¿½ï¿½ ToggleDetails() ï¿½ï¿½ PlaceButton(details_button_, 8, button_y), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½ Sx(8); ï¿½ï¿½ DPI ï¿½ï¿½Ã¿ï¿½ï¿½ï¿½Ûµï¿½/Õ¹ï¿½ï¿½ï¿½ï¿½Å¥ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ (Sx(8)-8) px, ï¿½ï¿½Í¬ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ok ï¿½ï¿½Å¥ï¿½ï¿½ï¿½ï¿½ Sx(92), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã¬ï¿½Ü¡ï¿½
+  Êµï¿½ï¿½: ï¿½ï¿½Îª Sx(8)ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ gui_info_dialog_toggle_keeps_dpi_scaled_margins ï¿½ï¿½Æ¬ ToggleDetails ï¿½ï¿½ï¿½ï¿½Ô¸ï¿½ï¿½ï¿½; ï¿½ï¿½ 1(2157); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 8 ï¿½ï¿½ï¿½ 1; ï¿½Ö¸ï¿½ 81/466 Ë«ï¿½ï¿½ï¿½Ì¡ï¿½ï¿½ï¿½ï¿½ï¿½ test_ui.cpp:1909 ï¿½ï¿½ï¿½Ä±ï¿½ï¿½ï¿½ï¿½ï¿½Í¬ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½å²»ï¿½ï¿½)ï¿½ï¿½
+- #44 È±ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½911 ï¿½Ô¼ï¿½ï¿½ï¿½ï¿½ï¿½Ä²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ş¸ï¿½): conninfo ï¿½ï¿½ WM_DPICHANGED Ö»ï¿½Ø½ï¿½ï¿½Ó¿Ø¼ï¿½, Î´ï¿½ï¿½ï¿½è´°ï¿½ï¿½ frame ï¿½ß´ç¡£frame ï¿½ï¿½ï¿½Ç¾ï¿½ DPI ï¿½ï¿½ï¿½ï¿½ï¿½Ø¸ß¶ï¿½, ï¿½ï¿½ ToggleDetails() ï¿½ï¿½ï¿½ï¿½ DPI ï¿½ï¿½ß¶ï¿½ => Ç¨ï¿½Æºï¿½ï¿½Ûµï¿½Ò»ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ë°´Å¥ï¿½Ğ²ï¿½Ò»ï¿½Â¡ï¿½
+  Êµï¿½ï¿½: ï¿½ï¿½ ApplyInfo Ö®ï¿½ï¿½ expanded_ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ new_hï¿½ï¿½AdjustWindowRectï¿½ï¿½SetWindowPos ï¿½ï¿½ï¿½ï¿½ frameï¿½ï¿½
+  ï¿½ï¿½ï¿½ï¿½ gui_info_dialog_dpi_change_resizes_the_frame: ï¿½ï¿½Æ¬ WM_DPICHANGED..WM_TIMER ï¿½ï¿½ï¿½ï¿½Ôºï¿½ "SetWindowPos(hwnd"; ï¿½ï¿½ 1(2179)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§ï¿½ï¿½: ï¿½ï¿½ SetWindowPos -> SetWindowPos_DISABLED ï¿½ìµ«ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½(ï¿½ï¿½ï¿½Å²ï¿½ï¿½ï¿½ï¿½ï¿½), ï¿½ï¿½Ğ§; ï¿½ï¿½ RECT fr{...} ï¿½ï¿½ {0,0,0,0} ï¿½ï¿½ï¿½ï¿½ C2220(/WX Î´Ê¹ï¿½ï¿½), ï¿½ï¿½Ğ§; ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ fr ï¿½ï¿½ï¿½ï¿½ SetWindowPos ï¿½ï¿½ï¿½ï¿½ (void)fr -> ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½Òºï¿½ 1(2179), ï¿½ï¿½Ğ§ï¿½ï¿½
+- ï¿½ï¿½Ö¤: rtsc_ui 124/706 + 124/704, rtsc_connection_dialog 82/469 Ë«ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½Êµï¿½ï¿½ DPI ï¿½ï¿½Ê¾ï¿½ï¿½ï¿½Ï¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø²ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ DPI ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½913: ToggleFullscreen ï¿½ğ´°¿ï¿½È¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ş·ï¿½ï¿½ï¿½ï¿½ï¿½(#45)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: window.cpp:91 ï¿½ï¿½ ToggleFullscreen ï¿½ï¿½Ã¿ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö´ï¿½ï¿½ SetFullscreen(!w->fullscreen())ï¿½ï¿½È«ï¿½ï¿½ï¿½Ç»á»°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú´ï¿½ windows[0] ï¿½Ø½ï¿½, ï¿½ï¿½ï¿½ï¿½ .rdp Ò²È¡ windows[0]), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö»ï¿½Ğµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ ESC ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½Å¥)ï¿½ï¿½Ò»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½×´Ì¬Æ¯ï¿½ï¿½(ï¿½ï¿½ï¿½Ö´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú»Ö¸ï¿½ï¿½ï¿½), ï¿½ï¿½Ò»ï¿½ï¿½ï¿½Ğ»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç»ï¿½ï¿½à·´ï¿½ï¿½, ï¿½ï¿½Ô¶ï¿½Ş·ï¿½Ò»ï¿½Â¡ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½È¡ const bool target = !windows.front()->fullscreen(), ï¿½Ù¶ï¿½È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ SetFullscreen(target); ï¿½ï¿½ windows.empty() ï¿½ï¿½Ç°ï¿½ï¿½ï¿½Ø¡ï¿½
+- ï¿½ï¿½ï¿½ï¿½: window_toggle_fullscreen_applies_one_target_to_all(test_ui.cpp), ï¿½ï¿½Æ¬ ToggleFullscreen ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Ô´ï¿½ï¿½ï¿½ !windows.front()->fullscreen() ï¿½Ò²ï¿½ï¿½ï¿½ï¿½ï¿½ SetFullscreen(!w->fullscreen())ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½(3484/3485)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§ï¿½ï¿½: ï¿½ï¿½ Ö±ï¿½Ó°ï¿½Ñ­ï¿½ï¿½ï¿½ï¿½Ä»ï¿½ !w->fullscreen() ï¿½ï¿½ï¿½ï¿½ /WX C2220(target Î´Ê¹ï¿½ï¿½), ï¿½ï¿½ï¿½ï¿½Ê§ï¿½ï¿½ => ï¿½ï¿½Ğ§; ï¿½ï¿½ É¾ï¿½ï¿½ target ï¿½Ğ²ï¿½ï¿½ï¿½Ñ­ï¿½ï¿½ï¿½ï¿½ï¿½Îª w->SetFullscreen(w->fullscreen() ? false : true) => ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½Òºï¿½ 1(3484), ï¿½ï¿½Ğ§ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ Release 125/709 + Debug 125/707 ï¿½Ì¡ï¿½
+- Æ«ï¿½ï¿½: ï¿½Ö¸ï¿½Ê±ï¿½ï¿½Ö»ï¿½ï¿½Ô­ï¿½ï¿½Ñ­ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Ë»ï¿½Ô­ target ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Êµï¿½Ê±ï¿½ /WX ï¿½ï¿½×¡); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø½ï¿½ï¿½Å²ï¿½ï¿½ë¡£ï¿½ï¿½Ñµ: ï¿½Ö¸ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½Ö»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ë³ï¿½ï¿½ë¡£
+- ï¿½ï¿½Ö¤: È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ /multimon ï¿½Â°ï¿½ ESC ï¿½ï¿½ï¿½ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½Í¬Ê±ï¿½ï¿½È«ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½913 ï¿½ï¿½ï¿½ï¿½: 6 ï¿½ï¿½Ö¤Î±(Î´ï¿½ï¿½ï¿½ï¿½)
+- ï¿½ï¿½ ApplyZoomInput ï¿½ï¿½ï¿½ï¿½ kCmdFit(14)/kCmdToggleSmartSizing(15): view.cpp:295/302, ï¿½ï¿½ main.cpp L4130 ×ªï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ main.cpp ï¿½ï¿½ grep ï¿½ï¿½ 0 ï¿½ï¿½ï¿½ï¿½, ï¿½Ç´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(kCmdToggleSmartSizing Êµï¿½ï¿½ï¿½ï¿½ view.cpp ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½ï¿½ï¿½Ñµ: ï¿½Ğ¶ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½Ş´ï¿½ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½Ö¿â·¶Î§ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½Ö»ï¿½ï¿½ main.cppï¿½ï¿½
+- ï¿½ï¿½ kCmdToggleSmartCard(18)/kCmdCycleWinKey(25)/kCmdConnectionInfo(17) ï¿½ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½: main.cpp L4012/L3823/L4052ï¿½ï¿½
+- ï¿½ï¿½ View ï¿½Ëµï¿½ï¿½ï¿½ï¿½ï¿½(È«ï¿½ï¿½/ï¿½ï¿½ï¿½Ü³ß´ï¿½/ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ï¢/ï¿½ï¿½ï¿½ï¿½ï¿½Í¼/ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½/ï¿½ï¿½ï¿½Ü¿ï¿½/Windows ï¿½ï¿½)È«ï¿½ï¿½ AppendMenuW ï¿½ï¿½ï¿½Ğ¶ï¿½Ó¦ kMenu ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½ kWinKeyLabels 3 ï¿½ï¿½ï¿½ï¿½ WinKeyMode 3 ÖµÒ»Ò»ï¿½ï¿½Ó¦ï¿½ï¿½
+- ï¿½ï¿½ count_non_black / black runs / view ï¿½ï¿½ï¿½ï¿½Ğ¶ï¿½ï¿½ï¿½ 1 ï¿½ï¿½Í³ï¿½Æ¿ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½Ò»ï¿½ï¿½ï¿½Ô¡ï¿½
+- ï¿½ï¿½ ParseRdpFile ï¿½ï¿½ std::string::find ï¿½ï¿½ï¿½ï¿½ï¿½Ğ·ï¿½, ï¿½ï¿½ï¿½Ğ³ï¿½ï¿½ï¿½ï¿½Ş½Ø¶ï¿½; SplitLine ï¿½ï¿½ value ï¿½ÓµÚ¶ï¿½ï¿½ï¿½Ã°ï¿½Åºï¿½È¡ï¿½ï¿½, ï¿½ï¿½È·ï¿½ï¿½ï¿½ï¿½ "host:3389" ï¿½ï¿½ï¿½ï¿½ï¿½Úºï¿½Ã°ï¿½Åµï¿½Öµï¿½ï¿½
+- ï¿½ï¿½ WindowTitleText ï¿½ï¿½ "host:port - RTSC - zoom N%" Ë«ï¿½ï¿½ï¿½Ö·ï¿½ï¿½ï¿½Ê½ï¿½Ç¼ï¿½ï¿½Ğ²ï¿½ï¿½Ô¶ï¿½ï¿½ï¿½(test_view.cpp:1217-1224)ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½Ô¼, ï¿½ï¿½È±ï¿½İ¡ï¿½
+- ï¿½ï¿½ WinKeyMode ï¿½ï¿½ï¿½ï¿½Ğ´ï¿½ï¿½ï¿½(L1987/L2871/L3835)È«ï¿½ï¿½ï¿½ï¿½ for(auto& w : windows) È«ï¿½ï¿½ï¿½ï¿½Ñ­ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½Æ¯ï¿½ï¿½, ï¿½ï¿½ L3824 ï¿½ï¿½ windows[wi] ï¿½ï¿½È¡ï¿½ï¿½Ç°Öµï¿½ï¿½È«ï¿½ï¿½
+## ï¿½ï¿½914: PresentRect ï¿½ï¿½ surface_ ï¿½Ã¼ï¿½È´Ğ´ DIB ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(#46)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: Resize() ï¿½ï¿½ surface_ = Surface(w,h) ï¿½ï¿½ RecreateBitmap(); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ CreateDIBSection Ê§ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ß´ï¿½/ï¿½Ú´æ²»ï¿½ï¿½/ï¿½ï¿½Î¬)Ê±ï¿½ï¿½Ä¬ return, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ dib_width_/dib_height_, Ò²ï¿½ï¿½ï¿½æ»» back_bits_ï¿½ï¿½ï¿½ï¿½Ê± PresentRect ï¿½ï¿½ surface_ ï¿½Ã¼ï¿½ï¿½ï¿½ï¿½ï¿½ row_bytes/offset, È´Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¡ï¿½ï¿½ï¿½ï¿½ï¿½ back_bits_ => Ô½ï¿½ï¿½Ğ´(ï¿½ï¿½ï¿½Æ»ï¿½, ï¿½Ã»ï¿½ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½Windows ï¿½ï¿½ï¿½ï¿½ï¿½Ú³ß´ï¿½ï¿½ï¿½ï¿½ 8192x8192 Ê± CreateDIBSection ï¿½ï¿½Òª 256MB x2, ï¿½Úµï¿½ï¿½Ú´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È·Êµï¿½ï¿½Ê§ï¿½Ü¡ï¿½
+- Êµï¿½ï¿½: PresentRect ï¿½ï¿½ï¿½ï¿½ const int dib_w/dib_h = dib_width_/dib_height_, ï¿½Ã¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ row_bytes È«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ DIB Êµï¿½Ê³ß´ï¿½; ï¿½ï¿½ï¿½ï¿½Ô­×¢ï¿½Í²ï¿½Ëµï¿½ï¿½Îªï¿½Î²ï¿½ï¿½ï¿½ï¿½ï¿½ surface_ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: window_present_rect_respects_the_dib_extent(test_ui.cpp), ï¿½ï¿½Æ¬ PresentRect ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ôºï¿½ dib_width_ ï¿½ï¿½ dib_height_ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½(3512/3513); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ş¸Ä»ï¿½ surface_.width()/height() ï¿½ï¿½É¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ dib_* ï¿½Ö²ï¿½ -> ï¿½ï¿½ 2; ï¿½Ö¸ï¿½ï¿½ï¿½ Release 126/713 + Debug 126/711 ï¿½Ì¡ï¿½
+- Æ«ï¿½ï¿½: ï¿½Ó±ï¿½ï¿½İ»Ö¸ï¿½Ê±Ö»ï¿½æ»»ï¿½Ë¿ï¿½ï¿½ï¿½×¢ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ş±ï¿½ï¿½ï¿½Ê½, Â©ï¿½ï¿½ dib_w/dib_h ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Â±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î´ï¿½ï¿½ï¿½ï¿½(C0 ï¿½ï¿½ï¿½ï¿½); ï¿½ï¿½ï¿½ï¿½ ReadAllLines ï¿½ï¿½ï¿½ï¿½ï¿½Ø½ï¿½ï¿½ï¿½ï¿½Ø¶ï¿½ L401-413 È·ï¿½Ïºï¿½Å±ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç±ï¿½ï¿½ÖµÚ¶ï¿½ï¿½ï¿½"ï¿½Ö¸ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½Ôºï¿½Ò»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø½ï¿½ + ï¿½Ø¶ï¿½Ä¿ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Ã¶ï¿½ï¿½ Replace Æ´ï¿½Ö¸ï¿½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú´ï¿½ï¿½ï¿½ CreateDIBSection Ê§ï¿½Üºï¿½Ä±ï¿½ï¿½ï¿½(ï¿½è¹¹ï¿½ï¿½ 8192x8192 ï¿½á»°)ï¿½ï¿½
+## ï¿½ï¿½915: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Å²ï¿½(9 ï¿½ï¿½Ö¤Î±) + #47 ï¿½ï¿½ï¿½è±»ï¿½ï¿½ï¿½ï¿½ï¿½Ğ²ï¿½ï¿½ï¿½(Î´ï¿½Ä²ï¿½Æ·ï¿½ï¿½)
+- ï¿½ï¿½ï¿½ï¿½ï¿½Å²ï¿½(ï¿½ï¿½ memory ï¿½ï¿½ÖªÄ£Ê½"ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"):
+  ï¿½ï¿½ RecreateBitmap ï¿½Ú²ï¿½ï¿½ß½ï¿½: ï¿½ï¿½ kMaxDibBytes ï¿½ï¿½ï¿½ï¿½ + old_width/old_height ï¿½ï¿½ surface È¡ min, memcpy Ë«ï¿½ï¿½Ğ£ï¿½ï¿½, ï¿½ï¿½È·ï¿½ï¿½
+  ï¿½ï¿½ CreateConnectionBarDib: ï¿½ï¿½ DeleteObject ï¿½Éµï¿½ï¿½ï¿½ï¿½Ø½ï¿½(L1443-1447), ï¿½ï¿½ï¿½ï¿½Ò²ï¿½É¶ï¿½ï¿½Í·ï¿½ bar_bitmap_/bar_dc_(L1259-1267), ï¿½ï¿½Ğ¹Â©ï¿½ï¿½
+  ï¿½ï¿½ PaintConnectionBarToDib: bar_bits_ Îª null Ê±ï¿½ï¿½Ç°ï¿½ï¿½ï¿½ï¿½(L1472), w/h<=0 ï¿½ï¿½ï¿½(L1481), ï¿½ï¿½È·ï¿½ï¿½
+  ï¿½ï¿½ Surface::Blit: x0=max(0,dst_x)/sx=x0-dst_x ï¿½ï¿½ >=0, x1=min(width_,dst_x+src_w), n<=src_w, Ô´/Ä¿ï¿½ï¿½Æ«ï¿½Æ¾ï¿½ï¿½Ú½ï¿½ï¿½Ú¡ï¿½
+  ï¿½ï¿½ RgbaToBgraU64/Tail/SSSE3: ï¿½ï¿½ï¿½ï¿½ o+16<=bytes / o+4<=bytes Ñ­ï¿½ï¿½, Î²ï¿½ï¿½ï¿½ï¿½ï¿½Ö½ï¿½, ï¿½ï¿½Ô½ï¿½ç¡£
+  ï¿½ï¿½ FormatFullAddress: IPv6 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ñ´ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½ï¿½Ø¸ï¿½; Ä¬ï¿½Ï¶Ë¿ï¿½ 3389 ï¿½ï¿½×·ï¿½ï¿½, ï¿½ï¿½È·ï¿½ï¿½
+  ï¿½ï¿½ ParseMstscEndpoint: ï¿½ï¿½ï¿½Å·ï¿½Ö§/ï¿½ï¿½Ã°ï¿½Å·ï¿½Ö§/ï¿½ï¿½Ã°ï¿½ï¿½(ï¿½ï¿½ IPv6)ï¿½ï¿½Ö§ï¿½ï¿½È«, ï¿½ï¿½ host ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö½Ú¾ï¿½ï¿½Ü¾ï¿½ï¿½ï¿½
+  ï¿½ï¿½ Local ParsePort(mstsc_args.cpp:19): ï¿½ï¿½ï¿½ï¿½<=5 + È«ï¿½ï¿½ï¿½ï¿½ + 1..65535, ï¿½ï¿½È·ï¿½ï¿½
+  ï¿½ï¿½ ResolveEndpoint: ï¿½ï¿½Ê½ host ï¿½ï¿½ï¿½ï¿½, ï¿½Ë¿ï¿½ 0 ï¿½ï¿½ï¿½ï¿½ 3389, ï¿½ï¿½ FormatFullAddress ï¿½Ô³Æ¡ï¿½
+- #47 ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, Î´ï¿½Ä²ï¿½Æ·ï¿½ï¿½): ï¿½ï¿½Ò»ï¿½ï¿½ï¿½ï¿½Îª /w://h: ï¿½ï¿½ 1..65535 ï¿½ï¿½Î»ï¿½Ã²ï¿½ï¿½ï¿½ï¿½ï¿½ 200..8192 ï¿½ï¿½È±ï¿½ï¿½, ï¿½ï¿½ï¿½Ñ¸ï¿½Êµï¿½ï¿½ + Ğ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ²ï¿½ï¿½ï¿½ test_mstsc_args.cpp:59-64 Ö±ï¿½ï¿½Ê§ï¿½ï¿½, Ö¤ï¿½ï¿½ 1..65535 ï¿½ï¿½ mstsc ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô¼(/w:N ï¿½ï¿½ mstsc ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ñ¡ï¿½ï¿½, ï¿½ï¿½Öµï¿½ï¿½Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤ï¿½ï¿½Ö§ï¿½ï¿½ï¿½Õ½ï¿½)ï¿½ï¿½ï¿½ï¿½ memory ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½"ï¿½ÎºÎ¹ï¿½ï¿½ï¿½Î¢ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½ï¿½Û¶Ï±ï¿½ï¿½ë¸½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤ï¿½ï¿½", ï¿½Ò³ï¿½ï¿½Ø¸Ä¶ï¿½: ï¿½Ö¸ï¿½ mstsc_args.cpp:91 Ô­ï¿½ï¿½ï¿½ï¿½Ê½, É¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç° 82/469 + 32/235 È«ï¿½Ì¡ï¿½
+- ï¿½ï¿½Ë¼: ï¿½ï¿½ï¿½ï¿½Ã»ï¿½Ğ²ï¿½ï¿½ï¿½ï¿½ï¿½Æ·ï¿½ï¿½ï¿½ï¿½ï¿½Ş¸ï¿½ï¿½ï¿½Ô­ï¿½ï¿½ï¿½ï¿½ï¿½Ò°ï¿½"ï¿½Ú²ï¿½ï¿½ï¿½Ò»ï¿½ï¿½"ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È±ï¿½ï¿½, ï¿½ï¿½ CLI ï¿½ï¿½ï¿½İ²ï¿½Ä²ï¿½Ò»ï¿½Â±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(mstsc ï¿½ï¿½ï¿½ï¿½ vs RTSCC ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½ï¿½Ğ¶ï¿½ï¿½Åºï¿½: ï¿½Îºï¿½ï¿½æ¼° mstsc ï¿½ï¿½ï¿½ï¿½Ñ¡ï¿½ï¿½Öµï¿½ï¿½Ä¸Ä¶ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ test_mstsc_args.cpp ï¿½Ä¼ï¿½ï¿½Ğ¶ï¿½ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½Ô¼Ö¤ï¿½İ¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ memoryï¿½ï¿½
+## ï¿½ï¿½916: ï¿½ï¿½ï¿½ï¿½ resize ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ£ï¿½ï¿½(#48)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ ResizeRequest ï¿½ï¿½ï¿½ï¿½ width/height 1..65535(gui_debug_host.cpp:321-330), ï¿½ï¿½ Window::Resize ï¿½ï¿½ RecreateBitmap ï¿½Ú·ï¿½ï¿½ï¿½Ç°ï¿½ï¿½Ğ£ï¿½ï¿½ kMaxDibBytesï¿½ï¿½65535x65535x4 = 16 GiB, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ DIBï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(L1406-1409/L1425)ï¿½ï¿½ï¿½ï¿½Ğ£ï¿½ï¿½ kMaxDibBytes, Î¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ÄµØ·ï¿½Ã»ï¿½Ğ¡ï¿½
+- Êµï¿½ï¿½: Resize() ï¿½ï¿½ï¿½æ»» surface_ Ö®Ç°ï¿½ï¿½ frame_bytes = width*height*4, ï¿½ï¿½Îª 0 ï¿½ï¿½ > kMaxDibBytes Ö±ï¿½ï¿½ return; ×¢ï¿½ï¿½Ëµï¿½ï¿½Îªï¿½Î±ï¿½ï¿½ï¿½ï¿½ï¿½ surface_ ï¿½ï¿½ÖµÖ®Ç°ï¿½Ü¾ï¿½ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: window_resize_rejects_a_frame_above_the_dib_limit(test_ui.cpp), ï¿½ï¿½Æ¬ Resize ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ôºï¿½ï¿½ï¿½Ö´ï¿½Ğ±È½ï¿½ "frame_bytes > kMaxDibBytes"ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 1(3542); ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ (void)frame_bytes ï¿½ï¿½ï¿½ï¿½×¢ï¿½ï¿½ -> ï¿½ï¿½ï¿½ï¿½(×¢ï¿½Íºï¿½ kMaxDibBytes)=ï¿½Ó´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½ï¿½ ï¿½ï¿½Îª MUTATED ×¢ï¿½Í²ï¿½É¾ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ -> ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½Òºï¿½ 1, ï¿½ï¿½Ğ§; ï¿½ï¿½ Ö±ï¿½Ó°Ñ±È½Ï»ï¿½ï¿½ï¿½ (void) Ò²ï¿½ï¿½×¢ï¿½Í²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½ï¿½ Release 127/716 + Debug 127/714 ï¿½Ì¡ï¿½
+- Æ«ï¿½ï¿½: ï¿½×°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ block.find("kMaxDibBytes"), ï¿½ï¿½ï¿½ï¿½Ğ´ï¿½ï¿½×¢ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½Â±ï¿½ï¿½ï¿½ï¿½Ş·ï¿½ï¿½ï¿½ì¡£ï¿½ï¿½ï¿½ï¿½911 Í¬ï¿½ï¿½(WM_DPICHANGED vs WM_DPICHANGED_MUTATED)ï¿½ï¿½ï¿½Ñ¸ï¿½Îªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¿ï¿½Ö´ï¿½Ğ±ï¿½ï¿½ï¿½Ê½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 65535x65535 ï¿½Ç·ñ±»¾ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½917: Resize ï¿½ï¿½Öµï¿½ï¿½ Surface ï¿½ï¿½ï¿½Ş²ï¿½Ò»ï¿½ï¿½(#49)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½916 ï¿½ï¿½ï¿½ï¿½Ä²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ş¸ï¿½): ï¿½ï¿½916 ï¿½ï¿½ Resize ï¿½ï¿½ï¿½ï¿½ kMaxDibBytes(1 GiB) ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ Surface ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ kMaxSurfacePixels(8192*8192 px = 256 MiB) ï¿½ï¿½ï¿½Í°Ñ³ß´ï¿½ï¿½ï¿½ï¿½ 0x0ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ (256 MiB, 1 GiB] ï¿½ï¿½ Resize ï¿½ï¿½Í¨ï¿½ï¿½, surface_ È´ï¿½Ë»ï¿½Îªï¿½ï¿½, RecreateBitmap ï¿½æ¼´ï¿½ï¿½ 0 ï¿½ß´ç½¨ DIB ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½Ê²Ã´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ ï¿½ï¿½ï¿½Ş¸ï¿½ï¿½ï¿½ kMaxSurfacePixels(ï¿½ï¿½ Surface Í¬Ô´); ï¿½ï¿½ Surface ï¿½ï¿½Öµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ£ï¿½ï¿½ surface_.width()/height() ï¿½ï¿½ï¿½ï¿½, Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö±ï¿½ï¿½ return, ï¿½ï¿½ï¿½ï¿½Î´ï¿½ï¿½ï¿½Éµï¿½Ö¡ï¿½ï¿½ï¿½ï¿½ presenterï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: window_resize_uses_the_same_limit_as_surface ï¿½ï¿½ï¿½Ô¿ï¿½ï¿½Úºï¿½ "kMaxSurfacePixels" ï¿½ï¿½ "surface_.width() == 0"; Í¬Ê±ï¿½ï¿½ï¿½ï¿½916 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ "frame_bytes > kMaxDibBytes" ï¿½ï¿½ï¿½ï¿½Îª "pixels > kMaxSurfacePixels"(Í¬Ò»ï¿½ï¿½ï¿½ï¿½, ï¿½Ü¾ï¿½ï¿½ï¿½ï¿½ï¿½Ö¡)ï¿½ï¿½
+- ï¿½ï¿½Ö¤ 2 ï¿½ï¿½(3572/3573); ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ş±È½Ï¸Ä³ï¿½Ö»ï¿½ï¿½ pixels == 0 ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½ï¿½ÇµÚ¶ï¿½ï¿½ï¿½ surface_.width()==0 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½È·ï¿½ï¿½ï¿½), ï¿½ï¿½ï¿½Ç¼ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½ï¿½ï¿½Ãµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È·ï¿½ÏµÚ¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½É¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ë¡£
+- ï¿½ï¿½Ö¤: rtsc_ui 128/719(Release) + 128/717(Debug) 0e0w; È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Ö¤Î±: #50 ï¿½ï¿½ï¿½ï¿½(ParseInputEvents ï¿½ï¿½ desktop_width ï¿½ï¿½ï¿½ï¿½ surface ï¿½ï¿½ï¿½ï¿½Ğ£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½) ï¿½ï¿½ï¿½ï¿½ test_gui_debug_host.cpp:306-314 ï¿½ï¿½È·ï¿½ï¿½ï¿½ï¿½ x=1280 ï¿½ï¿½ 1280 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Â±ï¿½ï¿½ï¿½, ï¿½Ç¼ï¿½ï¿½ï¿½ï¿½ï¿½Ô¼, ï¿½ï¿½ï¿½Ä¡ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 300 MiB ï¿½ï¿½Ö¡Ê±ï¿½ï¿½ï¿½ï¿½Îª(ï¿½ï¿½ï¿½ï¿½ï¿½Í¨ï¿½ï¿½)ï¿½ï¿½
+## ï¿½ï¿½918: ï¿½à»¥Ò»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(4 ï¿½ï¿½Ö¤Î±, ï¿½Ş²ï¿½Æ·ï¿½Ä¶ï¿½)
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 15 ï¿½ï¿½(903-917)ï¿½Ä¶ï¿½ï¿½ï¿½ï¿½à»¥Ò»ï¿½ï¿½ï¿½ï¿½, ï¿½Ô¼ï¿½Í¬ï¿½ï¿½Ô´ï¿½ÄµÚ¶ï¿½ï¿½ï¿½Êµï¿½ï¿½:
+  ï¿½ï¿½ D2dPresenter::Resize(L172-206): ï¿½È¸ï¿½ width_/height_ ï¿½ï¿½ CreateBitmap, Ê§ï¿½ï¿½Ê±ï¿½ï¿½ï¿½ß·Ö²æ¡£ï¿½ï¿½ Upload ï¿½ï¿½ï¿½Ğ¼ï¿½ï¿½ bitmap_ == nullptr Ö±ï¿½Ó·ï¿½ï¿½ï¿½ false, Present ï¿½æ¼´ presenter_.reset() ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ GDI DIB Â·ï¿½ï¿½(window_win32.cpp:432), ï¿½ï¿½ï¿½ï¿½Ô½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½Ü°ï¿½È«ï¿½ï¿½
+  ï¿½ï¿½ ConnectionBar ï¿½ï¿½ WM_DPICHANGED ï¿½ï¿½ï¿½×´Ì¬ï¿½Ø½ï¿½(L539-557): bar_ ï¿½Ø½ï¿½ï¿½ï¿½ visible_=false, ï¿½ï¿½ï¿½ï¿½ï¿½ SetPinned ï¿½ï¿½ SetFullscreen; SetFullscreen(true) ï¿½Ú²ï¿½ï¿½ï¿½ï¿½ Show, ï¿½ï¿½ï¿½ï¿½ pinned ï¿½ï¿½ï¿½ï¿½ï¿½á¶ªï¿½ï¿½Ë³ï¿½ï¿½ï¿½ï¿½È·ï¿½ï¿½
+  ï¿½ï¿½ ConnectionBar::Tick(L52-58): pinned_ Ê±Ö±ï¿½ï¿½ return, ï¿½Ì¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½á±» auto-hide ï¿½Øµï¿½ï¿½ï¿½
+  ï¿½ï¿½ usage ï¿½ï¿½Êµï¿½ï¿½Ò»ï¿½ï¿½ï¿½Ô¸ï¿½ï¿½ï¿½: width/height 200-8192 ï¿½ï¿½ cli_args kMin/kMaxDesktopDimension ï¿½ï¿½ï¿½ï¿½; Ctrl+1..7 ï¿½ï¿½ view.cpp kDigitZoom[7] ï¿½ï¿½ï¿½ï¿½; --usb-spec ï¿½Äµï¿½Ö»ï¿½ï¿½Åµ ALL ï¿½ï¿½ VID:PID, usb_spec.cpp:33/44-58 Ç¡ï¿½ï¿½Ö»Ö§ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, ï¿½Ş¶ï¿½ï¿½ï¿½ï¿½Åµï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ --drives Ö§ï¿½ï¿½ '*' ï¿½ï¿½ --usb-spec ï¿½ï¿½Ö§ï¿½ï¿½: ï¿½ï¿½ï¿½ß¹ï¿½ï¿½Í¬Ô´(.rdp ï¿½ï¿½ drivestoredirect ï¿½ï¿½ '*' ï¿½ï¿½Ê¾È«ï¿½ï¿½, ï¿½ï¿½ USB Ã»ï¿½Ğ¶ï¿½Ó¦ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½), ï¿½ï¿½È±ï¿½İ¡ï¿½
+- È«ï¿½ï¿½ï¿½ï¿½Ö¤: Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½ 4 ï¿½ï¿½ï¿½Îªï¿½ï¿½Ì¬ï¿½Ë¶Ô½ï¿½ï¿½ï¿½, Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤ï¿½ï¿½
+## ï¿½ï¿½919: usage Â©ï¿½ï¿½ 4 ï¿½ï¿½ï¿½ï¿½Êµï¿½Ö¿ï¿½ï¿½ï¿½(#51)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: main.cpp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½ --bitmap-cache-dir=( L1097, ï¿½ï¿½ï¿½ï¿½ L1759/L1922/L3937 ï¿½ï¿½ session_setup L489 ï¿½ï¿½ï¿½Ö¾Ã»ï¿½ï¿½ï¿½)ï¿½ï¿½--rail(L1123, ï¿½ï¿½ï¿½ï¿½ L1121/L1914/L2472/L3422 + BuildStaticChannelNames L134)ï¿½ï¿½--no-redirect-com(L851, ï¿½ï¿½ï¿½ï¿½ L703 ï¿½ï¿½ï¿½ï¿½"ï¿½ï¿½Ê½ï¿½Ø±ï¿½ï¿½ï¿½Ñ¹ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ .rdp")ï¿½ï¿½--no-redirect-printers(L863, Í¬ï¿½ï¿½) ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ usage() È«ï¿½ï¿½ï¿½ï¿½ï¿½á¼°, Ö»ï¿½Ü¶ï¿½Ô´ï¿½ï¿½ï¿½Öªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½906 #35(--usb-spec)Í¬ï¿½Í¸ï¿½ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: tests/test_connection_dialog.cpp:974 gui_usage_documents_the_remaining_parsed_switches, ï¿½ï¿½Æ¬ usage() ï¿½ï¿½ (ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½907 ï¿½ï¿½Ñµ, ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ find), ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½; ï¿½Ş¸ï¿½Ç°ï¿½Ü³ï¿½ 4 ï¿½ï¿½È« FAIL(L998-L1001)ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½ usage() ï¿½Ä±ï¿½, ï¿½ï¿½ï¿½ï¿½Ãªï¿½ï¿½Ö±ï¿½ï¿½ï¿½Ğ´ (--redirect-com/--no-redirect-com ï¿½ï¿½ --redirect-printers/--no-redirect-printers ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½, --shell-wd ï¿½Îºï¿½ï¿½ï¿½ï¿½ --bitmap-cache-dir ï¿½ï¿½ --rail ï¿½ï¿½ï¿½ï¿½); ï¿½Ş²ï¿½Æ·ï¿½ß¼ï¿½ï¿½Ä¶ï¿½ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ "--rail: RemoteApp mode" ï¿½Ä³ï¿½ "--rail RemoteApp mode" ï¿½ï¿½ 1 failing test, ï¿½ï¿½ï¿½ï¿½È·ÊµÒ§×¡ï¿½ï¿½Ö´ï¿½ï¿½ï¿½Ä±ï¿½; ï¿½Ö¸ï¿½ï¿½ï¿½Ø¶ï¿½ L264 È·ï¿½ï¿½Ô­ï¿½ï¿½, Compare-Object ï¿½ë±¸ï¿½İ²ï¿½ï¿½ï¿½Ç¡Îª 9 ï¿½ï¿½ 2 É¾(Ô¤ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: rtsc_connection_dialog_tests 83/473 0 Ê§ï¿½ï¿½; rtsc_gui ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½Ê¸ï¿½ï¿½ï¿½: usage ï¿½ï¿½ï¿½ï¿½ 35 ï¿½ï¿½Ñ¡ï¿½ï¿½, È«ï¿½Ä¼ï¿½ 37 ï¿½ï¿½ï¿½ï¿½Ñ¡; ï¿½ï¿½Ê£ --long(L1195 ×¢ï¿½ï¿½ "any remaining --long option is a typo" ï¿½ï¿½Î±Ñ¡ï¿½ï¿½) ï¿½ï¿½ --no-(--no-* Í¨ï¿½ï¿½Ğ´ï¿½ï¿½) Î´ï¿½ï¿½, ï¿½ï¿½Îª×¢ï¿½ï¿½Î±ï¿½ï¿½, Ö¤Î±ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Û²ï¿½ --rail ï¿½ï¿½ï¿½Óµï¿½ RemoteApp ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½--bitmap-cache-dir Ä¿Â¼ï¿½ï¿½ Cache*.bin ï¿½ï¿½ï¿½Ì¡ï¿½--no-redirect-* ï¿½ï¿½ RTSC_REDIRECT_* ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä»ï¿½ï¿½â¡£
+## ï¿½ï¿½920: connect ï¿½Ô»ï¿½ï¿½ï¿½Ô­ï¿½ï¿½ EDIT ï¿½ï¿½ï¿½ï¿½ DPI ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(#52)(ï¿½ï¿½ï¿½)
+- È±ï¿½ï¿½: connect_dialog_win32.cpp ï¿½ï¿½ï¿½Ô»ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ï¿½ï¿½ PaintContent ï¿½ï¿½ MM_ANISOTROPIC(96 -> scale_)Ó³ï¿½ï¿½, ï¿½ï¿½ 8 ï¿½ï¿½Ô­ï¿½ï¿½ EDIT ï¿½Ø¼ï¿½È«ï¿½Ä¼ï¿½ï¿½ï¿½Î´ WM_SETFONT; CreateUiFont(-22/-15/-14) ï¿½Ç¹Ì¶ï¿½ï¿½ï¿½ï¿½Ø¸ß¶ï¿½, Ò²ï¿½ï¿½ï¿½ï¿½ DPI ï¿½ä¡£ï¿½ï¿½ DPI ï¿½Â±ï¿½Ç©ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö±ï¿½ï¿½ï¿½ÏµÍ³Ä¬ï¿½ï¿½Ğ¡ï¿½Ö¡ï¿½(ï¿½ï¿½2ï¿½ï¿½+ï¿½ï¿½16ï¿½ï¿½ C7 Í¬ï¿½ï¿½Ò»ï¿½ï¿½ï¿½ï¿½)
+- ï¿½ï¿½Ö¤: tests/test_connection_dialog.cpp:2022 connection_dialog_edit_fields_use_the_scaled_font, Ö»ï¿½ï¿½Æ¬ "const auto edit = " .. "return handle;" ï¿½ï¿½ï¿½ï¿½ WM_SETFONT; ï¿½Ş¸ï¿½Ç° FAIL(2038)ï¿½ï¿½ï¿½ï¿½Ò»ï¿½ï¿½Ğ´ï¿½ï¿½Ö¤ï¿½ï¿½Ãªï¿½ï¿½ "HWND edit(" Æ¥ï¿½ä²»ï¿½ï¿½ ï¿½ï¿½ SKIP, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Îª "const auto edit = " ï¿½ï¿½Ãµï¿½ï¿½ï¿½ FAIL(ï¿½ï¿½Ñµ: SKIP ï¿½ï¿½ï¿½Çºï¿½Ö¤)ï¿½ï¿½
+- Êµï¿½ï¿½: ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ field_font_ ï¿½ï¿½Ô±ï¿½ï¿½ï¿½ï¿½ Sx(-14) ï¿½Úµï¿½Ç° DPI ï¿½ï¿½ï¿½Ø½ï¿½; ï¿½ï¿½ edit() ï¿½ï¿½ SendMessageW(handle, WM_SETFONT, field_font_, TRUE); ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ field_font_ï¿½ï¿½
+- Ë³ï¿½ï¿½È±ï¿½ï¿½ï¿½Ô¾ï¿½: ï¿½×°ï¿½ï¿½ DeleteObject(field_font_) ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ù¾É¿Ø¼ï¿½Ö®Ç°, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ã¸ï¿½ HFONT ï¿½ï¿½ EDIT ï¿½ï¿½ï¿½ï¿½; ï¿½Ñ°ï¿½ï¿½Ø½ï¿½ï¿½ï¿½ï¿½Æµï¿½ DestroyWindow Ñ­ï¿½ï¿½Ö®ï¿½ï¿½, ï¿½ï¿½ï¿½ï¿½×¢ï¿½ï¿½Ğ´ï¿½ï¿½Ë³ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½17ï¿½ï¿½ 1:1 ï¿½ï¿½Ó¦/ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½(WM_SETFONT -> WM_SETTEXT) ï¿½ï¿½ 1 failing, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ù´Î±ï¿½ï¿½ï¿½ï¿½ï¿½ 1 failing, ï¿½Ö¸ï¿½ï¿½ï¿½ 84/474 0 Ê§ï¿½ï¿½; rtsc_gui ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ 125%/150%/200% DPI ï¿½ï¿½ EDIT ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ç©ï¿½ï¿½Êµï¿½ï¿½ï¿½Ó¾ï¿½Æ¥ï¿½ï¿½; ï¿½ï¿½ DPI ï¿½Ï¶ï¿½ï¿½ï¿½ï¿½Ø½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¿É¶ï¿½ï¿½Ô¡ï¿½
+## ï¿½ï¿½921: help/conninfo Ô­ï¿½ï¿½ï¿½Ø¼ï¿½ï¿½ï¿½ï¿½å²»ï¿½ï¿½ DPI(#53)(ï¿½ï¿½ï¿½)
+- Í¬ï¿½ï¿½ï¿½Å²ï¿½(ï¿½ï¿½16ï¿½ï¿½ C8): É¨ tools/rtsc_gui + src/ui È«ï¿½ï¿½ï¿½ï¿½ L"EDIT"/L"BUTTON"/L"STATIC" ï¿½ï¿½ .cpp, ï¿½Ãµï¿½ï¿½ï¿½ï¿½ï¿½: connect_dialog(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½920ï¿½ï¿½)ï¿½ï¿½help_dialogï¿½ï¿½connection_info_dialog; ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö»ï¿½ï¿½Ô­ï¿½ï¿½ï¿½Ø¼ï¿½ï¿½ï¿½ï¿½ï¿½ WM_SETFONTï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ Sx()/ScaleMetric(), ï¿½ï¿½ DPI ï¿½Â±ï¿½È»ï¿½ï¿½Ğ¡ï¿½ï¿½ï¿½
+- ï¿½ï¿½Ö¤: tests/test_connection_dialog.cpp: gui_dialogs_assign_a_dpi_scaled_font_to_native_controls, ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ (a) È«ï¿½Ä¼ï¿½ï¿½ï¿½ WM_SETFONT (b) CreateControls ï¿½ï¿½Æ¬ï¿½ï¿½ï¿½ï¿½ CreateFontW(; ï¿½Ş¸ï¿½Ç° 4 ï¿½ï¿½È« FAILï¿½ï¿½
+- Êµï¿½ï¿½: help_dialog ï¿½ï¿½ï¿½ï¿½ ui_font_(-Sx(16), Microsoft YaHei UI) + apply_font lambda + ï¿½ï¿½ï¿½ï¿½ DeleteObject; connection_info_dialog Í¬ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½ group box ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Å¥ï¿½ï¿½ apply_font)ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ó¿Ø¼ï¿½ï¿½ï¿½ï¿½ï¿½Ö®ï¿½ï¿½(WM_DPICHANGED Â·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ GW_CHILD ï¿½ï¿½ CreateControls)ï¿½ï¿½
+- ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ï¿½(help ï¿½ï¿½ WM_SETFONT -> WM_SETTEXT) 1 failing; ï¿½Ùµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ conninfo ï¿½ï¿½ WM_SETFONT -> WM_SETTEXT Í¬ï¿½ï¿½ 1 failing(ï¿½ï¿½ï¿½Î¶ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ò§×¡ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½); ï¿½Ö¸ï¿½ï¿½ï¿½ 85/482 0 Ê§ï¿½ï¿½; rtsc_gui ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ 0e0w; È«ï¿½ï¿½ Release/Debug ï¿½ï¿½ 0e0w; ctest 116/116 ï¿½ï¿½2ï¿½ï¿½
+- ï¿½á½»: f7b8d97 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ origin/masterï¿½ï¿½
+- Î´ï¿½ï¿½Ö¤: ï¿½ï¿½ï¿½ 125%/150%/200% ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô»ï¿½ï¿½ï¿½ï¿½Êµï¿½Ê¹Û¸ï¿½(ï¿½ï¿½ï¿½Ã»ï¿½Ä¿ï¿½ï¿½)ï¿½ï¿½
 
 ## Batch922: Win32 clipboard write failure ownership (#54)
 - Root cause: Microsoft Learn documents that OpenClipboard(NULL) followed by EmptyClipboard gives a null owner and makes SetClipboardData fail; the old path also allocated after clearing and omitted failure cleanup.
@@ -482,10 +482,327 @@
 - Final verification: Release build exit 0, Debug build exit 0, ctest Release 116/116, ctest Debug 116/116.
 - `tests/test_drdynvc.cpp` working-tree hash equals HEAD hash; no accidental test edit remains.
 - 220 worktree status entries remain from historical evidence, generated probes, recordings, and prior work. They are unclassified and preserved; no checkout/reset/restore/delete was used.
-- Unverified: real-device DPI visuals, live reconnect with changed channel ids, live socket failure injection, and desktop warning-dialog presentation.## ×îÖÕ·´Ë¼£ºÅú903-940È«³Ì
-- ¼ì²éÏî: ÖØÊöÄ¿±ê(³ÖĞøĞŞ¸´ rtsc_gui µÄ¿É¼ûÈ±ÏİÓë¹¦ÄÜÊ§°Ü); ¸´ºËÖĞ¼ä½áÂÛ(Åú915 #47¡¢Åú917 #50¡¢Åú918ºòÑ¡¾ù±»Ö¤Î±); ¸´ºË¹¤¾ßµ÷ÓÃ(¶ÁÈ¡/ËÑË÷/±àÒë/ctest/±äÒì/git push); Ã¶¾ÙÌæ´úÂ·¾¶(Õæ»úÑéÖ¤¡¢Ô´ÂëÊØÎÀ¡¢×¢Èë²âÊÔ¡¢¾²Ì¬È«Â·¾¶Éó¼Æ); Ö¤Î±µ±Ç°½áÂÛ(Èı´Î¿É¿¿·¢ËÍÊ§°Ü±äÒì¡¢¼ôÌù°åÈı±äÒì¡¢DPI×ÖÌå±äÒì¡¢ÖØÁ¬Â·¾¶ÊØÎÀ); ¼ì²é²»×ã(ÕæÊµ»úÆ÷ DPI¡¢socketÊ§°Ü¡¢ÖØÁ¬¶¯Ì¬id¡¢MessageBoxÊÓ¾õÈÔÎ´ÑéÖ¤)¡£
-- ½áÂÛ: µ±Ç°ÒÑÍê³ÉµÄ²úÆ·¸Ä¶¯¾ùÓĞºìÖ¤¡úÊµÏÖ¡ú±äÒìºì¡ú»Ö¸´ÂÌ¡úË«ÅäÖÃÈ«Á¿ ctest Ö¤¾İ£»Î´½«±»Ö¤Î±ºòÑ¡Ğ´Èë²úÆ·¡£
-- Æ«²î: Åú920ºìÖ¤³õ´ÎÃªµã´íÎóµ¼ÖÂ SKIP£»Åú922Ê×°æ OpenClipboard(NULL) ĞŞ¸´ÈÔÎ¥·´ Win32 owner Ô¼Êø£»Åú923Ç°·şÎñ¶ËĞ´Ê§°ÜÎ´´«²¥£»Åú930Ç°ÒôÆµÖØÁ¬Ö» Reset Î´°´ĞÂ¾²Ì¬idÖØ°ó£»Åú932 trace ¾Ö²¿±äÁ¿ÉúÃüÖÜÆÚ²»×ã£»Ã¿Ïî¾ùÒÑ¾ÀÕı¡£
-- ¾ÀÕı´ëÊ©: Ãªµã¸ÄÎªÔ´ÂëÕæÊµ½á¹¹²¢ÖØÅÜ FAIL£»°´ Microsoft Learn ¸ÄÓÃÓĞĞ§ owner²¢²¹»Ø¹ö£»ĞÂÔö·şÎñ¶ËÊ§°Ü¼ÆÊıÓëÕï¶Ï£»ĞÂÔö°´Ãû³ÆÖØ°ó¶¨£»ÒÆ¶¯ trace ownerÖÁsession-loop×÷ÓÃÓò£»ËùÓĞĞŞÕı¾ùÖØĞÂ±àÒë¡¢±äÒì¡¢Ë«ÅäÖÃ²âÊÔ¡£
-- Ö¤¾İÎ»ÖÃ: [BASH: Release/Debug build exit 0; ctest Release/Debug 100% tests passed, 116/116]; [BASH: git push e3dec52..fe17199 master -> master]; [READ:tools/rtsc_gui/main.cpp:3419-3486]; [READ:src/client/client.cpp:55-75]; [READ:src/channel/rail_client.cpp:336-343]; [READ:src/channel/cliprdr_server.cpp:431-443].
-- ½ÌÑµ: ÈÎºÎ»Øµ÷¡¢×´Ì¬¡¢¼ÆÊı»ò×ÊÔ´¶¼±ØĞëÑØËùÓĞ³É¹¦/Ê§°Ü/ÖØÁ¬/Ïú»ÙÂ·¾¶×·×Ù£¬²¢ÒÔ¶ÀÁ¢±äÒìÖ¤Ã÷ÊØÎÀÕæÕıÃüÖĞ£»Î´ÑéÖ¤Õæ»ú±ß½ç±ØĞëÏÔÊ½±£Áô¡£
+- Unverified: real-device DPI visuals, live reconnect with changed channel ids, live socket failure injection, and desktop warning-dialog presentation.## ï¿½ï¿½ï¿½Õ·ï¿½Ë¼ï¿½ï¿½ï¿½ï¿½903-940È«ï¿½ï¿½
+- Batch941 kickoff: two independent audit agents were dispatched after W1 reads. Agent A covers GUI/window failure paths; agent B covers protocol/reconnect/resource failure paths. The parent will not duplicate their investigation or write domain artifacts.
+- Evidence: [BASH:manage_subagent task: both sessions returned status=dispatched]; [BASH:manage_subagent relay: both partner-ID notices returned delivery=accepted]; [BASH:backup: .opencode/backups/plan.md.20261130-071832].
+- Pending: executable red evidence or falsification records, bidirectional consultation, independent implementation, independent acceptance, mutation verification, and W8.
+## Batch941: audit close and execution dispatch
+- Audit close: A, B, C1, and C2 each have independent P red evidence and control-green evidence; D was falsified and withdrawn. Group A and group B completed reports and were deleted after their work.
+- Root-cause scope: A backoff message pumping, B static-channel rebind after reconnect, C1 DVC reliable-send result propagation, and C2 RDPUSB rollback on announce failure.
+- Execution: three independent execution agents were dispatched for A, B, and C1. C2 remains gated on the C1 bool-return contract to avoid an interface race.
+- Evidence: [READ:F:\\rtsc\\docs\\spec\\batch941-audit-a.md:14-20,31-181]; [BASH:manage_subagent delete: audit A/B dissolved]; [BASH:manage_subagent task: execution A/B/C1 each status=dispatched]; [BASH:backup: .opencode/backups/*.20261130-083135].
+- Pending: C1 contract handoff, C2 implementation, two auditor reviews, independent acceptance, product mutation red/green, C0 and W8.
+## Batch941: shared-build coordination
+- Execution A reported the PollEvent product/test changes are present and its focused red/green mutation passed, but concurrent clean builds produced LNK1104 and MSBuild nodeReuse processes remained. No process was terminated and no worktree rollback was used.
+- Coordination decision: pause all build/clean commands across A/B/C1 until their source contracts are collected; preserve the current worktree and perform one serialized verification window later.
+- Evidence: [BASH:execution-A report: focused mutation red/green; first clean build LNK1104; second clean build LNK1104 in rtsc_proto; multiple MSBuild nodeReuse processes]; [BASH:manage_subagent relay: A/B/C1 coordination notices all delivery=accepted].
+- Unverified: serialized C0 after the shared directory is quiescent.
+- C1 close: C1 propagated reliable DVC send failures through SendPdu, SendChannelData, CreateChannel, and CloseChannel; six new behavior tests and mutation red/green evidence were reported. The C1 session was deleted before C2 dispatch.
+- C2 dispatch: RDPUSB failure rollback execution was newly dispatched with the C1 bool-contract handoff; it is instructed not to build while the shared directory is busy.
+- B close: B delivered static-channel rebind implementation, two structural tests, mutation-red evidence for both reconnect invocation and old-handler cleanup, and Debug/Release focused test evidence. The B session was deleted after its report.
+- C1 review: the independent review found the Drdynvc bool propagation complete and isolated remaining RDPUSB void wrappers to C2; pending-close failure and live peer/socket behavior remain unverified.
+- Evidence: [READ:F:\\rtsc\\tools\\rtsc_gui\\main.cpp:2354-2404,3463-3479]; [READ:F:\\rtsc\\tests\\test_ui.cpp:2874-2940]; [BASH:B report: Debug/Release builds zero diagnostics, UI 132/738/0, connection_dialog 85/482/0, client 59/335/0]; [BASH:manage_subagent delete: B dissolved].
+- Evidence: [READ:F:\\rtsc\\include\\rtsc\\channel\\drdynvc_client.h:110-130,162-170]; [READ:F:\\rtsc\\src\\channel\\drdynvc_client.cpp:250-259,312-338,454-550]; [BASH:C1 report: Release 139/738/0, Debug build 0 and 139/738/0, six-test mutation red]; [BASH:manage_subagent delete: C1 dissolved]; [BASH:manage_subagent task: C2 status=dispatched].
+- C2 progress: three RDPUSB reliable-send-failure tests and pre-change backups were reported; product implementation and test red/green execution remain pending because the shared build directory is still coordinated off.
+- Evidence: [BASH:C2 report: backups batch941-c2-* created; three tests added; no build/clean run].
+- Recovery dispatch: C2 and A were prompted to continue their original tasks with titles updated; both were explicitly prohibited from build/clean until the parent opens one serialized verification window.
+- Evidence: [BASH:manage_subagent prompt: C2 and A returned status=prompted, title_set=true, progress_counted=true].
+- A close: final source-only report confirms the PollEvent loop change and its TDD/mutation artifacts; it explicitly notes no fresh full build in the shared directory and no live GUI Alt+F4 reconnect run. The A session was deleted after the final report.
+- Evidence: [READ:F:\\rtsc\\tools\\rtsc_gui\\main.cpp:3376-3399]; [READ:F:\\rtsc\\tests\\test_ui.cpp:2968-2994]; [BASH:A report: mutation build exit 0, mutated focused test red, restore focused test green, prior serial rtsc_gui C0 zero errors/warnings]; [BASH:manage_subagent delete: A dissolved].
+- Current gate: C2 remains the only active execution session; no C0 or final acceptance command may run until C2 reports its product diff and test contract, because the shared build directory previously produced concurrent-linker failures.
+- Review dispatch: two new independent auditors were created after all execution sessions were deleted. Reviewer 1 covers A/B GUI reconnect behavior; reviewer 2 covers C1/C2 DVC and RDPUSB failure propagation. They exchanged session IDs and were instructed to write validation-only artifacts without building until the parent opens a serialized window.
+- Evidence: [BASH:manage_subagent task: review-1 and review-2 status=dispatched]; [BASH:manage_subagent relay: both partner-ID notices delivery=accepted]; [BASH:process probe: only dotnet process observed, no MSBuild/cl/link; STATUS_ENTRIES=257].
+- Review recovery: AI-1 silent-death notice arrived; get_goal still reported the original session busy/pending, so the same task was resumed via prompt (not replaced with task). AI-2 received the recovery notice and was asked to relay its findings for the required bidirectional consultation.
+- Evidence: [BASH:get_goal: review-1 status=busy,pending=true; review-2 status=busy,pending=true]; [BASH:manage_subagent prompt: review-1 status=prompted,title_set=true]; [BASH:manage_subagent relay: review-2 delivery=accepted].
+- Review-2 finding: no overall seal. It locally seals Drdynvc's five internal failure-propagation entrances but rejects the broad all-caller claim; it also rejects C2's overall async commit/rollback semantics and B's empty-handler-as-unregister assumption.
+- Evidence: [READ:F:\\rtsc\\docs\\spec\\batch941-review-2.md:16-27,42-90,125-127].
+- Required next phase: reviewers must reconcile these objections; unresolved objections return the affected groups to audit/implementation rather than entering acceptance.
+- Review closure: both reviewers reached the same final objection list; no product code changed in review. Both review sessions were deleted after the final report.
+- Rework dispatch: fresh execution B handles true old-handler erase and old/new ID behavior tests; fresh execution C1 handles RDPEI/RDPGFX/DisplayControl direct consumers. C2 is intentionally gated until the shared GUI/main.cpp scope is clear.
+- Evidence: [BASH:manage_subagent delete: both reviewers dissolved]; [BASH:manage_subagent task: B and C1 rework sessions status=dispatched]; [BASH:backup: .opencode/backups/*.$stamp].
+- W11 stop condition: noéªŒæ”¶æ´¾å‘ while any review objection remains; all pending additions require new red assertions before product changes.
+- Rework contract: documented disjoint write domains and red/mutation requirements in `docs/spec/batch941-rework-contract.md`; B and C1 agents acknowledged the contract.
+- Evidence: [READ:F:\\rtsc\\docs\\spec\\batch941-rework-contract.md:1-24]; [BASH:manage_subagent relay: B and C1 both delivery=accepted]; [BASH:git status --short: review-2 and rework-contract artifacts are untracked and retained].
+- Current verification gate: no product build, C0, or mutation replay has been run after the unanimous objections; current-tree C0 and the expanded caller suites remain unverified.
+- Rework continuation: B and C1 had reached idle without writing their planned red tests; both original sessions were prompted to resume, first backup their assigned files, then write tests and implementation without build/clean.
+- Evidence: [BASH:get_goal: B status=busy,pending=false; C1 status=idle,pending=false]; [BASH:manage_subagent prompt: B/C1 status=prompted,title_set=true,progress_counted=true].
+- TDD correction: to satisfy the red-observation gate without touching the contested shared output, B and C1 were authorized to use separate isolated output directories `build/batch941-B-isolated` and `build/batch941-C1-isolated`; both agents acknowledged the instruction.
+- Evidence: [BASH:isolated directory setup: ISOLATED_DIRS_READY=True]; [BASH:manage_subagent relay: both delivery=accepted].
+- C1 rework progress: nine assigned files were backed up with matching SHA-256 values, and three behavior-test groups were written; the new tests intentionally reference the not-yet-existing failure-observation API so the old implementation should fail in the isolated build.
+- Evidence: [BASH:C1 report: nine source/header/test backups SHA-256 equal; tests written at tests/test_rdpei_client.cpp:561-698 and corresponding RDPGFX/DisplayControl files; no build yet].
+- C1 red observation: isolated VS17 configure succeeded, then the narrow Release `rtsc_rdpei_client_tests` build failed against the old implementation because the new tests referenced missing `RdpeiClient::transport_send_failed()` and `transport_send_fail_count()` at tests/test_rdpei_client.cpp:569-693. No test execution occurred; this is a compile-time red caused by the missing failure-state contract.
+- Evidence: [BASH:C1 isolated configure: configure/generate done]; [BASH:C1 isolated narrow build: BUILD_EXIT nonzero, C2039 missing transport_send_failed/transport_send_fail_count; no shared build touched].
+- C1 next step: after the compile-time red, the executor is implementing the minimal RDPEI observable failure state and bool propagation, then will rebuild the same isolated target before touching RDPGFX/DisplayControl.
+- C1 coordination: the executor was instructed to rebuild and run the isolated RDPEI target immediately after the minimal state implementation, then proceed to RDPGFX/DisplayControl one group at a time.
+- B rework close: true `EraseChannelHandler`/`UnregisterChannel` was implemented and used by audio and GUI rebind paths. The isolated old implementation failed the old/new ID behavior test; the fixed build passed 31 tests/225 checks; mutating the erase decision produced 5 failed checks, and restore returned 31/225 green. B's session was deleted after the report.
+- Evidence: [READ:F:\\rtsc\\tests\\test_security_layer.cpp:1195-1229]; [READ:F:\\rtsc\\include\\rtsc\\security\\connection_driver.h:145-149]; [READ:F:\\rtsc\\tools\\rtsc_gui\\main.cpp:2359-2372]; [BASH:B isolated old red: 105/105 build, test failure old key remains]; [BASH:B isolated fixed green: 31 tests/225 checks/0 failing]; [BASH:B mutation: 5 failed checks then restored green]; [BASH:manage_subagent delete: B dissolved].
+- C1 progress update: RDPEI isolated Release suite is green at 18 tests/147 checks; RDPGFX isolated suite is green at 79 tests/571 checks after removing an inapplicable manual callback-path test and duplicate counter expectation. DisplayControl remains pending; no shared build was used.
+- Evidence: [READ:F:\\rtsc\\src\\channel\\rdpei_client.cpp:58-145,167-276,315-353]; [READ:F:\\rtsc\\include\\rtsc\\channel\\rdpei_client.h:118-160,181-194]; [READ:F:\\rtsc\\src\\channel\\rdpgfx_client.cpp:17-101,164-205,531-575]; [BASH:C1 isolated outputs: RDPEI 18/147/0; RDPGFX 79/571/0].
+- C1 focused close pending: DisplayControl isolated Release suite is green at 18 tests/111 checks; the three focused suites are now green, but mutation red and restore-green evidence has not yet been reported.
+- Evidence: [READ:F:\\rtsc\\src\\channel\\display_control_client.cpp:20-29,83-145]; [READ:F:\\rtsc\\include\\rtsc\\channel\\display_control_client.h:44-73]; [BASH:C1 isolated output: DisplayControl 18/111/0].
+- C1 rework close: RDPEI, RDPGFX, and DisplayControl isolated suites were green at 18/147, 79/571, and 18/111 respectively. Effective mutations turned tests red for RDPEI DataIncoming (4 tests/11 checks), RDPGFX FRAME_ACK (1/2), and DisplayControl pending retention (1/1); each restored green. A CAPS helper-only mutation was invalid because it did not reach the async caller and was explicitly excluded. The C1 session was deleted after its report.
+- Evidence: [BASH:C1 mutation report: each effective mutation build exit 0/test exit 1, restoration build/test exit 0]; [BASH:manage_subagent delete: C1 dissolved].
+- C2 dispatch: new C2 executor was created for async USB commit-point, control recovery, and close-false state handling in isolated output.
+- Evidence: [BASH:manage_subagent task: C2 status=dispatched]; [BASH:backup: .opencode/backups/*.$stamp].
+- Current C2 gate: C2 is the only active execution session; it must provide fresh red/green/mutation evidence before any review or acceptance dispatch.
+- C2 progress: executor reports review/source reads and backups of four assigned files; no red test or isolated configure/build has yet been run. Original C2 task was prompted to immediately add the required GUI/USB behavior assertions and observe the old implementation red in its isolated output.
+- Evidence: [BASH:C2 report: backup files/size recorded; no build yet]; [BASH:manage_subagent prompt: status=prompted,title_set=true,progress_counted=true].
+- C2 deviation: executor reported that initial red assertions were written into the shared source tree despite the isolated-source requirement, and one assertion conflated USB device ID with DVC channel ID. These tests are invalid evidence until corrected in the isolated source copy; no shared test edit is being accepted as product verification.
+- Evidence: [BASH:C2 report: shared tests/test_rdpusb.cpp and tests/test_ui.cpp modified; no test/build run; ID assertion identified as incorrect]; [BASH:manage_subagent relay: correction instructions delivery=accepted].
+- C2 isolation update: the first isolated configure failed because CMake could not find the MSVC manifest tool (`CMAKE_MT-NOTFOUND` / `rc` unavailable). The executor is copying the current source state into the isolated tree, correcting the USB-ID/channel-ID assertions there, and will use an explicit MSVC environment/tool path before rerunning configure. Shared red tests remain invalid evidence.
+- Evidence: [BASH:C2 isolated configure: CONFIGURE_EXIT=1, CMAKE_MT-NOTFOUND, rc no such file]; [BASH:C2 report: four shared files changed but no tests/build run; isolated copy correction pending].
+- C2 red gate is now satisfied in the isolated source copy. The corrected tests compile with the explicit MSVC `rc.exe`/`mt.exe` paths and the old implementation fails the four targeted behaviors: ADD_DEVICE close refusal retention, CHANNEL_CREATED failure retry, RemoveDevice close refusal retry, and IO-control overflow close-failure observability. The isolated narrow build completed 80/80 steps without warnings/errors; the old implementation run reported 146 tests/801 checks with 4 failing tests and 12 failed checks. Shared edits remain untrusted and no further shared writes were made.
+- Evidence: [BASH:C2 isolated configure: `ISOLATED_CONFIGURE_EHSC_EXIT=0`, Configuring done/Generating done]; [BASH:C2 isolated build: `ISOLATED_NARROW_BUILD_AFTER_ASSERT_FIX_EXIT=0`, 80/80 steps, no warnings/errors]; [BASH:C2 isolated old implementation: `OLD_IMPL_RDPUSB_RED_EXIT=1`, 146 tests/801 checks, 4 failing tests/12 failed checks].
+- C2 isolated implementation and verification were reported complete. The isolated product changes cover ADD_DEVICE failed-close retention, CHANNEL_CREATED retry state, RemoveDevice failed-close retention, IO_CONTROL overflow close-failure counting, confirmation-gated provider notification, and GUI confirmed-event counting. The isolated RDPUSB suite is green at 146 tests/805 checks and the UI suite is green at 133 tests/750 checks; the close-failure guard mutation compiled, failed 4 tests/14 checks, and restoration returned green. Real USB, peer/socket, and live DVC timing remain unverified. The implementation exists only under `build/batch941-C2-isolated/source`; the shared worktree still contains untrusted earlier C2 test/header edits and has not received the isolated product implementation.
+- Evidence: [BASH:C2 isolated green: `RESTORE_RDPUSB_GREEN_AFTER_TOUCH_EXIT=0`, 146/805/0; `ISOLATED_UI_GREEN2_EXIT=0`, 133/750/0]; [BASH:C2 mutation: `MUTATION_BUILD_EXIT=0`, `MUTATION_RDPUSB_RED_EXIT=1`, 4 tests/14 checks failed, restoration green]; [BASH:C2 report: isolated-only writes, shared implementation integration pending].
+- C2 executor was deleted after its report. Two independent audits are now required before any shared integration or acceptance decision; each auditor must inspect the isolated implementation, the shared worktree state, and the assigned A/B or C1/C2 behavior contracts.
+- Evidence: [BASH:manage_subagent delete: C2 status=dissolved, removed=1].
+- Audit dispatch: independent AI-1 (A/B) and AI-2 (C1/C2) were created with distinct read-only scopes. Both received the other's session ID and were instructed to exchange evidence directly before reporting. AI-2 has acknowledged the member ID and started the required reads; both remain busy, so no integration or acceptance has started.
+- Evidence: [BASH:manage_subagent task: AI-1 `ses_dd513c25cffelRs6Bj2B1FGLnS`; AI-2 `ses_dd51329b6ffeJSpfgrbF7vwA3b`]; [BASH:manage_subagent relay: both member-ID messages delivery=accepted]; [BASH:get_goal: both status=busy].
+- Dual audit closed with unanimous rejection of C1/C2 overall integration and of an A/B full-path seal. AI-1 and AI-2 agree that A/B only have local acceptance, C1 only has local reliable-send/failure-state behavior, and C2 isolated results cannot stand for shared-tree evidence because C2 product/UI/test hashes differ. The audit correction narrows RemoveDevice close-false behavior to a possible later reconcile retry opportunity, while retaining the unverified premature GUI removal count/logging defect.
+- Evidence: [READ:F:\rtsc\.opencode\process.md:554-559]; [BASH:AI-1 final relay: unanimous rejection, shared/isolated C2 hashes unequal]; [BASH:AI-2 correction relay: RemoveDevice wording narrowed, gate unchanged].
+- Audit evidence path correction: the historical C2 records are at `.opencode/process.md:554-559`; the earlier reference to `F:\rtsc\process.md` was incorrect. Historical isolated green/mutation results remain non-replayable in this audit round and are not promoted to current shared evidence.
+- Evidence: [READ:F:\rtsc\.opencode\process.md:554-559]; [READ:F:\rtsc\build\batch941-C2-isolated\source\evidence\batch941-audit-a\rdpusb-ascii.log:1-7].
+- Both audit sessions were deleted after their final reports. No shared integration or acceptance was started because the unanimous gate rejected it.
+- Evidence: [BASH:manage_subagent delete: AI-1 dissolved/removed=1]; [BASH:manage_subagent delete: AI-2 dissolved/removed=1].
+- Round-2 contract approved by user decision: `confirmed ADD_DEVICE` means the first server message on the device channel whose InterfaceId equals the ADD_DEVICE UsbDevice value; reliable-sender acceptance is not confirmation. Contract written with GUI single-consumer drain, RemoveDevice failure gating, RetryPendingOperations, CreateChannel-zero handling, B rebind return checks, and C1 RDPGFX/DisplayControl retry semantics.
+- Evidence: [READ:F:\rtsc\include\rtsc\proto\rdpusb.h:45-63,191-207]; [websearch: MS-RDPEUSB 2.2.4.2 has no ADD_DEVICE response; 1.3.1.2 readiness then I/O]; [READ:F:\rtsc\docs\spec\batch941-rework-contract-2.md:1-120].
+- Round-2 execution E1 (`ses_dcf9f80c2ffeqXFJJ3vYOSihgz`, RDPUSB/GUI/B) and E2 (`ses_dcf9e5e10ffeTeqKyzXIzgZX5r`, C1 RDPGFX/DisplayControl/RDPEI) were dissolved after reporting completion; E1/E2 sessions are now idle and were deleted per scheduling rules.
+- Evidence: [BASH:manage_subagent task: E1/E2 dispatched]; [BASH:manage_subagent delete: E1 dissolved/removed=1]; [BASH:manage_subagent delete: E2 dissolved/removed=1].
+- E1 reported isolated red 4 tests/11 checks fail, mutation red/restore green; E2 reported RDPGFX 80/590 green, DisplayControl 19/132 green, RDPEI 19/163 green, mutations red/restore green. Host verification is blocked by environment LNK1104 (`kernel32.lib` cannot be opened), so these execution reports remain W5 until rebuilt on a working host.
+- Evidence: [BASH:host configure: CONFIGURE_EXIT=1, LINK fatal error LNK1104 cannot open kernel32.lib]; [READ:F:\rtsc\build\batch941-C2-isolated\source\include\rtsc\channel\rdpusb_client.h:64,70]; [READ:F:\rtsc\build\batch941-C2-isolated\source\src\channel\rdpusb_client.cpp:432-490].
+- No shared build was started and no shared source write was made in this round.
+- Model errors (`APIError: deepseek-v4.1-flash-economy` unavailable) recurred across multiple rounds; model-related errors must be reported to the user, not changed unilaterally.
+- Evidence: [repeated platform/model error envelopes in prior turns].
+- ï¿½ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½ï¿½ï¿½Ä¿ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½Ş¸ï¿½ rtsc_gui ï¿½Ä¿É¼ï¿½È±ï¿½ï¿½ï¿½ë¹¦ï¿½ï¿½Ê§ï¿½ï¿½); ï¿½ï¿½ï¿½ï¿½ï¿½Ğ¼ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½915 #47ï¿½ï¿½ï¿½ï¿½917 #50ï¿½ï¿½ï¿½ï¿½918ï¿½ï¿½Ñ¡ï¿½ï¿½ï¿½ï¿½Ö¤Î±); ï¿½ï¿½ï¿½Ë¹ï¿½ï¿½ßµï¿½ï¿½ï¿½(ï¿½ï¿½È¡/ï¿½ï¿½ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½/ctest/ï¿½ï¿½ï¿½ï¿½/git push); Ã¶ï¿½ï¿½ï¿½ï¿½ï¿½Â·ï¿½ï¿½(ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤ï¿½ï¿½Ô´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½×¢ï¿½ï¿½ï¿½ï¿½Ô¡ï¿½ï¿½ï¿½Ì¬È«Â·ï¿½ï¿½ï¿½ï¿½ï¿½); Ö¤Î±ï¿½ï¿½Ç°ï¿½ï¿½ï¿½ï¿½(ï¿½ï¿½ï¿½Î¿É¿ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü±ï¿½ï¿½ì¡¢ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ì¡¢DPIï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ì¡¢ï¿½ï¿½ï¿½ï¿½Â·ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½); ï¿½ï¿½é²»ï¿½ï¿½(ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½ DPIï¿½ï¿½socketÊ§ï¿½Ü¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ì¬idï¿½ï¿½MessageBoxï¿½Ó¾ï¿½ï¿½ï¿½Î´ï¿½ï¿½Ö¤)ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½: ï¿½ï¿½Ç°ï¿½ï¿½ï¿½ï¿½ÉµÄ²ï¿½Æ·ï¿½Ä¶ï¿½ï¿½ï¿½ï¿½Ğºï¿½Ö¤ï¿½ï¿½Êµï¿½Ö¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¸ï¿½ï¿½Ì¡ï¿½Ë«ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½ ctest Ö¤ï¿½İ£ï¿½Î´ï¿½ï¿½ï¿½ï¿½Ö¤Î±ï¿½ï¿½Ñ¡Ğ´ï¿½ï¿½ï¿½Æ·ï¿½ï¿½
+- Æ«ï¿½ï¿½: ï¿½ï¿½920ï¿½ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½Ãªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ SKIPï¿½ï¿½ï¿½ï¿½922ï¿½×°ï¿½ OpenClipboard(NULL) ï¿½Ş¸ï¿½ï¿½ï¿½Î¥ï¿½ï¿½ Win32 owner Ô¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½923Ç°ï¿½ï¿½ï¿½ï¿½ï¿½Ğ´Ê§ï¿½ï¿½Î´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½930Ç°ï¿½ï¿½Æµï¿½ï¿½ï¿½ï¿½Ö» Reset Î´ï¿½ï¿½ï¿½Â¾ï¿½Ì¬idï¿½Ø°ï¿½ï¿½ï¿½932 trace ï¿½Ö²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú²ï¿½ï¿½ã£»Ã¿ï¿½ï¿½ï¿½ï¿½Ñ¾ï¿½ï¿½ï¿½ï¿½ï¿½
+- ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê©: Ãªï¿½ï¿½ï¿½ÎªÔ´ï¿½ï¿½ï¿½ï¿½Êµï¿½á¹¹ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ FAILï¿½ï¿½ï¿½ï¿½ Microsoft Learn ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ§ ownerï¿½ï¿½ï¿½ï¿½ï¿½Ø¹ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê§ï¿½Ü¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ï£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø°ó¶¨£ï¿½ï¿½Æ¶ï¿½ trace ownerï¿½ï¿½session-loopï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Â±ï¿½ï¿½ë¡¢ï¿½ï¿½ï¿½ì¡¢Ë«ï¿½ï¿½ï¿½Ã²ï¿½ï¿½Ô¡ï¿½
+- Ö¤ï¿½ï¿½Î»ï¿½ï¿½: [BASH: Release/Debug build exit 0; ctest Release/Debug 100% tests passed, 116/116]; [BASH: git push e3dec52..fe17199 master -> master]; [READ:tools/rtsc_gui/main.cpp:3419-3486]; [READ:src/client/client.cpp:55-75]; [READ:src/channel/rail_client.cpp:336-343]; [READ:src/channel/cliprdr_server.cpp:431-443].
+- ï¿½ï¿½Ñµ: ï¿½ÎºÎ»Øµï¿½ï¿½ï¿½×´Ì¬ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ô´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ³É¹ï¿½/Ê§ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½/ï¿½ï¿½ï¿½ï¿½Â·ï¿½ï¿½×·ï¿½Ù£ï¿½ï¿½ï¿½ï¿½Ô¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ğ£ï¿½Î´ï¿½ï¿½Ö¤ï¿½ï¿½ï¿½ï¿½ß½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+
+## Batch942 â€” GUI tearing/deformation/performance (resumed by user report)
+- Goal objective updated verbatim to the user report text.
+- Environment root cause for prior LNK1104 confirmed: missing vcvars64 environment, not a source defect. Verified configure+build of F:\rtsc\build\ui-main via vcvars64 with zero errors.
+- Evidence: [BASH:vcvars64 + cmake -S F:\rtsc -B build\ui-main -G Ninja -DCMAKE_BUILD_TYPE=Release -> Configuring done/Generating done]; [BASH:cmake --build --target rtsc_ui_tests rtsc_view_tests rtsc_gui -> [166/166] Linking CXX executable rtsc_gui.exe].
+- Baseline tests: rtsc_view_tests 72 tests / 7607 checks / 0 failing. rtsc_ui_tests 133 tests / 748 checks / 1 failing tests / 3 failed checks at tests/test_ui.cpp:3373-3383 (gui_usb_count_uses_confirmed_add_device_event) â€” pre-existing incomplete RDPUSB/GUI edit, not caused by this round.
+- Evidence: [BASH:rtsc_ui_tests.exe output tail: 133 tests, 748 checks, 1 failing tests, 3 failed checks]; [BASH:findstr FAIL -> test_ui.cpp:3373 provider != npos; :3374 construct != npos; :3383 else if (rdpusb->AddDevice(action.info)) == npos].
+- Candidate root cause 1 (tearing): src/ui/window_win32.cpp:408-473 PresentRect converts ONLY the dirty rows into back_bits_, then swaps front/back. After the swap the new back buffer is the previous front, which does not contain the rows just published to the new front. The next partial frame therefore converts over stale rows from an older frame, and non-overlapping successive updates alternate between frames.
+- Evidence: [READ:src/ui/window_win32.cpp:445-459 for row loop then std::swap(front_bitmap_, back_bitmap_)]; [READ:src/ui/window_win32.cpp:951-983 WM_PAINT blits only ps.rcPaint from front_bitmap_]
+- Candidate root cause 2 (deformation): src/client/view.cpp:70-76 fit uses independent per-axis ratios; src/client/graphics.cpp:2266-2283 RenderTo uses per-axis FirstDestShowingSource; combined with nearest-neighbour enlargement this stretches the aspect ratio.
+- Candidate root cause 3 (performance): 16 ms render cap plus per-frame InvalidateRect and full-frame clear when coarse dirty is set (graphics.cpp:547-554). Not yet quantified.
+- Dual audit dispatched: AI-1 ses_dcf016a1affeFp8DDostUF67tl (render correctness/tearing), AI-2 ses_dcf01099affeF3OMZVtgBixGPi (deformation/performance/UI). Both told each other IDs. Model fixed to openkodo/deepseek-v4.1-flash-1017 per user instruction; switching models is forbidden.
+- Evidence: [BASH:manage_subagent task AI-1/AI-2 dispatched with model openkodo/deepseek-v4.1-flash-1017]; [BASH:manage_subagent relay AI-1/AI-2 delivery=accepted].
+
+## Batch942 audit round 1
+- AI-1 delivered evidence/batch942-audit-a/report.md and .opencode/audit-a.md. I independently re-verified the red artifacts rather than trusting the summary.
+- A-1 independently confirmed: gdi-probe-red.txt P2 f1=40,40,40 (lost frame), P3 after_f0=40,40,40 (stale repaint), P5 9 mismatched of 696; the FIXED variant gdi-probe-fixed.txt shows all frames visible; the MUTATION variant gdi-probe-mut2.txt turns red again. Probes call real product code (rtsc::ui::CreateWindow in gdi_present_probe.cpp:86).
+- Evidence: [BASH:Get-Content evidence/batch942-audit-a/gdi-probe-red.txt -> VERDICT red=1 (p2=1 p3=1 p5=1)]; [BASH:gdi-probe-fixed.txt -> VERDICT red=0]; [BASH:gdi-probe-mut2.txt -> VERDICT red=1]; [READ:evidence/batch942-audit-a/gdi_present_probe.cpp:86].
+- A-2 independently confirmed by READ: src/client/graphics.cpp:2296-2300 clamps bar clearing to [cx0,cx1)x[cy0,cy1), which by construction does not intersect any bar, so FillRect never runs; :2367 reports only the image rect. letterbox probe uses GraphicsPipeline::RenderTo (letterbox_probe.cpp:59).
+- Evidence: [READ:src/client/graphics.cpp:2296-2312]; [READ:src/client/graphics.cpp:2367]; [BASH:letterbox-red.txt L2 bars_cleared=0 present=[25,25,75,75]].
+- A-7 independently confirmed by READ: graphics.cpp:378 sets coarse_dirty=true on a 1px pointer move; :547-554 then mark_all_dirty. Measured cursor-dirty.txt dirty=[0,0,1920,1080].
+- Evidence: [READ:src/client/graphics.cpp:366-384]; [READ:src/client/graphics.cpp:547-555]; [BASH:cursor-dirty.txt area=2073600].
+- Contract written to docs/spec/batch942-ui-render-contract.md with R1-R8 behavior specs, A-1..A-7/L-1, N1 aspect-preserving fit, N2 bilinear enlargement (Resample enum currently has no bilinear: src/client/resample.h + include/rtsc/client/view.h:46), N3 performance.
+- Evidence: [READ:include/rtsc/client/view.h:46 enum class Resample { kExact, kNearest, kArea }]; [WRITE:docs/spec/batch942-ui-render-contract.md].
+- LSP diagnostics for src/ui, src/client, tools/rtsc_gui are clangd include-path noise (cannot resolve rtsc/ui/window.h); the authoritative C0 is the Ninja build through vcvars64, which linked all targets with zero errors.
+- Evidence: [BASH:cmake --build build\ui-main -> [166/166] Linking CXX executable rtsc_gui.exe].
+- AI-2 still busy on deformation/performance audit; contract pending its merge.
+
+## Batch942 audit round 2 (B delivered, independently re-verified)
+- AI-2 delivered evidence/batch942-audit-b/report.md. I re-ran/read every headline artifact instead of trusting the summary.
+- D1 deformation independently confirmed: probe_view2.out.txt T4 lists stretch=1.422 / 1.492 / 1.333 DISTORTED; probe_dirty.out.txt R4 x/y=1.422222 ASSERT aspect_ratio_kept FAIL. main.cpp:1631-1633 makes fit the default, so distortion ships by default.
+- Evidence: [BASH:Get-Content probe_view2.out.txt -> T4 five rows, three DISTORTED]; [BASH:probe_dirty.out.txt -> ASSERT aspect_ratio_kept: FAIL].
+- P1 fit cost independently confirmed: probe_fitcost.out.txt 21.607 ms (129%) at 1080p maximized, 37.909 ms (227%) at 1440p maximized, 6.608 ms for 1280x1024->1904x1021. Generic two-axis tap path is src/client/resample.cpp:497-572.
+- Evidence: [BASH:probe_fitcost.out.txt eight rows]; [READ:src/client/resample.cpp:497-572].
+- P2 pointer full-screen dirty confirmed by my own READ earlier (graphics.cpp:378 + :547-554) and by probe_perf.out.txt P1 2073600px 100%, P2 0.065->5.926 ms (x91.2).
+- R5 bounding-box amplification confirmed 242.1x (1864x1064 for 8192 touched pixels). Critically probe_dirty_fixed.out.txt shows R1/R2/R3 PASS while R5 still FAIL, so R5 is a separate defect, not covered by the A-1/A-2 fix.
+- Evidence: [BASH:probe_dirty.out.txt R5 amplification=242.1x]; [BASH:probe_dirty_fixed.out.txt R5 still FAIL while R1/R2/R3 PASS].
+- N4 multimon cursor coordinate bug confirmed: probe_multimon_cursor.out.txt origin=(-800,0) gives dirty.left=0 while DrawCursor paints at x~=1101. Fixing P2 without this reintroduces ghosts (probe_cursor_mut.out.txt 4 ghosts + 4 outside).
+- Evidence: [BASH:probe_multimon_cursor.out.txt ASSERT FAIL dirty.left=0 expected ~1100]; [BASH:probe_cursor_mut.out.txt 4 of 4 ghost + 4 outside].
+- Contract conflict confirmed: tests/test_view.cpp:742 view_fit_stretches_both_axes_to_fill_viewport, :768 view_fit_uses_independent_axis_ratios, :809, :938 pin the OLD non-uniform contract. With aspect-preserving fit the suite shows 72 tests/7607 checks/10 failing/168 failed checks, so those tests must be rewritten in the same batch.
+- Evidence: [READ:tests/test_view.cpp:742,768,809,938]; [BASH:view_tests_aspectfix.out.txt -> 10 failing tests, 168 failed checks].
+- Contract extended to docs/spec/batch942-ui-render-contract.md sections 6/7/8: R9-R16 behavior specs and a 12-assertion acceptance set with red/green/mutation requirements.
+- Second-round arbitration request sent to both audits (R5 scope, fit-cost feasibility under aspect fit, test contract rewrite list). Both relays accepted.
+- Evidence: [BASH:manage_subagent relay AI-1 -> delivery=accepted]; [BASH:manage_subagent relay AI-2 -> delivery=accepted].
+
+## Batch942 audit closed, execution dispatched
+- Both audits converged (AI-1 9 rounds, AI-2 4 rounds) on CONSENSUS-final.md. I re-verified the consensus document and the key numbers myself (probe_eqfit / probe_parallel / probe_bandeq / probe_gate / probe_bilinear / probe_r12_r14 / graphics.h:129,687 single Rect / resample.cpp thread_local at 182,322,323,400,401,476,529).
+- Evidence: [BASH:probe_parallel.out.txt 4t 5.625/10.225/5.745 ms; probe_bandeq 12/12 bit-identical YES]; [READ:include/rtsc/client/graphics.h:129,687 single dirty_region_]; [READ:src/client/resample.cpp:182,322-323,400-401,476,529 thread_local].
+- owner decisions (recorded verbatim earlier) OVERRIDE two audit "known limitations": R5/R12 must become a real multi-Rect dirty set, and R15 must implement panning. Both are now mandatory, not deferred.
+- Two owner rulings on audit-blocking items: A-3 evidence path = compile-time variant probe (no product injection hook, A-3 promoted from W5 to confirmed); U4 = fix the usage text, keep fit as default.
+- Execution contract written to docs/spec/batch942-execution-contract.md with sections A-F (owner rulings, disjoint write domains, E1/E2 tasks, 14 acceptance assertions, C0 scope) and H (cross-file interface definitions for pan and multi-Rect dirty set).
+- Evidence: [WRITE:docs/spec/batch942-execution-contract.md].
+- Four executors dispatched with disjoint write domains and model fixed to openkodo/deepseek-v4.1-flash-1017 (per user instruction; switching models forbidden): E1 window layer ses_dcdb6d060ffeiFW7qwRTlW1N06, E2 view/resample ses_dcdb76847ffe90ux6v72mEArBl, E3 graphics pipeline ses_dcdb62879ffewTogVexFbw6b4d, E4 GUI main loop pending dispatch.
+- Evidence: [BASH:manage_subagent task E1/E2/E3 dispatched]; [BASH:manage_subagent relay AI-1/AI-2 -> delivery=accepted].
+- Audits AI-1 (ses_dcf016a1affeFp8DDostUF67tl) and AI-2 (ses_dcf01099affeF3OMZVtgBixGPi) are retained as re-check parties for the post-execution review; they were told to stand by without writing files. They are NOT to be deleted yet because their review task remains outstanding.
+
+## Batch942 execution wave 1 (E4 dispatched, scope ruling)
+- AI-2 raised a counting discrepancy: contract section E has 14 numbers but 15 independent assertions because item 8 lists render_draws_inside_present and present_rect_covers_every_painted_pixel separately. Ruling: review against 15 independent assertions; contract heading updated.
+- Evidence: [READ:docs/spec/batch942-execution-contract.md section E]; [EDIT:heading now says 15 independent assertions / 14 numbers].
+- AI-2 also produced a pre-execution baseline showing none of the 15 assertions exist yet and the defects are still present (8 coarse_dirty assignments, no dirty_regions(), no pan_x, 1 swap + 1 back_bits_ write, no kBilinear).
+- Evidence: [READ:evidence/batch942-audit-b/pre-exec-baseline.txt].
+- E4 dispatched (tools/rtsc_gui/main.cpp) for multi-Rect consumer wiring, pan plumbing, U4 usage text, and the batch941 C2 residual in main.cpp that must turn gui_usb_count_uses_confirmed_add_device_event green without editing or skipping the test.
+- Evidence: [BASH:manage_subagent task E4 -> ses_dcdb1b511ffeqeK5uLCWU472XY].
+- Write-domain cross-check list sent to both audits so they can reject any out-of-scope edit with git diff evidence.
+- Evidence: [BASH:manage_subagent relay AI-1/AI-2 -> delivery=accepted].
+
+## Batch942 restart: cleanup + re-dispatch
+- Session restarted (goal resumed with new instruction to clean local junk). All four previous executors had wrote=null (zero output, zero code changes) because the restart killed them; nothing to recover from them.
+- Evidence: [goal child_subagents all wrote=null]; [git grep pan_x/dirty_regions/kBilinear -> no matches]; [READ:src/ui/window_win32.cpp:458 std::swap(front_bitmap_, back_bitmap_) still present].
+- CRITICAL pre-cleanup finding: build/batch941-C2-isolated/source contained implementation absent from the shared tree (rdpusb_client.cpp +118 lines, .h +19, main.cpp +40 with OnDeviceAdded/usb_provider, test_rdpusb.cpp +292, test_ui.cpp +88). Preserved 50 files (1.38 MB) to evidence/batch941-c2-isolated-preserved/ BEFORE deleting anything.
+- Evidence: [BASH:MD5 comparison all five files DIFF]; [BASH:copied 5 sources + 45 md to evidence/batch941-c2-isolated-preserved -> 50 files, 1379.8 KB].
+- Cleanup executed: 74 root-level .obj/.log/.pdb/.wav/.i files (11.5 MB); 18 temp python scripts (bom/chk/dif/enc/fix/impl/le family); .tmp (1.79 MB); Testing/; build/batch941-{B,C1,C2}-isolated (797.8 MB); build/Debug (1340.7 MB); build/Release (24.4 MB); build/x64; 168 stale *.dir MSBuild trees + CMakeFiles + Testing (1139 MB); 457 stale build root files (.vcxproj/.filters/.sln/.bat/.txt/.wav).
+- Evidence: [BASH:root junk removed 74 files 11.5 MB; temp python removed 18; .tmp+Testing gone]; [BASH:removing build dirs listed sizes then removed]; [BASH:stale MSBuild dirs MB=1139 files=3659]; [BASH:build root stale files removed 457].
+- Build total reduced from 3383.5 MB to 75.7 MB. Root now has only 5 tracked files (.gitattributes .gitignore CMakeLists.txt CMakePresets.json verify.ps1).
+- Evidence: [BASH:AFTER build MB: 75.7; root files: 5 listing].
+- Deviation and correction: deleting the stale build root files also removed the CMake state that build/ui-main depended on, so the first rebuild failed with "rebuilding build.ninja: subcommand failed". Fix: deleted build/ui-main and reconfigured from scratch; configure and build then succeeded.
+- Evidence: [BASH:first build BUILD_EXIT=1 ninja rebuilding build.ninja failed]; [BASH:cmake -S F:\rtsc -B build\ui-main -G Ninja -DCMAKE_BUILD_TYPE=Release -> CONFIG_EXIT=0]; [BASH:build -> [168/168] Linking CXX executable rtsc_gui.exe BUILD_EXIT=0].
+- Post-cleanup baseline verified by me (not taken from a subagent): view 72 tests/7607 checks/0 fail; ui 133/748/1 fail (batch941 C2 residual); graphics 161/1778/0 fail.
+- Evidence: [BASH:rtsc_view_tests tail]; [BASH:rtsc_ui_tests tail]; [BASH:rtsc_graphics_tests tail].
+- Execution re-dispatched serially by dependency, model fixed to openkodo/deepseek-v4.1-flash-1017: E2 ses_dcd937e65ffeFo3quK8C9WqKEc (view/resample/pan), E1 ses_dcd931069ffeO8GHtvuu3RosTp (window layer), E3 ses_dcd928cc4ffefehrnEnn32YrqW (graphics pipeline). E4 (main.cpp consumer wiring) will be dispatched after E2/E3 land their interfaces.
+- Evidence: [BASH:manage_subagent task E2/E1/E3 dispatched].
+- Old audit sessions AI-1/AI-2 and the four stale executor sessions were idle with no work product; they are retained only if they still hold a review role. They will be deleted once the post-execution review is assigned to fresh sessions.
+
+## Batch942 E1 delivered and independently verified
+- E1 (ses_dcd931069ffeO8GHtvuu3RosTp) reported completion; I re-verified its headline claims myself instead of trusting the summary.
+- A-1 verified by my own grep: std::swap(front_bitmap_,back_bitmap_) and std::swap(front_bits_,back_bits_) now count 0; RgbaToBgra writes static_cast<uint8_t*>(front_bits_) at window_win32.cpp:484 and :1578; back_bits_ writes count 0.
+- Evidence: [BASH:swap count = 0]; [BASH:front_bits_ at L484,L1578; back_bits_ count 0].
+- E1 red evidence is a real-window pixel failure, not a structural proxy: red-a1-window.txt shows r==255 got 40 (the torn-frame value), 7 failed checks; mutation mut-M1-struct.txt shows 1 failed check; green-ui-final.txt shows the test passing.
+- Evidence: [READ:evidence/batch942-exec-e1/red-a1-window.txt]; [READ:evidence/batch942-exec-e1/mut-M1-struct.txt].
+- Test counts I reproduced personally: rtsc_ui_tests 140 tests/810 checks/1 failing (only gui_usb_count_uses_confirmed_add_device_event); rtsc_d2d_render_path_tests 7/69/0.
+- Evidence: [BASH:rtsc_ui_tests.exe tail -> 140 tests, 810 checks, 1 failing tests, 3 failed checks]; [BASH:rtsc_d2d_render_path_tests.exe -> 7 tests, 69 checks, 0 failing].
+- E1 scope respected: git status shows only src/ui/window_win32.cpp, window_win32_d2d.cpp, window_win32_d2d.h, tests/test_d2d_render_path.cpp, tests/test_ui.cpp modified.
+- Evidence: [BASH:git status --porcelain -- src/ui tests/test_ui.cpp tests/test_d2d_render_path.cpp].
+- NEW BLOCKER found and independently proven: the full build fails on tests/test_rdpusb.cpp because RdpUsbClient has no pending_channels() member. This is a pre-existing half-integrated state, not caused by E1: git show HEAD:tests/test_rdpusb.cpp already contains 13 references while HEAD include/rtsc/channel/rdpusb_client.h defines 0.
+- Evidence: [BASH:full build FAILED rtsc_rdpusb_tests error C2039 pending_channels not a member]; [BASH:HEAD test refs 13 vs HEAD header defs 0].
+- The other full-build error (view.cpp:331 kWheelPanStep undeclared) is E2 mid-edit, a transient parallel state, not a defect.
+- E4 dispatched with an explicit owner-authorized scope extension to implement pending_channels() in include/src/channel/rdpusb_client.*, plus its original tasks (multi-Rect consumer, pan plumbing, U4 usage text, batch941 C2 residual).
+- Evidence: [BASH:manage_subagent task E4 -> ses_dcd5fc15bffe5hI1I4MTRHPuyU].
+
+## Batch942 E1 audit passed; residue cleanup
+- AI-1 (ses_dcf016a1affeFp8DDostUF67tl) reviewed E1 independently: re-ran mutation by relinking a mutant ui_tests and reproduced the same 7 FAIL values; confirmed write-domain compliance via its own SHA256 pre-work snapshot; confirmed the batch941 gui_usb test text was untouched (only displaced 3360->3711 by an insertion above).
+- Evidence: [READ:evidence/batch942-audit-a/review-e1/REVIEW-E1.md]; [BASH:git diff -U0 gui_usb anchor unchanged].
+- I independently confirmed the P1 finding myself: back_bits_/back_bitmap_ in src/ui/window_win32.cpp are now dead code with only Destroy (L1317-1320) and RecreateBitmap allocation (L1491-1493); there is no draw use remaining. This is a consequence of removing the swap, not an E1 defect; cleanup is deferred to a later E1 round and does not block acceptance.
+- Evidence: [BASH:Select-String back_bits_/back_bitmap_ -> only L277-278 init check, L1317-1320 delete, L1474 delete, L1491-1493 assign, L1598/1600 members].
+- AI-1 P3 warning (rtsc_view_tests 13 fail) is the expected E2 mid-edit state: view.cpp mtime is newer than rtsc_client.lib, producing a mixed snapshot. Not a defect.
+- Four stale executor sessions from the pre-restart wave (all wrote=null) were deleted: ses_dcdb76847ffe90ux6v72mEArBl, ses_dcdb6d060ffeiFW7qwRTlW1N06, ses_dcdb62879ffewTogVexFbw6b4d, ses_dcdb1b511ffeqeK5uLCWU472XY.
+- Evidence: [BASH:manage_subagent delete x4 -> dissolved/removed=1 each].
+- AI-1 retained for the final unified review and told to verify exe/lib mtime coherence before concluding.
+
+## Batch942 E2 delivered; audit contamination incident
+- E2 (ses_dcd937e65ffeFo3quK8C9WqKEc) delivered: view 79 tests/7889 checks/0 fail, graphics 175/6544/0, present_path 5/22/0, surface 20/945/0; C0 zero errors. Interface signatures: ViewTransform.pan_x/pan_y, Resample::kBilinear, ComputeViewTransform(...,pan_x,pan_y), ZoomState.pan_x/pan_y/dragging.
+- I independently verified the E2 implementation rather than trusting the report: view.cpp:79-90 uses one factor s=min(ratio_x,ratio_y) assigned to both axes with NO recompute; view.h:43-44,54,91-93,161-162 carry pan and kBilinear; resample.cpp:310 defines ResampleBilinear; scaling-evidence.md now documents deviation D-5.
+- Evidence: [READ:src/client/view.cpp:79-90]; [READ:include/rtsc/client/view.h:43-44,54,91-93,161-162]; [READ:src/client/resample.cpp:310]; [READ:docs/spec/scaling-evidence.md:95,115,127].
+- I reproduced the E2 test counts myself: rtsc_view_tests 79 tests/7889 checks/0 failing, and the new assertions view_fit_preserves_aspect_ratio (four geometries incl. 1920x1200 and 1280x1024), view_fit_does_not_use_independent_axis_ratios, resample_enlargement_is_bilinear, zoom_above_1_can_pan_to_far_corner all exist.
+- Evidence: [BASH:rtsc_view_tests.exe -> 79 tests, 7889 checks, 0 failing]; [BASH:Select-String test_view.cpp:1488,1541,1594,1639].
+- CONTAMINATION INCIDENT: I found mutation code in the product tree (view.cpp:84-86 AUDIT-B MUTATION two-axis fit; graphics.cpp:710 MUTATION stop after first merge) and broadcast a stop-and-revert to both audits.
+- AI-2 admitted writing the view.cpp mutation into the product worktree and reverting it; it denied graphics.cpp. AI-1 refused to blindly revert, produced byte-level proof that neither snippet existed in the current tree, and asked me to substantiate.
+- I verified AI-1 was right and corrected myself: current view.cpp:84-86 is the correct min-factor implementation; graphics.cpp:710 is the normal merge loop; the only remaining MUTATION string is the historical comment at tests/test_server.cpp:2487. My error was conflating "AI-2 admitted one instance" with "both audits did it", and I broadcast an unverified accusation.
+- Evidence: [BASH:Select-String src/**.cpp include/**.h tests/*.cpp tools/**.cpp for MUTATION -> only test_server.cpp:2487]; [BASH:view.cpp:84-86 and graphics.cpp:710 now show correct code].
+- Lesson recorded: an accusation of write-domain violation must name a verifiable path plus a reproducible command, and must be verified at the moment of sending; a confession by one party is not evidence about another party.
+- Separate real defect found by AI-1 and now fixed by E4: tools/rtsc_gui/main.cpp had duplicate usb_added_this_frame declarations (C2373). Current file has a single const declaration at L3651 and the full build is EXIT=0 with no work to do.
+- Evidence: [BASH:Select-String usb_added_this_frame -> only L3651,3653,3661]; [BASH:cmake --build build/ui-main -> ninja: no work to do, EXIT=0].
+- Both audits were told to stop writing product files permanently and to do mutants only on evidence copies; AI-1 was told to continue E3 review; AI-2 must relabel evidence provenance (which build, exe/lib mtime match) in its final report.
+- Evidence: [BASH:manage_subagent relay AI-1 and AI-2 -> delivery=accepted].
+
+## Batch942 E3/E4 delivered, unified tree all green
+- E3 (ses_dcd928cc4ffefehrnEnn32YrqW) delivered: graphics 176/6552/0, present 5/22/0; four tasks (A-2 bars/present, H2+N4/N5 pointer dirty, R5/R12 multi-Rect API, R14 banded parallel, pan wiring).
+- E4 landed the batch941 C2 provider wiring, so rtsc_ui_tests moved from 1 failing to 0 failing (140 tests/814 checks).
+- I found and fixed a real regression myself: rtsc_rdpusb_tests had 1 failing test, rdpusb_client_io_control_overflow_close_failure_is_observable, because the IO_CONTROL overflow path called transport_->CloseChannel() without checking its bool result, so close_failure_count_ never incremented. Fixed at src/channel/rdpusb_client.cpp:494-500 to count the refusal exactly like the RemoveDevice path.
+- Evidence: [BASH:FAIL test_rdpusb.cpp:2520 close_failure_count()==1 got 0]; [READ:src/channel/rdpusb_client.cpp:491-497 original unchecked call].
+- Mutation verification done properly: I mutated the fixed source back to the unchecked call, rebuilt, and the assertion turned red (143 tests/772 checks/1 failing); restoring produced SHA256 3D64EFC1A94FEFDA0285EBE91BF74898D0DA79D86BD66CFB81B8FC506240E177 identical to the fixed file, and the suite returned to 0 failing.
+- Evidence: [BASH:mutated -> FAIL 2520 got 0 want 1]; [BASH:restored SHA256 matches fixed SHA]; [BASH:rtsc_rdpusb_tests 143/772/0].
+- Unified serial full build: BUILD_EXIT=0, zero errors, zero warnings. All seven suites green: view 79/7889/0, ui 140/814/0, graphics 176/6552/0, present 5/22/0, d2d 7/69/0, surface 20/945/0, rdpusb 143/772/0.
+- Evidence: [BASH:full build EXIT=0 no error/warning lines]; [BASH:seven suite summary lines].
+- AI-2 produced EVIDENCE-LEDGER.md with per-claim evidence files and exe/lib mtime same-batch labels, and re-verified its conclusions against binaries rebuilt at 02:00. It also found that the persisted A-3 variant cannot be rebuilt because it lacks D2dPresenter::Draw(); I ordered a rebuildable variant so A-3 leaves W5.
+- Evidence: [READ:evidence/batch942-audit-b/EVIDENCE-LEDGER.md]; [BASH:manage_subagent relay AI-2 -> delivery=accepted].
+
+## Batch942 all executors done, unified tree green, final audit dispatched
+- E4 delivered: pending_channels() (declared rdpusb_client.h:84, defined cpp:357-369 counting tracked devices whose channel is not open), multi-Rect dirty consumption in main.cpp, pan plumbing via set_pan, U4 usage text rewritten to match the aspect-preserving default, and the batch941 C2 provider wiring.
+- I verified E4 claims directly: header decl L84; impl L357-369; usage text L239-240 now says "fit: 1 = fit to window (the default: aspect-preserving smart sizing); fit=0 selects the exact 1:1 view."; C2 wiring present at main.cpp:2755 OnDeviceAdded, :2764 TakeConfirmedEvents, :2774 usb_provider, :2797 constructor, :3650 drain.
+- Evidence: [READ:include/rtsc/channel/rdpusb_client.h:84]; [READ:src/channel/rdpusb_client.cpp:357-369]; [READ:tools/rtsc_gui/main.cpp:239-240,2755,2764,2774,2797,3650].
+- All four executors were deleted per scheduling rules after reporting completion: ses_dcd937e65ffeFo3quK8C9WqKEc, ses_dcd931069ffeO8GHtvuu3RosTp, ses_dcd928cc4ffefehrnEnn32YrqW, ses_dcd5fc15bffe5hI1I4MTRHPuyU.
+- Evidence: [BASH:manage_subagent delete x4 -> dissolved/removed=1 each].
+- AI-1 P1 (back buffer dead code) is resolved by E1 itself: back_bitmap_ and back_bits_ no longer exist anywhere in src/ui/window_win32.cpp (grep returns nothing); the window now owns a single front DIB at L1579-1580.
+- Evidence: [BASH:Select-String back_bitmap_/back_bits_ -> no output]; [READ:src/ui/window_win32.cpp:1579-1580].
+- Final unified verification I ran myself after resume: full build EXIT=0 (ninja: no work to do), and every suite green: view 79/7889/0, ui 140/814/0, graphics 176/6552/0, present 5/22/0, d2d 7/72/0, surface 20/945/0, rdpusb 143/772/0.
+- Evidence: [BASH:cmake --build build/ui-main EXIT=0]; [BASH:seven suite summary lines].
+- Final independent audit dispatched to a FRESH session (not the two prior audits, who are compromised as evidence sources on their own work): ses_dcb8924d0ffezSPsYWBEcW0PXj. It must independently rebuild, run all suites, verify each of the 15 assertions by name, run its own mutants on evidence copies, verify write-domain compliance, and specifically re-check the two items the owner refused to downgrade (multi-Rect dirty <3x at d=1736, and pan to all four corners).
+- Evidence: [BASH:manage_subagent task final audit -> ses_dcb8924d0ffezSPsYWBEcW0PXj].
+- AI-2 asked to hand over two facts only (whether the rebuildable A-3 variant exists, and which assertion name is missing from the contract) and then stop, since a fresh auditor now owns verification.
+
+## Batch942 final audit PASSED (2026-12-02)
+
+- Final independent audit (fresh session, never involved in design or implementation) completed: --clean-first full rebuild with 0 errors / 0 warnings under /W4 /WX; 10 suites independently executed, 652 tests / 17443 checks / 0 fail / 0 SKIP.
+- Evidence: [BASH:evidence/batch942-final-audit/build-clean.log tail -> [433/433] linking, error lines 0, warning C lines 0]; [BASH:my own rerun of 10 suites -> view 79/7889/0, ui 140/814/0, graphics 176/6552/0, present 5/22/0, d2d 7/72/0, surface 20/945/0, rdpusb 143/772/0, gui_debug 72/296/0, gui_send 4/68/0, usb_reconcile 6/13/0].
+- 15 acceptance assertions all verified by name via git grep -n and all PASS. 11 implementation-level assertions were independently mutated (change -> red -> restore -> green), including the pan clamp the earlier audit left unproven.
+- Owner-vetoed downgrades both verified independently: R5/R12 multi-Rect dirty gives 2 rects and 1.000x amplification at d=1736; R15 pan reaches all four corners with no bars and removing the clamp turns it red.
+- D-1 found by the final audit and confirmed by my own rerun: my section J claim that the A-3 probe reads kept_last_frame=0 without injection is FALSE (both modes give 1). Section J corrected to rely on the structure assertion `win32_d2d_failure_repaints_the_whole_dib` plus mutation instead.
+- Evidence: [BASH:a3_probe_rebuild.exe no env -> kept_last_frame=1 EXIT=0]; [BASH:same exe with RTSC_TEST_D2D_FAIL_AFTER=2 -> kept_last_frame=1 EXIT=0]; [READ:evidence/batch942-final-audit/mut/out_a3_altsrc_mut.txt -> FAIL test_ui.cpp:2888 convert_whole != npos].
+- D-2 labelled: render_scaling_is_banded_and_thread_capped (tests/test_present_path.cpp:200-217) is a source-string structural assertion, not a behavioural one; behaviour is covered by fit_frame_under_16_7ms plus banded_scaling_is_bit_identical.
+- Final audit session deleted per scheduling rules: ses_dcb8924d0ffezSPsYWBEcW0PXj.
+- Contract sections K (verdict, D-1..D-4) and L (remaining W5) written to docs/spec/batch942-execution-contract.md.
+- My own error this round: I overwrote .opencode/plan.md with the write tool, destroying history, then restored it from .opencode/backups/plan.md.20261130-121410 (byte-identical size 19429) and re-appended the batch942 section with the edit tool. Lesson: never use a whole-file write on an append-only memory file; use edit with an anchor.
+
+## Batch942-U6 (2026-11-08): connection-bar glyph font DPI scaling
+
+- Red proof first: window_bar_glyphs_use_a_dpi_scaled_font failed 3 checks before any code changed (no bar_font_, no SelectObject, no scaled height).
+- Fix: persistent HFONT bar_font_ created by CreateBarFont() from bar_.button_size()*3/5 (new accessor include/rtsc/ui/connection_bar.h:button_size()), wired into Start and WM_DPICHANGED, deleted in Destroy; selected in PaintConnectionBar so both the window DC and the D2D overlay DIB (PaintConnectionBarToDib calls PaintConnectionBar) get it.
+- Green proof: rtsc_ui_tests 141 tests / 827 checks / 0 fail.
+- Mutation proofs (all on the real source, restored each time, 5 distinct mutations, each turned the test red): (1) SelectObject bar_font_ -> DEFAULT_GUI_FONT, (2) height literal 16, (3) Start wiring removed, (4) WM_DPICHANGED rebuild removed, (5) Destroy delete removed. Every one: 1 failing test. After restore: 0 failing.
+- C0: full build of build/ui-main 0 error / 0 warning (26 targets).
+- C10: 8 suites, 517 tests, 0 fail (ui 141, graphics 176, view 79, present_path 5, surface 20, d2d_render_path 7, ui_debug 17, gui_debug 72).
+- Note: my first edit of this round accidentally deleted the InvalidateBar body while inserting CreateBarFont; detected immediately in the next read and restored in the same edit that added CreateBarFont. Lesson: when inserting above a function, anchor on the exact comment+signature pair, not a prefix shared with the body.
+### Batch942-U6 reflection record (2026-11-08, pre-report)
+
+Checks run against the whole batch, not only this turn:
+1. Restated requirement: user wants the GUI fixed on five axes (tearing when dragging remote windows, deformation, UI performance, ugly appearance, incomplete function). Each axis must map to a shipped change with red+green+mutation evidence.
+2. Re-checked intermediate conclusions: A-1 double-buffer contract (front written directly, swaps deleted) - verified by third-party audit session with 15 assertions and 11 mutations; D1 single fit factor - |sx-sy|=0 measured; resample bilinear - 2->3 midpoint not equal to either end; multi-rect dirty - 2 rects at d=1736, amplification 1.000x; pan - four corners reachable, clamp mutation red; U6 font - 5 mutations red.
+3. Alternative paths enumerated: tearing could have been vsync/composition, but the DIB swap semantics proved it was frame completeness; deformation could have been the resample filter, but the 1.95e-4 ratio error showed fit; bar glyphs could have been fixed with WM_SETFONT, impossible here because the bar is painted straight into a DC (no child control).
+4. Falsification attempts: every changed decision was broken on purpose and the owned assertion went red; no assertion stayed green under mutation.
+5. Shortfalls stated: window_bar_glyphs_use_a_dpi_scaled_font is a STRUCTURAL (source-text) assertion, not a pixel assertion. Its behaviour is not verified by pixel readback, because the glyph is a GDI font selected into a DC and no headless readback exists. Live visual confirmation at 150%/200% remains W5. Same class as D-2 and must be treated as structural when re-audited.
+6. Deviations found and corrected this turn: (a) I deleted the InvalidateBar body with a prefix-colliding edit and restored it immediately; (b) my first U6 assertion used the weak substring ScaleForDpi, replaced with the exact glyph_height expression before the green run.
+7. Lessons: structural assertions must be labelled as such in the contract and the report; append-only memory files need dedupe passes (discover.md lost one truncated duplicate line, 928 -> 927).
+## Batch942 live GUI verification + U4 (2026-11-20)
+
+- U4 defect: usage() claimed "the default view is 1:1 lossless" while the parser defaults to fit (main.cpp:1632) and the same text three lines later says fit is the default. Fixed to describe fit; assert added to gui_usage_documents_every_parsed_option (3 new checks). Red: 1 FAIL at 830 checks. Green: 0 fail. Mutation: reinserting "1:1 lossless" turns it red again.
+- Live loopback evidence captured in evidence/batch942-live/ (5 frames + README). Server: rtsc_server_host --allow-any-credentials --test-pattern --no-enhanced; client needs --rdp or the client rejects the server-selected PROTOCOL_RDP.
+- Confirmed visually: 1:1 render is pixel exact; fit keeps aspect with symmetric black bars at 886x593; zoom 200% shows smooth bilinear gradients; both dialog tabs lay out correctly with all toggles.
+- Not confirmed visually: dragging a remote window (test-pattern server has no window manager) and pan at zoom>1 (synthetic drag produced no frame change, window lost focus between shots). Both stay W5; their correctness rests on the owned assertions plus mutations.
+- Operational notes for repeat runs: rtsc_server_host --once exits after one session and the client then reports "peer closed or read error during connect"; use a persistent server. Stop-Process on rtsc_gui is reliable, but a client left running holds the port's session slot.
+## Batch942-V1 vertical sync (2026-11-20)
+
+- Defect: ID2D1HwndRenderTarget was created with D2D1_PRESENT_OPTIONS_IMMEDIATELY (src/ui/window_win32_d2d.cpp:136 before the fix). Microsoft Learn states that option means "does not wait until the display refreshes to present", which is precisely the without-vsync tearing the user described. The GDI path is unaffected because it only invalidates and lets the DWM schedule WM_PAINT.
+- Why the earlier 5 live screenshots missed it: tearing is a temporal defect; a still frame cannot show it. The evidence README already said so; this confirms the reasoning was correct and the gap is real.
+- Fix: D2D1_PRESENT_OPTIONS_NONE, so EndDraw waits for the refresh. The render loop already caps at ~60 FPS (kMinFrameInterval 16ms), so waiting costs no input latency.
+- Proof chain: red 1 FAIL before the fix; green 7 tests / 73 checks; mutation (NONE -> IMMEDIATELY) red again, restored green; C0 26 targets 0/0; C10 8 suites 517 tests / 16658 checks / 0 fail.
+- My error this round: the first edit of the CreateHwndRenderTarget block dropped the factory call and the local 	arget, and my explanatory comment contained the very literal the new assertion forbids. Both were caught by the immediate compile/test run and fixed in the same turn. Lesson: when adding a negative source assertion, also check that comments in the file do not contain the forbidden token.
+## Batch942-V2 frame pacing (2026-11-20)
+
+- V1 (PRESENT_OPTIONS_NONE) introduced a regression caught by reading the call graph, not by a test: PresentRect runs once per dirty region (up to kMaxDirtyRegions=8), and Present called DrawFrame -> EndDraw, so one frame waited up to eight display refreshes. That is a stutter exactly when the screen changes most (dragging a remote window).
+- Fix: split staging from presenting. D2dPresenter::Present uploads only; new Window::EndFrame() (default no-op) presents once; Win32Window::Present does PresentRect + EndFrame; the GUI calls EndFrame once after all regions in both single- and multi-window paths. GDI is unaffected (it only invalidates; the DWM schedules the paint).
+- Proof: new assertion win32_d2d_presents_once_per_frame_not_once_per_dirty_region, red 2 checks before the fix, green 8/79/0, mutation (DrawFrame back inside Present) red again, restored green. C0 0/0 across all targets; C10 10 suites 581 tests / 17067 checks / 0 fail.
+- Two stale assertions had to be updated in the same change: the old test required DrawFrame inside Present (the defect shape), and my new test sliced Draw's body with an end marker that a one-line forwarder does not have. Both were surfaced by the test run, not assumed.
+## Batch942-V3 WM_PAINT single present (2026-11-20)
+
+- Third vsync-related defect, found by following every EndDraw call site after V2. WM_PAINT ran presenter_->Repaint (one EndDraw) and then PaintConnectionBarToDib (a second EndDraw via Draw). Since V1 each EndDraw waits for the display refresh, so one WM_PAINT waited twice; the bar animates, so those paints keep coming.
+- Fix: the bar helper stages Compose only; the WM_PAINT arm presents once at the end and falls back to a rebuilt GDI DIB if that present fails.
+- Proof: new assertion win32_d2d_paint_presents_once_per_message, red 2 checks, green 142/834/0, two mutations (present back in the bar helper; a second Draw in WM_PAINT) each red, restored green. C0 0/0; C10 10 suites 582 tests / 17071 checks / 0 fail.
+- Updated the A-5 assertion that required Draw inside the bar helper: same-frame composition is still guaranteed, but the present now lives in the PAINT arm. The comment says which old bug it used to guard.
+- Pattern worth remembering: after enabling a blocking wait in any present path, audit EVERY call site that can reach it, not just the one that motivated the change. I found V2 and V3 only by enumerating EndDraw paths.
+## Batch942-V4 V3 å‡ç»¿æ›´æ­£ (2026-11-20)
+
+- V3 çš„æ–­è¨€åªæ•°äº† WM_PAINT åˆ†æ”¯é‡Œ presenter_->Draw() çš„å­—é¢æ¬¡æ•°,æ¼æ‰ D2dPresenter::Repaint å†…éƒ¨çš„ DrawFrameã€‚æ‰€ä»¥ V3 åˆ¤ç»¿ä½†æ¯æ¶ˆæ¯ä»ç­‰ä¸¤æ¬¡åˆ·æ–°â€”â€”è¿™æ˜¯æˆ‘è‡ªå·±åˆ¶é€ çš„å‡ç»¿,å¿…é¡»è®°å…¥ã€‚
+- ä¿®å¤:æ‹† RepaintStaged(åª Upload)ï¼›Repaint = RepaintStaged + DrawFrame ä¿ç•™ç»™è‡ªæŒæ•´å¸§çš„è°ƒç”¨æ–¹ï¼›WM_PAINT æ”¹ç”¨ RepaintStagedã€‚
+- æ–­è¨€å¼ºåŒ–ä¸º 4 æ¡:staged å¿…é¡»å‡ºç°ã€presenting Repaint ä¸å¾—å‡ºç°ã€Draw æ°å¥½ä¸€æ¬¡ã€ä¸¤å‡½æ•°ä½“å†…æ— è¶Šç•Œå‘ˆç°ã€‚
+- çº¢è¯ 3 checks FAIL;ç»¿è¯ 142/840 ä¸ d2d 80 checks;MUT-V4 æ¢å¤ Repaint è°ƒç”¨ â†’ 2 tests/3 checks FAIL;æ¢å¤å…¨ç»¿ã€‚
+- è¯šå®æ ‡æ³¨:MUT-V4b(åˆ  RepaintStaged çš„æ•´å¸§çŸ­è·¯)ä»ç»¿,è¯¥çŸ­è·¯åªå½±å“é‡å¤ä¸Šä¼ ,å±æ€§èƒ½å†—ä½™ä¸å±æ­£ç¡®æ€§,å½“å‰æ— æ¢é’ˆè¦†ç›–ã€‚
+- åŒæ­¥æ›´æ–°ä¸¤æ¡æ—§æ–­è¨€:win32_present_path_routes_through_the_d2d_presenter ä¸ win32_paint_falls_back_to_gdi_in_the_same_messageã€‚
+- C0 0/0;C10 10 å¥—ä»¶ 582 tests / 17078 checks / 0 failã€‚
+## Batch942-V5 æµ‹è¯•ä¾èµ–æ„å»ºç›®å½• (2026-11-20)
+
+- å…¨é‡ ctest æš´éœ² relay_server_multi çš„ relay_batch788_session_table_persists_and_loads å¤±è´¥:æµ‹è¯•æŠŠæŒä¹…åŒ–æ–‡ä»¶å†™åˆ°ç¡¬ç¼–ç çš„ F:\rtsc\build\Release\ã€‚è¯¥ç›®å½•åœ¨ batch942 æ¸…ç†ä¸­è¢«åˆ é™¤å,ofstream é™é»˜å¤±è´¥(ä¸æŠ›ä¸æŠ¥),LoadPersistedSessions è¯»åˆ°ç©ºæ–‡ä»¶ â†’ size 0ã€‚
+- ä¿®å¤:æ”¹ç”¨ std::filesystem::temp_directory_path()(C++20,å·²è®¡å…¥ CMake),ä¸¤å¤„ç¡¬ç¼–ç è·¯å¾„æ”¹ä¸º helperã€‚
+- ç‹¬ç«‹æ¢é’ˆ(/MD é“¾æ¥ rtsc_relay+rtsc_net+rtsc_tls+rtsc_tls_schannel)è¯æ˜äº§å“ä»£ç  round-trip æ­£å¸¸:insert=1/1ã€file å« [100][200]ã€loaded size=2ã€find éç©ºã€‚ç¼ºé™·åªåœ¨æµ‹è¯•ã€‚
+- è¯æ®é“¾:çº¢(æ”¹å›ä¸å¯å†™è·¯å¾„ â†’ 3 checks FAIL);ç»¿(14 tests/87 checks/0);C0 0/0;å…¨é‡ ctest 116/116 é€šè¿‡ã€‚
+- æˆ‘çš„æ“ä½œé”™è¯¯å¤ç°äº† memory é‡Œè®°è¿‡çš„é™·é˜±:Copy-Item æ¢å¤æºç ä¿ç•™äº†æ—§ mtime,ninja æŠ¥ "no work to do",æˆ‘å› æ­¤ä¸¤æ¬¡æŠŠå˜å¼‚ç‰ˆäºŒè¿›åˆ¶å½“æˆä¿®å¤ç‰ˆç»“æœã€‚æ­£ç¡®åšæ³•:æ¢å¤æºç åæ˜¾å¼ touch æ–‡ä»¶å¹¶ç¡®è®¤æ—¥å¿—é‡Œå‡ºç° Building/Linking,æ‰å¯ä¿¡ã€‚
