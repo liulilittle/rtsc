@@ -692,8 +692,12 @@ class GraphicsPipeline {
     // rectangle it reports, and a cursor drawn outside that rectangle would
     // either never reach the window (leaving the arrow missing) or, worse,
     // modify a front buffer region the caller was told was untouched.
+    // `painted_out`, when non-null, receives the destination rectangle the
+    // cursor actually wrote (the clip-intersected extent). A caller that
+    // reports "I painted exactly R" must union this in, or an arrow outside
+    // the region it reports is drawn into the buffer but never presented.
     void DrawCursor(ui::Surface& dst, const ViewTransform& vt,
-                    const Rect& clip) const;
+                    const Rect& clip, Rect* painted_out = nullptr) const;
 
     // Decodes a TS_COLORPOINTERATTRIBUTE / TS_POINTERATTRIBUTE update into
     // cached_pointer_. `has_xor_bpp` distinguishes the two structures: the color

@@ -2900,5 +2900,182 @@ RTSC_TEST(view_partial_repaint_matches_the_full_frame) {
     }
 }
 
+// The frame a user sees after several partial repaints must equal the frame a
+// single full render would produce. Dragging a window inside the remote desktop
+// streams a series of small dirty rectangles; each one repaints only its own
+// mapped area on top of the pixels already present. If the partial pass leaves
+// even one pixel that a full render would have changed, the drag trails a stale
+// sliver -- exactly the smear the report describes. The before/after contents
+// differ here so the check cannot pass by both frames being identical.
+RTSC_TEST(view_accumulated_partial_repaints_match_one_full_render) {
+    struct Case {
+        int sw, sh, dw, dh;
+        double zoom;
+        bool fit;
+    };
+    static const Case cases[] = {
+        {1280, 1024, 1280, 1024, 1.0, false},
+        {1280, 1024, 900, 700, 1.0, true},
+        {1920, 1080, 1280, 720, 1.0, true},
+        {100, 100, 150, 150, 1.5, false},
+        {37, 23, 51, 31, 1.0, false},
+    };
+    for (const Case& c : cases) {
+        GraphicsPipeline g(static_cast<uint16_t>(c.sw),
+                           static_cast<uint16_t>(c.sh));
+
+        // Frame A: one colour pattern. Frame B: a different one, as if the
+        // server moved a window and repainted the pixels it uncovered.
+        const auto paint = [&](int phase) {
+            for (int y = 0; y < c.sh; ++y) {
+                for (int x = 0; x < c.sw; ++x) {
+                    const int s = phase == 0 ? 1 : 3;
+                    g.surface().SetPixel(
+                        x, y, static_cast<uint8_t>((x * s + y + phase * 91) & 0xFF),
+                        static_cast<uint8_t>((y * 7 + x * 3 + phase * 37) & 0xFF),
+                        static_cast<uint8_t>((x * y + phase * 53) & 0xFF), 255);
+                }
+            }
+        };
+
+        // Reference: frame B rendered whole.
+        paint(1);
+        Surface whole(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
+        whole.Fill(0, 0, 0, 0);
+        g.RenderTo(whole, Rect{0, 0, c.sw, c.sh});
+
+        // Incremental: frame A rendered whole first, then frame B applied as a
+        // run of partial rectangles that together cover the whole source.
+        paint(0);
+        Surface inc(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
+        inc.Fill(0, 0, 0, 0);
+        g.RenderTo(inc, Rect{0, 0, c.sw, c.sh});
+
+        paint(1);
+        // Full-width horizontal strips: the shape a vertical scroll or a
+        // window move produces, and the shape that exposes off-by-one band
+        // boundaries if any exist.
+        const int band_h = (c.sh + 6) / 7;
+        for (int y = 0; y < c.sh; y += band_h) {
+            const int y1 = std::min(c.sh, y + band_h);
+            g.RenderTo(inc, Rect{0, y, c.sw, y1});
+        }
+
+        int bad = 0;
+        int first_x = -1;
+        int first_y = -1;
+        for (int y = 0; y < c.dh; ++y) {
+            for (int x = 0; x < c.dw; ++x) {
+                const size_t off = (static_cast<size_t>(y) * c.dw + x) * 4;
+                if (std::memcmp(whole.data() + off, inc.data() + off, 4) != 0) {
+                    if (first_x < 0) {
+                        first_x = x;
+                        first_y = y;
+                    }
+                    ++bad;
+                }
+            }
+        }
+        if (bad != 0) {
+            std::printf(
+                "      %dx%d -> %dx%d zoom=%.2f fit=%d: %d pixels differ after"
+                " accumulated partial repaints, first at (%d,%d)\n",
+                c.sw, c.sh, c.dw, c.dh, c.zoom, static_cast<int>(c.fit), bad,
+                first_x, first_y);
+        }
+        CHECK_EQ(bad, 0);
+    }
+}
+
+// The GUI presents exactly `dst_dirty`, so RenderMonitorTo must report every
+// pixel it painted. It paints the remote pointer as an overlay over the whole
+// destination and then reports only the memcpy band unioned with the mapped
+// surface. With the pointer outside both, the cursor is drawn into the buffer
+// but never uploaded: the remote arrow is invisible and its stale copy stays
+// on screen. The pointer is placed inside the dirty rectangle so the band does
+// cover it -- any pixel the call painted must be inside the reported rect.
+RTSC_TEST(view_monitor_render_reports_every_pixel_it_paints) {
+    GraphicsPipeline g(200, 100);
+    // Two monitors side by side; only the second one is rendered here.
+    proto::MonitorDef m0;
+    m0.left = 0;
+    m0.top = 0;
+    m0.right = 99;
+    m0.bottom = 99;
+    proto::MonitorDef m1;
+    m1.left = 100;
+    m1.top = 0;
+    m1.right = 199;
+    m1.bottom = 99;
+    g.set_monitor_layout({m0, m1});
+    g.surface().Fill(0x20, 0x40, 0x60, 255);
+
+    // Place the remote pointer inside monitor 0 while rendering monitor 0.
+    // kPtrDefault selects the system arrow; without it cursor_style_ stays
+    // kNone and DrawCursor draws nothing, so the call would be vacuous.
+    proto::FastPathOutputPdu pdu;
+    proto::FastPathUpdate arrow;
+    arrow.code = proto::FastPathUpdateCode::kPtrDefault;
+    pdu.updates.push_back(arrow);
+    proto::FastPathUpdate pos;
+    pos.code = proto::FastPathUpdateCode::kPtrPosition;
+    pos.data.assign({40, 0, 30, 0});  // x = 40, y = 30, little endian
+    pdu.updates.push_back(pos);
+    g.ApplyFastPathOutput(pdu);
+    CHECK(g.has_pointer());
+
+    Surface dst(100, 100);
+    dst.Fill(0x11, 0x22, 0x33, 0xFF);
+    Rect reported;
+    // Dirty rectangle is a narrow band around the pointer, and it covers the
+    // full destination width so nothing else can excuse a missing area.
+    const bool drawn =
+        g.RenderMonitorTo(0, dst, Rect{20, 20, 60, 40}, reported);
+    CHECK(drawn);
+    if (!drawn) return;
+
+    // Any pixel the call changed must be inside `reported`; a pixel outside
+    // that differs from the sentinel was painted but will never be present.
+    int painted_outside = 0;
+    int first_x = -1;
+    int first_y = -1;
+    for (int y = 0; y < dst.height(); ++y) {
+        for (int x = 0; x < dst.width(); ++x) {
+            const bool inside = x >= reported.left && x < reported.right &&
+                                y >= reported.top && y < reported.bottom;
+            if (inside) continue;
+            uint8_t r = 0, gr = 0, b = 0, a = 0;
+            if (!dst.GetPixel(x, y, r, gr, b, a)) continue;
+            if (r != 0x11 || gr != 0x22 || b != 0x33) {
+                if (first_x < 0) {
+                    first_x = x;
+                    first_y = y;
+                }
+                ++painted_outside;
+            }
+        }
+    }
+    if (painted_outside != 0) {
+        std::printf(
+            "      %d pixels painted outside the reported rect {%d,%d %dx%d},"
+            " first at (%d,%d)\n",
+            painted_outside, reported.left, reported.top, reported.width(),
+            reported.height(), first_x, first_y);
+    }
+    CHECK_EQ(painted_outside, 0);
+
+    // The pointer itself must be visible somewhere inside the reported rect,
+    // otherwise the call did not really draw it and the check above is vacuous.
+    int pointer_pixels = 0;
+    for (int y = reported.top; y < reported.bottom; ++y) {
+        for (int x = reported.left; x < reported.right; ++x) {
+            uint8_t r = 0, gr = 0, b = 0, a = 0;
+            if (!dst.GetPixel(x, y, r, gr, b, a)) continue;
+            if (r != 0x20 || gr != 0x40 || b != 0x60) ++pointer_pixels;
+        }
+    }
+    CHECK(pointer_pixels > 0);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 

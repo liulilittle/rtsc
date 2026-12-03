@@ -254,17 +254,24 @@ bool GraphicsPipeline::RenderMonitorTo(size_t index, ui::Surface& dst,
     }
     Rect composite_rect;
     CompositeMappedSurface(dst, sx, sy, &composite_rect);
+    Rect cursor_rect;
     if (cursor_style_ == kArrow && has_pointer_) {
         ViewTransform vt;
         vt.x = -sx;
         vt.y = -sy;
         vt.width = surface_.width();
         vt.height = surface_.height();
-        DrawCursor(dst, vt, Rect{0, 0, dst.width(), dst.height()});
+        DrawCursor(dst, vt, Rect{0, 0, dst.width(), dst.height()}, &cursor_rect);
     }
     // The GUI presents exactly `dst_dirty`, so it has to cover everything this
-    // call repainted: the memcpy'd band and the mapping composite.
-    dst_dirty = Rect::Union(Rect{lx0, ly0, lx1, ly1}, composite_rect);
+    // call repainted: the memcpy'd band, the mapping composite and the pointer
+    // overlay. DrawCursor paints anywhere in the destination the pointer
+    // reached, and reporting only the first two left the arrow unuploaded
+    // whenever it fell outside the band -- an invisible cursor with a stale
+    // copy still showing from an earlier frame.
+    dst_dirty = Rect::Union(Rect::Union(Rect{lx0, ly0, lx1, ly1},
+                                        composite_rect),
+                            cursor_rect);
     return true;
 }
 
@@ -2918,7 +2925,8 @@ bool GraphicsPipeline::DecodeLargePointerUpdate(
 
 void GraphicsPipeline::DrawCursor(ui::Surface& dst,
                                   const ViewTransform& vt,
-                                  const Rect& clip) const {
+                                  const Rect& clip,
+                                  Rect* painted_out) const {
     if (cursor_style_ != kArrow || !has_pointer_) return;
     // The pointer position uses the same primary-monitor-relative coordinates
     // as bitmap destLeft/destTop ([MS-RDPBCGR] 2.2.9.1.1.4.1), so it is
@@ -2939,9 +2947,16 @@ void GraphicsPipeline::DrawCursor(ui::Surface& dst,
         ((2LL * py + 1) * vt.height - 1) / (2LL * surface_.height()));
     // A cached color pointer is drawn at its hotspot; the arrow fallback uses
     // the top-left corner of its 12x19 bitmap.
+    // Track the intersection of the sprite box with the clip so the caller can
+    // report it; a nullptr means the caller does not need it.
+    Rect written;
     if (cached_pointer_.valid_shape) {
         const int ox = cx - cached_pointer_.hot_x;
         const int oy = cy - cached_pointer_.hot_y;
+        written.left = std::max(clip.left, ox);
+        written.top = std::max(clip.top, oy);
+        written.right = std::min(clip.right, ox + cached_pointer_.width);
+        written.bottom = std::min(clip.bottom, oy + cached_pointer_.height);
         for (int y = 0; y < cached_pointer_.height; ++y) {
             for (int x = 0; x < cached_pointer_.width; ++x) {
                 const size_t i = (static_cast<size_t>(y) *
@@ -2972,6 +2987,7 @@ void GraphicsPipeline::DrawCursor(ui::Surface& dst,
                              static_cast<uint8_t>(255 - db), a);
             }
         }
+        if (painted_out != nullptr) *painted_out = written;
         return;
     }
     // Standard Windows arrow, 12x19: '#' = black outline, 'o' = white fill.
@@ -2998,6 +3014,10 @@ void GraphicsPipeline::DrawCursor(ui::Surface& dst,
     };
     constexpr int kArrowW = kArrowWidth;
     constexpr int kArrowH = kArrowHeight;
+    written.left = std::max(clip.left, cx);
+    written.top = std::max(clip.top, cy);
+    written.right = std::min(clip.right, cx + kArrowW);
+    written.bottom = std::min(clip.bottom, cy + kArrowH);
     for (int y = 0; y < kArrowH; ++y) {
         for (int x = 0; x < kArrowW; ++x) {
             const char c = kArrow[y][x];
@@ -3010,6 +3030,7 @@ void GraphicsPipeline::DrawCursor(ui::Surface& dst,
             }
         }
     }
+    if (painted_out != nullptr) *painted_out = written;
 }
 
 }  // namespace rtsc::client
