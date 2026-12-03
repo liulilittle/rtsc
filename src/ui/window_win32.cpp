@@ -857,6 +857,11 @@ class Win32Window final : public Window {
                 // following the pointer, then jumped when the release arrived
                 // at a strip coordinate).
                 const bool remote_drag = held_buttons_ != 0;
+                // batch972: a press the strip consumed owns the moves too. The
+                // server never saw that down, so forwarding a move for it would
+                // move the remote pointer as a side effect of pressing our own
+                // chrome.
+                if (bar_held_buttons_ != 0) return true;
                 // Only a change of the hovered button changes the strip's
                 // pixels. Repainting the whole strip on every move made a drag
                 // inside the remote picture (which streams mouse moves at the
@@ -925,10 +930,42 @@ class Win32Window final : public Window {
                 // window keeps the button latched and the drag never ends. The
                 // press that is still held says it started in the picture, not
                 // on the strip.
+                const uint32_t bit = 1u << button;
                 const bool release_of_forwarded =
-                    !down && (held_buttons_ & (1u << button)) != 0;
+                    !down && (held_buttons_ & bit) != 0;
+                // batch972: the strip swallowed the PRESS, so it owns the whole
+                // gesture. The press is not in held_buttons_ (the server never
+                // saw it), so without this mask a release that lands back in the
+                // picture -- press the bar, slide off it, let go over the remote
+                // desktop -- was forwarded as a button-up whose button-down the
+                // server never received. That unbalances its button state and
+                // cancels whatever drag it thought was live.
+                const bool release_of_bar_press =
+                    !down && (bar_held_buttons_ & bit) != 0;
+                if (release_of_bar_press) {
+                    bar_held_buttons_ &= ~bit;
+                    if (held_buttons_ == 0 && bar_held_buttons_ == 0) {
+                        ReleaseCapture();
+                    }
+                    return true;
+                }
                 if (!release_of_forwarded && bar_.visible() && by >= 0 &&
                     by < bar_.height()) {
+                    // Capture the gesture while the strip owns it: without it a
+                    // release outside the client area never arrives, the mask
+                    // below would stay set, and the next genuine press in the
+                    // picture would have its release swallowed instead.
+                    if (down) {
+                        if (held_buttons_ == 0 && bar_held_buttons_ == 0) {
+                            SetCapture(hwnd_);
+                        }
+                        bar_held_buttons_ |= bit;
+                    } else {
+                        bar_held_buttons_ &= ~bit;
+                        if (held_buttons_ == 0 && bar_held_buttons_ == 0) {
+                            ReleaseCapture();
+                        }
+                    }
                     if (msg == WM_LBUTTONDOWN) {
                         const ConnectionBarButton hit =
                             bar_.HitTest(bx, by, surface_.width());
@@ -976,7 +1013,6 @@ class Win32Window final : public Window {
                 // the last release drops it. A release that is lost (capture
                 // stolen, see WM_CAPTURECHANGED) never strands the counter: the
                 // mask is cleared and the missing up synthesised there.
-                const uint32_t bit = 1u << e.button;
                 if (down) {
                     if (held_buttons_ == 0) SetCapture(hwnd_);
                     held_buttons_ |= bit;
@@ -1417,8 +1453,13 @@ class Win32Window final : public Window {
     // Releases every mouse button still held (synthesising the missing up) and
     // clears the capture. Called on focus loss / close / WM_CAPTURECHANGED so a
     // drag that never delivered its release cannot leave the remote latched.
+    //
+    // A button whose press the connection-bar overlay consumed is NOT
+    // synthesised as an up (batch972): the server never saw its down, so sending
+    // one would be the same phantom release the mask exists to prevent. Its bit
+    // is still cleared, or the gesture would outlive the capture it belonged to.
     void ReleaseHeldButtons() {
-        const bool was_held = held_buttons_ != 0;
+        const bool was_held = held_buttons_ != 0 || bar_held_buttons_ != 0;
         for (uint8_t b = 1; b <= 5; ++b) {
             if ((held_buttons_ & (1u << b)) == 0) continue;
             InputEvent e;
@@ -1430,6 +1471,7 @@ class Win32Window final : public Window {
             events_.push_back(e);
         }
         held_buttons_ = 0;
+        bar_held_buttons_ = 0;
         if (was_held && hwnd_ != nullptr &&
             ::GetCapture() == hwnd_) {
             ::ReleaseCapture();
@@ -1810,6 +1852,11 @@ class Win32Window final : public Window {
     // drops it, and WM_CAPTURECHANGED / focus loss clear it and synthesise the
     // missing ups (a lost release used to leave the counter permanently > 0).
     uint32_t held_buttons_ = 0;
+    // Buttons whose press the connection-bar overlay consumed (batch972). They
+    // are deliberately NOT in held_buttons_: the server never saw their down, so
+    // a release must never be forwarded for them. Kept as a second mask so the
+    // capture lifetime and the synthesised ups still know a gesture is live.
+    uint32_t bar_held_buttons_ = 0;
     // Last known pointer position in signed client coordinates, plus whether a
     // mouse message has reported one yet. The initial (0,0) lies inside the
     // connection-bar strip, so an unset position must never read as "the

@@ -360,3 +360,16 @@
 - [x] 绿证：view 87 tests / 8078 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
 - [x] 本轮排除（非缺陷）：标题冗余前缀 `host:port - RTSC - zoom 100%` 已被既有断言锁定为契约，属设计选择不改；`PumpAudioInput` 已有早退守卫；`EndFrame` 失败路径完整。
 - [x] 环境限制：GUI 需要在交互桌面才能跑，本环境无法做端到端拖动测量（`rtsc_gui.exe` 直连合成服务端会挂起、需强杀）。真机观感仍未验证。
+
+## batch972（2026-11-08）连接栏吞下按下却不吞释放 —— 幽灵释放（batch971 同型）
+
+- 缺陷：`WM_LBUTTONDOWN` 落在全屏连接栏上时，栏执行自己的动作后 `return true` 吞掉，但**既不记入 `held_buttons_` 也不 `SetCapture`** [READ: src/ui/window_win32.cpp:928-975 修复前]。于是"按下栏按钮 → 滑出栏外 → 在远端画面里松手"这条路径，释放走转发分支，远端收到**没有对应按下的释放**（第 17 条幽灵响应）。
+- 与 batch971 完全同型：视图层 `dragging` 被误清导致释放逃逸；这里是**输入路由层**缺少"谁吞了按下就由谁吞掉整段手势"的记账。同一类缺陷在两个层次各出现一次。
+- 同型排查（C9）：`WM_MOUSEMOVE` 分支同样只按坐标判定（`my < bar_.height()`），按住栏上的按钮拖出栏外后，移动会被转发，远端指针被本地 chrome 的操作带跑。
+- 修复：新增 `bar_held_buttons_` 掩码，与 `held_buttons_` 并列但语义不同——`held_buttons_` = 远端已见过按下、必须收到释放；`bar_held_buttons_` = 远端从未见过按下、释放绝不能转发。按下时置位并 `SetCapture`；移动路径 `bar_held_buttons_ != 0` 直接消费；释放路径优先判定并清位；`ReleaseHeldButtons` 清位但**不合成 up**（否则又是幽灵释放）。
+- 红证：`window_win32_bar_press_is_released_even_when_the_pointer_leaves_it`；修复前实测 `the release of a consumed bar press was forwarded to the remote (kind=3 down=0 at (10,200))`，2 断言 FAIL。
+- 测试双侧守护：手势结束后画面里的新按下必须正常转发（防止"吞掉所有释放"的过度修正）。
+- 变异 2 组：`release_of_bar_press = false` → 精确复现原缺陷（1 红）；移动路径不消费 → `move after a consumed bar press forwarded as kind=2`（1 红）。
+- 变异失败记录：首次用 `(release_of_bar_press || true)` 恒真短路，逻辑上等价于原代码而非变异；`if (cond && false)` 会触发 C4127 在 /WX 下编译失败（跑的是旧二进制）。均改用不触发警告的等价改写后重做。
+- 验证：ui 153 tests / 927 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116（28.33s）。
+- 未验证：真机上"按栏按钮后滑出松手"的观感（需 Windows RDP 主机）。

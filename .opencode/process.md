@@ -726,3 +726,15 @@ Checks run against the whole batch, not only this turn:
 - 排除：标题冗余前缀已被既有断言锁定为契约（设计选择）；PumpAudioInput 有早退守卫；EndFrame 失败路径完整。
 - 环境限制：GUI 需交互桌面，本环境无法端到端拖动测量（直连合成服务端会挂起、已强杀）。
 - 未验证：真机拖动观感。
+
+## batch972 进度（2026-11-08）
+
+- 缺陷：连接栏按下被吞（return true）却不记账、不 SetCapture [READ: src/ui/window_win32.cpp:928-975 修复前]；滑出栏外松手 → 释放被转发 → 远端幽灵释放。
+- 同型：WM_MOUSEMOVE 分支也只按坐标判定，按住栏按钮拖出后移动被转发。
+- 修复：新增 bar_held_buttons_ 掩码（语义：远端从未见过按下，释放绝不能转发），按下置位 + SetCapture，移动消费，释放清位，ReleaseHeldButtons 清位但不合成 up。
+- 红证：window_win32_bar_press_is_released_even_when_the_pointer_leaves_it；修复前 "the release of a consumed bar press was forwarded to the remote (kind=3 down=0 at (10,200))"，2 断言 FAIL。
+- 双侧守护：手势结束后的新按下必须正常转发。
+- 变异 2 组：release_of_bar_press=false → 1 红；移动不消费 → 1 红（不同断言）。
+- 变异失败记录：`(x || true)` 恒真属等价改写不是变异；`if (cond && false)` 在 /WX 触发 C4127 编译失败。改用不触发警告的形式重做。
+- 绿证：ui 153 tests / 927 checks / 0 fail；C0 全量 0/0；ctest 116/116。
+- 未验证：真机"按栏按钮滑出松手"观感。

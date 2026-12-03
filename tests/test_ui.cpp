@@ -4752,6 +4752,101 @@ RTSC_TEST(window_win32_bar_does_not_swallow_a_forwarded_drag) {
 #endif
 }
 
+// batch972: the mirror image of window_win32_bar_does_not_swallow_a_forwarded_drag.
+// There the strip ate the release of a press the server had seen. Here the strip
+// eats the PRESS (it is its own chrome, correct) but then forgets it: the press
+// is neither recorded in held_buttons_ nor captured, so a release that lands
+// back in the picture -- the user pressed a bar button, slid off it and let go
+// over the remote desktop -- is forwarded. The server then receives a button-up
+// whose button-down it never got, which unbalances its button state and cancels
+// whatever drag it thought was in progress. A gesture the strip claims must be
+// claimed all the way to its release, exactly like the view's pan gesture
+// (batch971).
+RTSC_TEST(window_win32_bar_press_is_released_even_when_the_pointer_leaves_it) {
+#if defined(_WIN32)
+    _putenv_s("RTSC_RENDER", "gdi");
+    std::string why;
+    auto w = CreateWindow(320, 240, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_bar_press_is_released_even_when_the_pointer_leaves_it",
+                 why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    if (hwnd == nullptr) {
+        w->Close();
+        SkipTest("window_win32_bar_press_is_released_even_when_the_pointer_leaves_it",
+                 "no HWND");
+        return;
+    }
+    w->SetFullscreen(true);
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    CHECK(w->connection_bar_visible());
+
+    InputEvent ev;
+    while (w->PollEvent(ev)) {
+    }
+
+    // Press on the bar background (not a button: the pin/restore/minimize/close
+    // slots would run a command). The press belongs to the strip.
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10));
+    InputEvent leaked_press;
+    const bool press_leaked = w->PollEvent(leaked_press);
+    if (press_leaked) {
+        std::printf("      bar press leaked to the remote as kind=%d down=%d\n",
+                    static_cast<int>(leaked_press.kind),
+                    static_cast<int>(leaked_press.button_down));
+    }
+    CHECK(!press_leaked);
+
+    // Slide off the strip and release over the remote picture. The remote never
+    // saw the press, so it must not see the release either.
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(10, 200));
+    InputEvent moved;
+    const bool move_forwarded = w->PollEvent(moved);
+    if (move_forwarded) {
+        std::printf("      move after a consumed bar press forwarded as kind=%d\n",
+                    static_cast<int>(moved.kind));
+    }
+    CHECK(!move_forwarded);
+
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(10, 200));
+    InputEvent leaked_release;
+    const bool release_leaked = w->PollEvent(leaked_release);
+    if (release_leaked) {
+        std::printf(
+            "      the release of a consumed bar press was forwarded to the "
+            "remote (kind=%d down=%d at (%u,%u))\n",
+            static_cast<int>(leaked_release.kind),
+            static_cast<int>(leaked_release.button_down),
+            static_cast<unsigned>(leaked_release.x),
+            static_cast<unsigned>(leaked_release.y));
+    }
+    CHECK(!release_leaked);
+
+    // The gesture is over: the next press in the picture must be forwarded as
+    // usual, so the fix cannot be "swallow every release".
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 200));
+    InputEvent fresh_press;
+    const bool fresh_forwarded = w->PollEvent(fresh_press);
+    CHECK(fresh_forwarded);
+    if (fresh_forwarded) {
+        CHECK(fresh_press.kind == InputEvent::Kind::kMouseButton);
+        CHECK_EQ(static_cast<int>(fresh_press.button), 1);
+        CHECK(fresh_press.button_down);
+    }
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(10, 200));
+    InputEvent fresh_release;
+    CHECK(w->PollEvent(fresh_release));
+    while (w->PollEvent(ev)) {
+    }
+    w->Close();
+#else
+    SkipTest("window_win32_bar_press_is_released_even_when_the_pointer_leaves_it",
+             "requires _WIN32");
+#endif
+}
+
 // The header promises that hovering the bar counts as activity: "Hovering the
 // bar keeps it up". The auto-hide timer, however, was only refreshed by
 // OnMouseMove, and the pointer resting still on the bar produces no further
