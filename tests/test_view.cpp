@@ -3338,5 +3338,63 @@ RTSC_TEST(view_render_reports_nothing_on_every_early_exit) {
     }
 }
 
+// batch971: the pan gesture must be closed symmetrically. A left press at
+// zoom > 1 is CONSUMED by the view (it starts a pan), so its release must be
+// consumed too -- even if the zoom changed in between and the gesture is no
+// longer pannable. Clearing `dragging` when the wheel brings zoom back to 1:1
+// made the release return false, so the front-end forwarded it to the server:
+// the remote got a button-up whose button-down it never saw, which unbalances
+// its button state and cancels whatever drag the user had there. This is the
+// "drag inside the session goes wrong" family of symptoms.
+RTSC_TEST(zoom_pan_gesture_release_is_always_consumed_after_its_press) {
+    ZoomState zs;
+    zs.zoom = 2.0;
+    // Press: consumed, starts the pan.
+    InputEvent down;
+    down.kind = InputEvent::Kind::kMouseButton;
+    down.button = 1;
+    down.button_down = true;
+    down.x = 100;
+    down.y = 100;
+    CHECK(ApplyZoomInput(down, zs));
+    CHECK(zs.dragging);
+
+    // The wheel brings the zoom back to 1:1 mid-gesture. The pan itself is no
+    // longer allowed, but the press is still outstanding.
+    InputEvent wheel;
+    wheel.kind = InputEvent::Kind::kMouseWheel;
+    wheel.wheel_delta = -10;  // zoom out; several notches reach 1.0
+    while (zs.zoom > 1.0 && ApplyZoomInput(wheel, zs)) {
+    }
+    CHECK(zs.zoom <= 1.0);
+
+    // The release must still be consumed: the press it ends was consumed.
+    InputEvent up;
+    up.kind = InputEvent::Kind::kMouseButton;
+    up.button = 1;
+    up.button_down = false;
+    up.x = 140;
+    up.y = 120;
+    const bool consumed = ApplyZoomInput(up, zs);
+    if (!consumed) {
+        std::printf(
+            "      the release of a consumed pan press was forwarded to the "
+            "remote (zoom now %.2f, dragging=%d)\n",
+            zs.zoom, static_cast<int>(zs.dragging));
+    }
+    CHECK(consumed);
+
+    // A second release, now that the gesture is closed, is a plain remote
+    // click and must NOT be swallowed.
+    CHECK(!ApplyZoomInput(up, zs));
+
+    // Same symmetry for a press that the view never consumed: at 1:1 the press
+    // belongs to the remote, so its release must too.
+    ZoomState one_to_one;
+    one_to_one.zoom = 1.0;
+    CHECK(!ApplyZoomInput(down, one_to_one));
+    CHECK(!ApplyZoomInput(up, one_to_one));
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 

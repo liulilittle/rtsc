@@ -297,6 +297,11 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             if (ev.button != 1) return false;
             if (!ev.button_down) {
                 if (!state.dragging) return false;
+                // Only the release closes the gesture. Clearing this from the
+                // zoom/fit branches below would make the eventual release look
+                // like a fresh remote click and forward it, even though the
+                // press it ends was consumed: the server then sees a button-up
+                // whose button-down it never got.
                 state.dragging = false;
                 return true;
             }
@@ -362,7 +367,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             if (state.zoom <= 1.0) {
                 state.pan_x = 0;
                 state.pan_y = 0;
-                state.dragging = false;
             }
             if (state.pan_x > 0) state.pan_x = 0;
             if (state.pan_y > 0) state.pan_y = 0;
@@ -391,7 +395,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
                 state.fit = true;
                 state.pan_x = 0;
                 state.pan_y = 0;
-                state.dragging = false;
                 return true;
             }
             if (digit > 7) return false;
@@ -403,7 +406,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             if (state.zoom <= 1.0) {
                 state.pan_x = 0;
                 state.pan_y = 0;
-                state.dragging = false;
             }
             return true;
         }
@@ -419,7 +421,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
                 if (state.zoom <= 1.0) {
                     state.pan_x = 0;
                     state.pan_y = 0;
-                    state.dragging = false;
                 }
                 return true;
             }
@@ -427,7 +428,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
                 state.fit = true;
                 state.pan_x = 0;
                 state.pan_y = 0;
-                state.dragging = false;
                 return true;
             }
             if (toggle_fit) {
@@ -435,7 +435,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
                 if (state.fit) {
                     state.pan_x = 0;
                     state.pan_y = 0;
-                    state.dragging = false;
                 }
                 return true;
             }

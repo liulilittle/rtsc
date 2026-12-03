@@ -712,3 +712,17 @@ Checks run against the whole batch, not only this turn:
 - 绿证 152 tests / 918 checks / 0 fail；C0 0/0；ctest 116/116。
 - 顺带修正编辑事故：我一度把连接栏注释段落覆盖丢失，读回后恢复原结构。
 - 未验证：真机观感；真实服务器 TS_PTR_NULL_ATTR 时序（合成服务端不发指针）。
+
+## batch971 进度（2026-11-08）
+
+- 缺陷：zoom>1 时左键按下被消费并置 dragging；滚轮缩回 1:1 时有 6 处把 dragging 清零；松手因此 return false 被转发。
+- 后果：远端收到没有对应按下的释放（第 17 条幽灵响应），打乱其按钮状态、取消用户那边的拖动。
+- 同型排查：全函数 7 处 state.dragging = false，只有释放分支那处合法，其余 6 处删除。
+- 修复后语义单一：dragging 只由结束它的那次释放清除；在释放点加注释说明原因。
+- 红证：zoom_pan_gesture_release_is_always_consumed_after_its_press；修复前 "the release of a consumed pan press was forwarded to the remote (zoom now 1.00, dragging=0)"。
+- 测试同时覆盖对称性：第二次释放必须不被吞；1:1 下的按下/释放都不属于视图。
+- 变异 2 组各命中不同断言：加回滚轮清零 → 精确复现（1 红）；释放无条件 return true → 3 红（含既有测试）。
+- 绿证 87 tests / 8078 checks / 0 fail；C0 0/0；ctest 116/116。
+- 排除：标题冗余前缀已被既有断言锁定为契约（设计选择）；PumpAudioInput 有早退守卫；EndFrame 失败路径完整。
+- 环境限制：GUI 需交互桌面，本环境无法端到端拖动测量（直连合成服务端会挂起、已强杀）。
+- 未验证：真机拖动观感。

@@ -350,3 +350,13 @@
 - [x] 变异无效记录：直接删掉 `&& remote_cursor_drawn` 在 /WX 下触发 C4100（未使用参数）编译失败，跑的是旧二进制，不算击穿，已换写法。
 - [x] 绿证：ui 152 tests / 918 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
 - [ ] 未验证：真机上"远端隐藏光标时本地显示系统箭头"的观感；以及真实服务器发送 TS_PTR_NULL_ATTR 的时序（合成服务端根本不发指针，无法覆盖该时序）。
+## batch971（2026-11-08，缩放回到 1:1 时清掉 dragging，导致幽灵释放被转发给远端）
+
+- [x] 缺陷：`zoom > 1` 时左键按下被视图**消费**并置 `dragging` [READ: src/client/view.cpp:292-307]；滚轮缩回 `zoom <= 1` 时把 `dragging` 重置为 false [READ: 修复前 365/394/406/422/430/438 共 6 处]；松手时 `!dragging` → `return false` → **转发给远端**。远端因此收到一个**从未有过对应按下的释放**，打乱其按钮状态并取消用户那边正在进行的拖动。属第 17 条"幽灵响应"。
+- [x] 同型排查：全函数 7 处 `state.dragging = false`，只有 L300（释放分支）是合法清除点，其余 6 处都是模式/缩放切换，全部删除。删除后 `dragging` 的语义单一化：**只由结束它的那次释放清除**。
+- [x] 修复：删 6 处，并在唯一的释放点加注释说明"只由释放关闭手势；若在此之外的缩放/适应分支清除，最终释放会被当成新点击转发"。
+- [x] 红证：`zoom_pan_gesture_release_is_always_consumed_after_its_press`。修复前实测 `the release of a consumed pan press was forwarded to the remote (zoom now 1.00, dragging=0)`，1 断言 FAIL。测试同时覆盖对称性：第二次释放（手势已关闭）必须**不**被吞；1:1 下的按下/释放都不属于视图。
+- [x] 变异 2 组各命中不同断言：把 `dragging = false` 加回滚轮分支 → 精确复现原缺陷（1 红）；把释放改成无条件 `return true` → 我的 2 条 + 既有 `zoom_drag_and_wheel_pan_the_view` 共 3 红。
+- [x] 绿证：view 87 tests / 8078 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
+- [x] 本轮排除（非缺陷）：标题冗余前缀 `host:port - RTSC - zoom 100%` 已被既有断言锁定为契约，属设计选择不改；`PumpAudioInput` 已有早退守卫；`EndFrame` 失败路径完整。
+- [x] 环境限制：GUI 需要在交互桌面才能跑，本环境无法做端到端拖动测量（`rtsc_gui.exe` 直连合成服务端会挂起、需强杀）。真机观感仍未验证。
