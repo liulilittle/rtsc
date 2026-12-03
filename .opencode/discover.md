@@ -901,3 +901,5 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 
 [batch955][上报矩形未包含光标 = 光标消失][RenderMonitorTo 把光标画进整个目标，但 dst_dirty 只并了 memcpy 带与映射合成区；光标在外时像素被写入缓冲却永不上传，表现为远控光标消失 + 旧箭头残影。Next: 任何函数只要对外声明"I painted exactly R"，就必须把每一个绘制子步骤的实际范围并入 R；新增绘制步骤时要同步更新这个并集。]
 [batch955][改签名前必须读实际声明][我凭记忆给 DrawCursor 加了不存在的 out 参数、用了不存在的 MonitorView，还写了不存在的 proto::FastPathUpdatePdu，三次都靠编译才发现。Next: 修改或调用任何函数前先读它的真实声明；不要用记忆里的签名写代码。]
+
+[batch957][兄弟绘制路径的裁剪契约必须各自受测][RenderMonitorTo 在 batch955 修好光标越界后，RenderTo 的同型裁剪（DrawCursor(dst, vt, presented)）没有任何测试。两条路径共用 DrawCursor，任一侧丢了 clip 就会重现同类缺陷。Next: 修一个"上报矩形必须包含全部绘制"类缺陷时，必须同时为所有同型调用点各写一条覆盖断言。]

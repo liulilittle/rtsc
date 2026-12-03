@@ -215,3 +215,10 @@
 - [x] 另补 view_accumulated_partial_repaints_match_one_full_render（cy1 少一行的变异下 5 种形状各 185–7680 像素变红），覆盖上一轮说的“跨帧”遗留项。
 - [x] C0 0/0；ctest 116/116。
 - [ ] 未验证：真机撕裂（需可达 Windows RDP 主机）。
+
+## batch957（2026-11-08，单窗口光标裁剪）
+- [x] RenderTo 已把光标裁剪到 present_out 上报矩形（第 2546 行 DrawCursor(dst, vt, presented)），方向本就正确；但没有任何测试锁定它，而同型的 RenderMonitorTo 刚在 batch955 修过同类缺陷，两条兄弟路径可能再次漂移。
+- [x] 新增 view_single_window_render_paints_only_inside_the_reported_rect：三种几何 × 三种脏矩形（光标在矩形内、在矩形外、整帧），断言上报矩形外无任何像素偏离哨兵值。
+- [x] 变异：把 DrawCursor 的 clip 换成整个视口 → 三种几何各 104 像素画在上报矩形之外，首个 (640,512)。恢复后 8046 checks 全绿。
+- [x] C0 0/0；ctest 116/116。
+- [ ] 未验证：真机撕裂（需可达 Windows RDP 主机）。

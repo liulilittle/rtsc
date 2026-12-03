@@ -565,3 +565,11 @@ Checks run against the whole batch, not only this turn:
 - 我犯了两次低级错误：向 DrawCursor 传入不存在的 MonitorView 与不存在的 out 参数，编译暴露后逐个改正；以及测试里用了不存在的 proto::FastPathUpdatePdu。教训：改签名前先读实际声明，不要凭记忆写。
 - C0 0/0；ctest 116/116。
 - 未验证：真机撕裂（需可达 Windows RDP 主机）。
+
+## batch957 单窗口光标裁剪锁定（2026-11-08）
+
+- RenderTo 已把光标裁剪到 present_out 上报矩形（DrawCursor(dst, vt, presented)），方向本就正确；但没有任何测试锁定它。同型的 RenderMonitorTo 刚在 batch955 修过同类缺陷（上报矩形不含光标），两条兄弟路径可能再次漂移。
+- 新增 view_single_window_render_paints_only_inside_the_reported_rect：三种几何 × 三种脏矩形（光标在矩形内、在矩形外、整帧），断言上报矩形外无任何像素偏离哨兵值。
+- 变异：把 DrawCursor 的 clip 换成整个视口 → 三种几何各 104 像素画在上报矩形之外，首个 (640,512)。恢复后 8046 checks 全绿。
+- C0 0/0；ctest 116/116。
+- 未验证：真机撕裂（需可达 Windows RDP 主机）。
