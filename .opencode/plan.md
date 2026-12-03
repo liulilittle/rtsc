@@ -1,169 +1,36 @@
-# RTSC 璁″垝锛坧lan.md�?
 
-���� 001�C877 ����ɼ�¼�ѹ鵵�� .opencode/plan-archive.md�����������������δ����
 
-## ��878: #7c authentication level + tls-insecure ����(���)
-- [x] main.cpp ���� level<2 -> tls_insecure; BuildSessionRdpFile �� level ����; ���洫 1/3
-- [x] ˫���� + ˫�����֤ + clean-first ˫�� 0e0w + ȫ�� 116/116
-- ����: #7d / #4(�轻��) / �����֤
 
-## ��879: ���ܿ����涪����(���)
-- [x] ȫ�ֶ��������̵�(�������¶��ֶ�); BuildSessionRdpFile �� redirect_smartcards ����; main ��ʵʱ״̬; ����ջ�
-- [x] ȫ�� 116/116 + ���� 0e0w
-- ����: #4(�轻��) / �����֤
 
-## ��880: ����ʵʱ����ߴ�(���)
-- [x] saved_desktop_w/h ȡ client ʵʱֵ; ���� + ����(������)�ջ�; ȫ�� 116/116
-- ����: #4(�轻��) / �����֤
 
-## ��881: �Ի��� Tab ���� + ��ʼ����(���)
-- [x] IsDialogMessageW ������Ϣѭ��; SetFocus(host_); �����ս� + ���츴��
-- [x] ȫ�� 116/116 + ���� 0e0w
-- ����: ���������֤(Tab ˳��/�� DPI/����)
 
-## ��882: ���������Է籩 + ��׼�ٺ�(���)
-- [x] ����ʧ�ܷ�֧��¼ʧ����; ��׼���Ը�Ϊȡ�����Сֵ + Ԥ�� 12.0
-- [x] �б�������(10x ����)��, �ָ�ȫ��; ���ظ���ͨ��; ȫ�� 116/116
-- ����: ���������֤ / �·���
 
-## ��883: autoreconnect ���þ�Ĭ�˴�(���)
-- [x] break ǰ������ + MessageBox; ������ continue/cliprdr.Poll ����ê��綨; ����� 1; ȫ�� 116/116
-- ����: ���������֤ / �·���
 
-## ��884: ����дʧ��֪ͨ(���)
-- [x] MessageBoxW ����ʧ�ܷ�֧; ���������ս�Ϊ 'MessageBoxW('; ȫ�� 116/116
-- ����: ���������֤ / �·���
 
-## ��885: ������ж����¼�(���)
-- [x] consumed ���� + erase ֻɾ�ѷ���; ʧ�ܷ�֧�� printf; ��ѭ�� 17 ����ȫö��; ȫ�� 116/116
-- ����: ���������֤(���û�)
 
-## ��886: ����ʧ�ܾ�Ĭ(���)
-- [x] ��ͼ + rdp ����ʧ�ܲ� MessageBoxW; ��������󴰿�; �����; ȫ�� 116/116
-- ����: ���������֤(���û�)
 
-## ��887: ���ܿ�ʹ��ʧ�ܾ�Ĭ(���)
-- [x] MessageBoxW ���� winscard �����÷�֧; �����; ˫�� 67/421; ȫ�� 116/116
-- ����: ���������֤(���û�)
 
-## ��888: ������ʧ�����˿ɼ�(���)
-- [x] ���� return 2 ǰ�� MessageBoxW; ���α���ȫ��; ˫�� 68/427; ȫ�� 116/116
-- ����: ���������֤(���û�)
 
-## ��889: --save-rdp ʧ�ܾ�Ĭ(���)
-- [x] ����ʧ�ܲ� MessageBoxW; ���α���ȫ��; ˫�� 69/434; ȫ�� 116/116
-- [x] ����: ����������� rdpdr, ���ܴ� live ֵ(�ѻ��˲�����)
-- ����: ���������֤(���û�)
 
-## ��890: ����ʾ�����ű������(���)
-- [x] SetTitle ��Ϊ����ȫ������; ����� 2; ˫�� 70/437; ȫ�� 116/116
-- [x] ������: ����Ԥ��/������������ ApplyZoomInput ��ȷʵ��(�� 13 ��ȫ���ǲ���)
-- ����: ���������֤(���û�)
 
-## ��891: �����б���ֻ���״���(���)
-- [x] kConnecting �������ȫ������; ����� 2; ˫�� 71/440; ȫ�� 116/116
-- [x] windows[0] ȫ������˶����(��Ⱦ�ౣ��, ����/�˵�����ȫ����)
-- ����: ���������֤(���û�)
 
-## ��892: Debug ���� use-after-free(���)
-- [x] Harness ��Ա˳������(client �������); ��֤ EXIT=3 -> �޸� EXIT=0; ���츴�ֱ���
-- [x] Debug + Release ˫���� 116/116 100%; ���� 0e0w
-- ����: ���������֤(���û�)
 
-## ��893: ��ָ������˳��ͬ���Ų�(���)
-- [x] 27 �����ó�Ա + 5 ���� + main/Client ����˳��ȫ�˶�; ��Ʒ����ͬ��ȱ��
-- ����: ���������֤(���û�) / �µ�ȱ����
 
-## ��894: CLI �ߴ緶Χ����Э��(���)
-- [x] ParseDimensionArg �� 200..8192; ���в�������ͬ��; ����� 2; ˫���� 116/116
-- ����: ���������֤(���û�)
 
-## ��895: --port 0 ��Ĭ����(���)
-- [x] ���� ParseTargetPort(�ܾ� 0), ParsePort ���� ephemeral ����; λ�ò�������; ����� 1; ˫���� 116/116
-- ����: ���������֤(���û�)
 
-## ��896: .rdp bpp © 4(���)
-- [x] ����ֵ��� 4; ������ 4bpp ����; ����� 3; ˫���� 116/116
-- ����: ���������֤(���û�)
 
-## ��897: ���涪ʧ Experience/��������(���)
-- [x] ���� CarryConsumedSettings + WriteRdpFile �� 10 ��д����֧; ������������; ����� 1; ˫���� 116/116
-- ����: ���������֤(���û�)
 
-## ��898: �ֶ��������� + ����ü�(���)
-- [x] builder/Carry/Writer ����������� = 0 ȱ��; д��ת��������߽�˶���ȱ��; ��Ⱦ����Դ������ȷ
-- [x] plan/process �鵵�ü�(224KB->3.7KB / 170KB->20KB)
-- ����: ���������֤(���û�)
 
-## ��899: ¼��������˿ɼ�(���)
-- [x] �Ự�������ܱ���¼��·����ʧ��; �����ս�Ϊ recording_path(); ����� 1; ˫���� 116/116
-- ����: ���������֤(���û�)
 
-## ��900: ��˷����������������(���)
-- [x] �������ӡ data blocks / capture bytes; ����� 2; ˫���� 116/116
-- [x] C9 ɨ�� 403 getter, 233 �������߷������(�������Ϊ����/�����/�ڲ����)
-- ����: ���������֤(���û�)
 
-## ��901: �ͻ��� getter ���(��֤α, ��Ķ�)
-- [x] 2 ���������� getter ȫ����ʵ: SetRejectedPduSink ���� main.cpp:1949 ����(RTSC_PDU_REJECT_TRACE), audio_input_attached ������ֵ����ɼ�
-- [x] �Ƴ�������������������; �ؽ� 0e0w; 73/443 + ȫ�� 116/116
-- ����: ���������֤(���û�)
 
-## ��902: ¼���ֽ������ɼ�(���)
-- [x] ¼�����ܴ�ӡ PCM �ֽ���; ����� 1; ˫���� 116/116
-- ����: ���������֤(���û�)
 
-## ��903: --help δ��¼�ߴ緶Χ(���)
-- [x] usage �� 200-8192 ���ܾ�����; ���������� ReadSource �� target; ����� 1; ˫���� 116/116
-- ����: ���������֤(���û�)
 
-## ��904: --help ���ſ�ݼ� Ctrl+1..7(#33)(���)
-- [x] usage �� 1..7 �� 300/400/500%; ˫��������; ����� 2; ˫�� 76/447; ȫ�� 116/116
 
-## ��905: --drives='*' ʧЧ(#34)(���)
-- [x] SelectDrives ���� '*' �� 'ALL'; ���� drive_enum_star_matches_the_documented_spec; ����� 1; ˫�� 116/116
-- �Ѻ˶���ȱ��: usage ȫ�� --/б��ѡ����н�����֧(0 ȱʧ), zoom 0.5..5 �� ClampZoom һ��, bpp/port/Ĭ��ֵ��ʵ��һ��, --shell/--shell-wd ��������������
 
-## ��906: --usb-spec/--no-usb δ�ĵ���(#35)(���)
-- [x] usage �������ؼ� fail-closed ����; �����޶� usage ����Ƭ(ȫ�����������н�����֧=������); �����������; ˫�� 116/116
-- �Ѻ˶���ȱ��: zoom 0.5..5/ClampZoom һ��, bpp/port Ĭ��ֵһ��, --shell/--shell-wd ��������㴫��, 29 �� -- ѡ�� + 12 ��б��ѡ����н�����֧
 
-## ��907: help ������(#37) + '*' ���涪ʧ(#38)(���)
-- [x] �ָ� --drives / --usb-spec ����˳��; ���������佻��; ˫�� 78/453
-- [x] SpecToDriveRedirect ���� '*'; ���� round_trips_star; ˫�� 12/54; ȫ�� 116/116
-- [x] ���������: 223 ��Դ�� find ����, ע�����к�ѡ 1 ��������Ϊ������
-- ֤α: multimon ��������/pending_input ����/transport ��/audio ��/dialog_state ȫ����ȱ��
 
-## ��908: �Ϸ�д������ʧ�ܾ�Ĭ(#39)(���)
-- [x] WM_DROPFILES ʧ�ܷ�֧�� MessageBoxW ������ԭ��; ������Ƭ WM_DROPFILES..WM_PAINT; ɾ�������� 1; ˫�� 124/706 + 124/704; ȫ�� 116/116
-- ����: �������ϴ�������Ĭ�㡢window_win32 ���� MessageBox ȱ��
 
-## ��909: Զ�˼�����Ӧ��ʧ���޳���(#40)(���)
-- [x] local_apply_fail_count + apply_fail= ����ֶ� + main ����; ��֤ 2/1; �����; ˫�� 158/861 + 43/210; ȫ�� 116/116
-## ��910: ����/������Ϣ�Ի��� DPI ����(#41)(���)
-- [x] help_dialog + connection_info_dialog ȫ�������� DPI ����; ������ȷƥ���㳣��(regex); ����� 1; ˫�� 79/461 + 124/706; ȫ�� 116/116
-- �Ѻ˶���ȱ��: diag_format 19 ���ṹ��� main ����(�ű�����ȫΪ��Ԫ/Ƕ������), usage �� %% ֻ�� printf ����, help �Ի��򲻼�װ�ǰ����鿴��Ϊ���������µ��������
-## ��911: �����Ի�����Ӧ WM_DPICHANGED(#42)(���)
-- [x] help/conninfo ������ WM_DPICHANGED ���ؽ��ؼ�; ������Ϊ��ȷ "WM_DPICHANGED:"; ����� 1; ˫�� 80/463; ȫ�� 116/116
-## ��912: �۵���ť�� 8(#43) + DPI ���δ���贰��(#44)(���)
-- [x] ToggleDetails �� Sx(8); WM_DPICHANGED ���� frame; �������� 1; ˫�� 82/469 + 124/706; ȫ�� 116/116
-## ��913: ToggleFullscreen �𴰿�ȡ��(#45)(���)
-- [x] ��Ϊ��һ target Ӧ����ȫ������; ����˫����; �ɱ������� 1; ˫�� 125/709 + 125/707; ȫ�� 116/116
-## ��914: PresentRect �ü���׼����(#46)(���)
-- [x] �ü��� row_bytes ���� dib_width_/dib_height_; ����˫����; ����� 2; ˫�� 126/713 + 126/711; ȫ�� 116/116
-## ��916: ���� resize ������У��(#48)(���)
-- [x] Resize ���滻 surface_ ǰУ�� kMaxDibBytes; �������Կ�ִ�бȽ�; ����� 1; ˫�� 127/716 + 127/714; ȫ�� 116/116
-- ��Լ���ѽ���: 116 �������׼����������̵�(�� process.md)
-## ��917: Resize ��ֵ�� Surface ���޲�һ��(#49)(���)
-- [x] ����ͳһΪ kMaxSurfacePixels + Surface ����У��; ˫����; ˫�� 128/719 + 128/717; ȫ�� 116/116
-## ��918: �໥һ�������(4 ��֤α)(���)
-- [x] D2dPresenter::Resize / ConnectionBar DPI �ؽ�˳�� / Tick pinned / usage �����İ� ȫ���˶���ȱ��; ȫ�� 116/116 ��2
-## ��919: usage ©�� 4 ����ʵ�ֿ���(#51)(���)
-- [x] --bitmap-cache-dir / --rail / --no-redirect-com / --no-redirect-printers ���� usage; ��֤ 4 ���� FAIL �� OK; ���� 1 failing; ȫ�� 116/116 ��2
-## ��920: connect �Ի���ԭ�� EDIT ���岻�� DPI(#52)(���)
-- [x] field_font_ �� Sx(-14) �ؽ� + WM_SETFONT + �����Ǽ�; ��֤�� FAIL �� OK; ���� 1 failing(���������֤�� 1); ȫ�� 116/116 ��2
-## ��921: help/conninfo ԭ���ؼ����岻�� DPI(#53)(���)
-- [x] ���Ի��� ui_font_(-Sx(16)) + apply_font + ����; ��֤ 4 ���� FAIL �� OK; ˫�ļ����Ա���� 1 failing; ȫ�� 116/116 ��2; ������ f7b8d97
 
 ## Batch922: Win32 clipboard write failure ownership (#54)
 - [x] Source guard, owner/rollback/free repair, three mutation reds, Release/Debug builds and ctest 116/116.
@@ -309,3 +176,19 @@
 - [x] Final fix: popup keeps the system palette (readable), dead menu_background_ member removed. Red under mutation (2 checks), green at 856 checks.
 - [x] False-green guard fixed: the test now scans code lines and skips // comments, otherwise its own explanatory comment satisfies the search.
 - [ ] Unverified: the popup's real appearance. Two screenshot attempts crossed the window-only capture limit and captured the user's desktop; images deleted, method abandoned.
+
+## batch949 (2026-11-08, dialog surface consistency)
+
+- [x] Help and connection-info dialogs registered COLOR_BTNFACE and set no dark DWM frame while connect/error are self-drawn #1E1F24: the user opened Help from a dark session and got a light system window.
+- [x] Both now share the surface: #1E1F24 class brush, ApplyDarkFrame (DWM 20 dark caption + 33 rounded), WM_CTLCOLORSTATIC light glyph (#F5F5F5 at 15.09:1 on the dark surface, was 1.28:1 black).
+- [x] Red: gui_dialogs_share_one_surface_style 4 checks; gui_dialog_class_brush_outlives_the_class 4 checks. Green 528/0. Mutations: restore COLOR_BTNFACE, delete the ApplyDarkFrame call, make the brush an instance member - each red.
+- [x] Defect I introduced and then caught: the first cut made the class brush a dialog member that the destructor deleted. WNDCLASS::hbrBackground is kept by pointer, the class registers once and is never unregistered, so the second invocation erases with a dangling GDI handle. Fixed with a function-local static (process lifetime).
+- [ ] Unverified: the real appearance of the two dialogs. Window-level capture is not available for a modal dialog without crossing the desktop-capture ban, so this stays structural evidence only.
+- [ ] Still open from the goal: tearing on a real Windows RDP host (needs a reachable host) and the concrete "features incomplete" items (needs the user to name them).
+
+## batch950（2026-08-11，记忆编码损坏修复）
+- [x] 四个记忆文件共 669 行含 U+FFFD：中文部分被不可逆破坏，而路径/标识符/数字/英文结论尚存。源头追到提交 f7b8d97（2026-11-27 的 TAB 切换轮次），HEAD 中共 10271 个替换字符。
+- [x] 把损坏行移入 .opencode/encoding-damaged-archive.md（ASCII 载荷原样保留，不猜中文），不伪造记忆。清理前副本在 .opencode/backups/<file>.20261203-083144。
+- [x] 新增守卫 agent_memory_files_stay_valid_utf8：红证 4 checks FAIL；修复后 536 checks 0 fail；变异（向 plan.md 注入一个 U+FFFD）1 check FAIL；恢复后全绿。
+- [x] 守卫首版是假绿：用 range-for 的 &c - text.data()（字节偏移）当索引，循环体从不命中。改成按下标比较字节后变异才变红。
+- [ ] 未验证：本轮没有产品改动，修复的是规则要求我维护的工作记忆。

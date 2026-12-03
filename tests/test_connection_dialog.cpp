@@ -2550,3 +2550,43 @@ RTSC_TEST(gui_dialog_class_brush_outlives_the_class) {
         CHECK(code.find("static HBRUSH") != std::string::npos);
     }
 }
+// The agent memory files are the same class of artifact as the source tree:
+// tooling reads them every round to recover state. PowerShell 5.1's Out-File /
+// Add-Content write in the system ANSI codepage, so a round that appends with
+// them into a UTF-8 file produces a line whose Chinese half becomes U+FFFD on
+// the next read; a later rewrite persists it, and the fact is gone. Enforcing
+// valid UTF-8 plus no replacement characters turns that silent loss into a red
+// test.
+RTSC_TEST(agent_memory_files_stay_valid_utf8) {
+    const char* paths[] = {".opencode/memory.md", ".opencode/plan.md",
+                           ".opencode/process.md", ".opencode/discover.md"};
+    for (const char* path : paths) {
+        const std::string text = ReadSource(path);
+        if (text.empty()) {
+            SkipTest("agent_memory_files_stay_valid_utf8",
+                     "cannot open an agent memory file");
+            return;
+        }
+        size_t replacement = 0;
+        for (size_t at = 0; at + 2 < text.size(); ++at) {
+            // 0xEF 0xBF 0xBD is the UTF-8 encoding of U+FFFD, the replacement
+            // character a lossy decode leaves behind. Comparing bytes at an
+            // index, never a pointer difference: iterating by index is what
+            // makes this loop actually reach every position.
+            if (static_cast<unsigned char>(text[at]) == 0xEF &&
+                static_cast<unsigned char>(text[at + 1]) == 0xBF &&
+                static_cast<unsigned char>(text[at + 2]) == 0xBD) {
+                ++replacement;
+            }
+        }
+        const bool has_replacement = replacement > 0;
+        if (has_replacement) {
+            std::printf("      %s holds %zu U+FFFD replacement characters\n",
+                        path, replacement);
+        }
+        CHECK(!has_replacement);
+        // The file must also end with a newline: an unterminated last line
+        // makes the next append concatenate onto it and merge two facts.
+        CHECK(text.back() == '\n');
+    }
+}
