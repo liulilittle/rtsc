@@ -738,3 +738,14 @@ Checks run against the whole batch, not only this turn:
 - 变异失败记录：`(x || true)` 恒真属等价改写不是变异；`if (cond && false)` 在 /WX 触发 C4127 编译失败。改用不触发警告的形式重做。
 - 绿证：ui 153 tests / 927 checks / 0 fail；C0 全量 0/0；ctest 116/116。
 - 未验证：真机"按栏按钮滑出松手"观感。
+
+## batch973 进度（2026-11-08）
+
+- 缺陷：无 TrackMouseEvent/WM_MOUSELEAVE；指针从顶边离开后 last_mouse_x_/y_ 永久停在条内，Tick 每轮判"停在栏上"刷新活动时间，连接栏永不自动隐藏。
+- 同型：bar_hover_button_ 也永不清除，按钮高亮残留。
+- 修复：Move 每次重新武装 TRACKMOUSEEVENT{TME_LEAVE}；新增 WM_MOUSELEAVE 清 have_mouse_pos_ + bar_hover_button_ 并 InvalidateBar。
+- 红证：window_win32_reports_the_pointer_leaving_the_window，修复前 5 断言 FAIL。
+- 变异 3 组：删 have_mouse_pos_=false（文本断言）；dwFlags=0（TME_LEAVE 断言）；删 InvalidateBar（行为断言 leave_repaint）。
+- 测试不依赖 DPI：从右边缘向左扫描找第一个触发重绘的按钮槽位。
+- 绿证：ui 154 tests / 934 checks / 0 fail；C0 全量 0/0；ctest 116/116。
+- 未验证：真机"顶边移出后 3 秒自动隐藏"观感。

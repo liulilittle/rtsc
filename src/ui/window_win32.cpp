@@ -828,12 +828,42 @@ class Win32Window final : public Window {
                 const bool alt_f4 = vk == VK_F4 && ((lp & (1LL << 29)) != 0);
                 return !alt_f4;
             }
+            case WM_MOUSELEAVE: {
+                // The pointer left the client area, so the position the window
+                // remembers describes nothing (batch973). Leaving through the
+                // top edge put that coordinate inside the strip, and the bar's
+                // Tick treated it as a resting pointer for the rest of the
+                // session: the auto-hide timer never expired and the strip sat
+                // on top of the remote picture. A lit hover slot must go too --
+                // the render loop only repaints the strip when this state
+                // changes, so leaving it set would keep a button highlighted
+                // with no pointer over it.
+                have_mouse_pos_ = false;
+                if (bar_hover_button_ != ConnectionBarButton::kNone) {
+                    bar_hover_button_ = ConnectionBarButton::kNone;
+                    if (bar_.visible()) InvalidateBar();
+                }
+                return true;
+            }
             case WM_MOUSEMOVE: {
                 const int mx = GET_X_LPARAM(lp);
                 const int my = GET_Y_LPARAM(lp);
                 last_mouse_x_ = mx;
                 last_mouse_y_ = my;
                 have_mouse_pos_ = true;
+                // Ask for the leave notification (batch973). Windows sends
+                // WM_MOUSELEAVE only after the window requests it, and the
+                // request is consumed by the first leave, so it is re-armed on
+                // every move. Without it the remembered position outlived the
+                // pointer: leaving through the TOP edge -- the reveal gesture --
+                // left a coordinate inside the strip, and Tick read that as "the
+                // pointer is resting on the bar" forever, refreshing the
+                // auto-hide timer on every poll so the strip never hid.
+                TRACKMOUSEEVENT tracking{};
+                tracking.cbSize = sizeof(tracking);
+                tracking.dwFlags = TME_LEAVE;
+                tracking.hwndTrack = hwnd_;
+                TrackMouseEvent(&tracking);
                 // The fullscreen connection bar reveals at the top edge and
                 // keeps itself up while the pointer is over it. A pointer over
                 // the bar is not forwarded to the remote desktop: it is our

@@ -373,3 +373,15 @@
 - 变异失败记录：首次用 `(release_of_bar_press || true)` 恒真短路，逻辑上等价于原代码而非变异；`if (cond && false)` 会触发 C4127 在 /WX 下编译失败（跑的是旧二进制）。均改用不触发警告的等价改写后重做。
 - 验证：ui 153 tests / 927 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116（28.33s）。
 - 未验证：真机上"按栏按钮后滑出松手"的观感（需 Windows RDP 主机）。
+
+## batch973（2026-11-08）指针离开窗口后连接栏永不自动隐藏 —— 陈旧坐标当活动
+
+- 缺陷：窗口从不调用 `TrackMouseEvent(TME_LEAVE)`，也没有 `WM_MOUSELEAVE` 分支 [BASH: grep 无匹配]；`last_mouse_x_/y_` 只在 MouseMove/Button/Wheel 里更新 [READ: src/ui/window_win32.cpp:848-...]。
+- 后果：指针**从顶边**离开窗口（正是揭示连接栏的那条手势）后，记住的坐标永远停在条内（y<24）；`Tick` 因此每轮都判定"指针停在栏上"并刷新 `last_activity_` [READ: src/ui/connection_bar.cpp:52-62]，自动隐藏永不触发，深色条常驻遮住远端画面顶部 —— 直接对应"画面被挡住/又丑"的抱怨。
+- 同型：`bar_hover_button_` 同样不会被清除，按钮高亮在无指针时残留（batch963 的收窄条件只在"值变化"时重绘，残留状态永远等不到变化）。
+- 修复：MouseMove 每次重新武装 `TRACKMOUSEEVENT{TME_LEAVE}`（请求被一次 leave 消费）；新增 `WM_MOUSELEAVE` 分支清 `have_mouse_pos_` 与 `bar_hover_button_`，高亮存在时 `InvalidateBar()`。
+- 红证：`window_win32_reports_the_pointer_leaving_the_window`；修复前 5 断言 FAIL（无 leave 臂、无 have_mouse_pos_ 清除、无 TrackMouseEvent、无 TME_LEAVE、无重绘）。
+- 变异 3 组，各命中不同断言：删 `have_mouse_pos_ = false`（文本断言）；`dwFlags = 0`（TME_LEAVE 断言）；删 `InvalidateBar()`（**行为**断言 `leave_repaint`，证明它不依赖文本匹配）。
+- 测试不依赖 DPI：按钮位置改为从右边缘向左扫描，命中第一个触发重绘的槽位，而非假设 (310,5)。
+- 验证：ui 154 tests / 934 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
+- 未验证：真机上"指针从顶边移出后连接栏 3 秒自动隐藏"的观感（需 Windows RDP 主机）。

@@ -4847,6 +4847,101 @@ RTSC_TEST(window_win32_bar_press_is_released_even_when_the_pointer_leaves_it) {
 #endif
 }
 
+// batch973: the window never asked Windows to report the pointer LEAVING the
+// client area, and nothing else cleared the remembered position. Exit through
+// the top edge -- exactly where the reveal gesture happens -- and the last
+// coordinates the window saw are inside the strip. Tick then treated that stale
+// position as "the pointer is resting on the bar" for the rest of the session
+// and refreshed the auto-hide timer on every poll, so the strip stayed on screen
+// forever, covering the top of the remote picture. A remembered position is only
+// valid while the pointer is actually inside the window.
+RTSC_TEST(window_win32_reports_the_pointer_leaving_the_window) {
+#if defined(_WIN32)
+    _putenv_s("RTSC_RENDER", "gdi");
+    std::string why;
+    auto w = CreateWindow(320, 240, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_reports_the_pointer_leaving_the_window", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    if (hwnd == nullptr) {
+        w->Close();
+        SkipTest("window_win32_reports_the_pointer_leaving_the_window", "no HWND");
+        return;
+    }
+    w->SetFullscreen(true);
+    // Reveal the bar, then hover a real button so the strip holds a lit hover
+    // state. The buttons are right-aligned and their geometry is DPI-scaled, so
+    // the position is found by sweeping instead of assumed: a move only lights a
+    // slot when it lands on one, and a lit slot is the one thing that makes a
+    // hover state observable from outside.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    CHECK(w->connection_bar_visible());
+    UpdateWindow(hwnd);
+    const int width = static_cast<int>(w->surface().width());
+    int lit_x = -1;
+    for (int x = width - 1; x >= 0 && x > width - 120; --x) {
+        SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(x, 5));
+        RECT probe{};
+        if (GetUpdateRect(hwnd, &probe, FALSE) != 0) {
+            lit_x = x;
+            break;
+        }
+    }
+    if (lit_x < 0) {
+        std::printf("      no bar button lit up anywhere in the right margin\n");
+    }
+    CHECK(lit_x >= 0);
+    if (lit_x < 0) {
+        w->Close();
+        return;
+    }
+    // Leave the lit slot on screen: the repaint below proves the leave was
+    // handled, and a still-lit button with no pointer over it is a visible bug.
+    UpdateWindow(hwnd);
+
+    // The pointer leaves the window through the top edge. Windows only sends
+    // WM_MOUSELEAVE after the window asks for it, so the window must have armed
+    // the tracking request on the moves above.
+    SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
+    RECT pending{};
+    const bool leave_repaint = GetUpdateRect(hwnd, &pending, FALSE) != 0;
+    if (!leave_repaint) {
+        std::printf(
+            "      leaving the window did not repaint the lit bar button, so "
+            "the leave was not handled at all\n");
+    }
+    CHECK(leave_repaint);
+    if (leave_repaint) UpdateWindow(hwnd);
+
+    // The remembered position must be gone with the pointer: a stale in-strip
+    // coordinate is what kept the bar up for the rest of the session.
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        w->Close();
+        SkipTest("window_win32_reports_the_pointer_leaving_the_window",
+                 "cannot read window_win32.cpp");
+        return;
+    }
+    const std::string leave_arm =
+        Win32FunctionBody(src, "case WM_MOUSELEAVE:");
+    if (leave_arm.empty()) {
+        std::printf("      there is no WM_MOUSELEAVE arm at all\n");
+    }
+    CHECK(!leave_arm.empty());
+    CHECK(leave_arm.find("have_mouse_pos_ = false") != std::string::npos);
+    // ... and the window has to ask for the message in the first place.
+    CHECK(src.find("TrackMouseEvent") != std::string::npos);
+    CHECK(src.find("TME_LEAVE") != std::string::npos);
+
+    w->Close();
+#else
+    SkipTest("window_win32_reports_the_pointer_leaving_the_window",
+             "requires _WIN32");
+#endif
+}
+
 // The header promises that hovering the bar counts as activity: "Hovering the
 // bar keeps it up". The auto-hide timer, however, was only refreshed by
 // OnMouseMove, and the pointer resting still on the bar produces no further
