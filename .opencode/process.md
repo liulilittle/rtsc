@@ -632,3 +632,15 @@ Checks run against the whole batch, not only this turn:
 - 编辑事故（已自纠，提交前读回发现）：误删 MarkSurfaceRectDirty 的空尺寸守卫；把换行并进注释行。最终 diff 仅含实际改动。
 - C0 全量 0 error / 0 warning；ctest 116/116。
 - 未验证：真机拖动观感。
+
+## batch965 进度（2026-11-08）
+
+- 实测（临时探针跑完即撤）：1920×40 条带串行 0.83ms / 并行 1.51ms；1520×40 串行 0.66 / 并行 1.29。全屏 1920×1080 串行 21.9 / 并行 4.9（并行仍应保留）。
+- 根因：bands 只按行数夹取，40 行 → 40 线程各做 1 行，线程开销盖过重采样。
+- 修复：kMinRowsPerBand=16，bands=min(bands, rows/16)；不足 16 行走串行。
+- 红证：graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band，ratio 1.67 FAIL。
+- 绿证：ratio 0.81~0.83；graphics 179/7242/0。
+- 变异：kMinRowsPerBand 16→1 → ratio 1.69 变红；恢复后绿。
+- 断言边界：墙钟方向性（同机 auto ≤ 1.6×serial，取两轮各自最小），需 ≥8 核否则跳过；graphics 套件已 RUN_SERIAL。
+- C0 全量 0/0；ctest 116/116。
+- 未验证：真机拖动观感。

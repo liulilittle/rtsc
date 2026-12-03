@@ -287,3 +287,15 @@
 - [x] 顺带修正我自己引入的两处编辑事故：一次误删 `MarkSurfaceRectDirty` 的 `w <= 0 || h <= 0` 守卫、一次把换行并进注释行；两处都在提交前被读回发现并原样恢复，最终 diff 仅含实际改动。
 - [x] C0 0 error / 0 warning（全量 ninja）；ctest 116/116（-j 8）。
 - [ ] 未验证：真机拖动时的肉眼观感（需可达 Windows RDP 主机）；光标精灵框与实际绘制热点在非 1:1 缩放下的对应关系沿用 DrawCursor 的既有规则，未新增测试。
+
+## batch965（2026-11-08，宽扁脏区并行反而更慢 —— 每次拖动工具栏/滚动带的效率倒退）
+
+- [x] 实测（临时探针 `batch965_measure_band_cost`，跑完已撤除）：1920×40 工具栏条带串行 0.83 ms、自动并行 1.51 ms；1520×40 滚动带串行 0.66 ms、自动并行 1.29 ms。全屏 1920×1080 则并行 4.94 ms vs 串行 21.93 ms（并行确实该用于大区域）。
+- [x] 根因：`bands` 先按 hardware_concurrency(32)→16，再只按行数夹取：40 行的脏区允许 40 个线程，每个只做 1 行；线程创建与 join 的开销完全盖过重采样本身。窄而高的区域不受影响，所以既有 `fit_frame_under_16_7ms` 从未暴露它。
+- [x] 修复：新增 `kMinRowsPerBand = 16`，`bands = min(bands, rows/16)`，不足 16 行直接走串行（src/client/graphics.cpp:2654-2673）。
+- [x] 红证：`graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band`，修复前 ratio 1.67（auto 1.686 ms vs serial 0.857 ms），1 check FAIL。
+- [x] 绿证：ratio 0.81–0.83（auto 0.65–0.68 ms vs serial 0.79–0.86 ms）；graphics 179 tests / 7242 checks / 0 fail。
+- [x] 变异：`kMinRowsPerBand` 16 → 1 → 同一断言变红（ratio 1.69）；恢复后绿。
+- [x] 断言的边界说明（W5）：这是墙钟方向性断言（同机内 auto ≤ 1.6×serial，取两轮中各自最小值），不是精确预算；机器需 ≥8 逻辑核，不足则跳过。`graphics` 套件已有 `RUN_SERIAL TRUE`，不会在 -j 8 下被邻居抬高。
+- [x] C0 全量 0 error / 0 warning；ctest 116/116。
+- [ ] 未验证：真机拖动观感（需可达 Windows RDP 主机）。

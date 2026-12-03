@@ -2651,12 +2651,27 @@ void GraphicsPipeline::RenderTo(ui::Surface& dst, const Rect& dirty,
         bands = hw < 4u ? 4u : (hw > 16u ? 16u : hw);
     }
     if (dirty_pixels < kParallelMinPixels) bands = 1;
+    // batch965: a band must own enough rows to pay for its own thread. Clamping
+    // the count to the row count alone let a wide, short repaint (a toolbar
+    // strip, a horizontal scroll band) launch one thread per ROW -- 40 threads
+    // doing 40 rows each measured about 1.7x SLOWER than the serial path
+    // (0.83 ms serial vs 1.51 ms automatic on a 1920x40 strip), because thread
+    // creation dominated the resample. Require a minimum rows-per-band so the
+    // hand-off cost is amortised; below that the serial path wins.
+    constexpr int kMinRowsPerBand = 16;
+    const int band_rows = cy1 - cy0;
+    if (bands > 1) {
+        const unsigned max_bands =
+            static_cast<unsigned>(band_rows / kMinRowsPerBand);
+        if (max_bands <= 1) {
+            bands = 1;
+        } else if (bands > max_bands) {
+            bands = max_bands;
+        }
+    }
     if (bands <= 1) {
         ScaleSurfaceClipped(surface_, dst, vt, cx0, cy0, cx1, cy1);
     } else {
-        if (bands > static_cast<unsigned>(cy1 - cy0)) {
-            bands = static_cast<unsigned>(cy1 - cy0);
-        }
         std::vector<std::thread> workers;
         workers.reserve(bands);
         const int rows = cy1 - cy0;

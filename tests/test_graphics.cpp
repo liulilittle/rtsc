@@ -7544,4 +7544,70 @@ RTSC_TEST(fit_frame_under_16_7ms) {
     std::printf("  skipped: budget requires an optimized build (NDEBUG)\n");
 #endif  // NDEBUG
 }
+// batch965: the band count is clamped to the dirty band's row count, so a wide
+// but short repaint (a toolbar strip, a horizontal scroll band) launched one
+// thread PER ROW -- up to 40 threads doing 40 rows each. Thread creation then
+// dominated the resample and the "parallel" path measured about twice as slow
+// as the serial one (measured: toolbar 1920x40 serial 0.83 ms vs auto 1.51 ms;
+// scroll band 1520x40 serial 0.66 ms vs auto 1.29 ms). Splitting a repaint
+// into parts smaller than one cache-friendly row block only adds hand-off cost.
+//
+// The contract pinned here is directional and generous: with many cores
+// available, a short wide band must not be significantly slower in the
+// automatic banding than single-threaded. It cannot be an exact timing
+// assertion (wall clock), so the bound is 1.6x of the serial median, which the
+// defect exceeded by roughly 1.8x and the fix leaves well under.
+RTSC_TEST(graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band) {
+#if defined(NDEBUG)
+    if (std::thread::hardware_concurrency() < 8) {
+        std::printf("  skipped: needs at least 8 logical cores\n");
+        return;
+    }
+    GraphicsPipeline g(1920, 1080);
+    const std::vector<uint8_t> noise = BandNoise(1920ul * 1080);
+    std::memcpy(g.surface().data(), noise.data(), noise.size());
+    g.set_fit(true);
+    g.clear_dirty();
+    rtsc::ui::Surface dst(1904, 1071);
+    dst.Fill(0, 0, 0, 255);
+
+    // 1920x40 is the toolbar-shaped repaint: 40 rows, ~77k pixels, far above
+    // the 128x128 parallel threshold, so the automatic path does not fall back
+    // to serial for size reasons.
+    const Rect band{0, 0, 1920, 40};
+    const auto median_ms = [&](unsigned bands) {
+        GraphicsPipeline::set_render_band_count_for_test(bands);
+        for (int i = 0; i < 8; ++i) g.RenderTo(dst, band);  // warm-up
+        std::vector<double> ms;
+        for (int i = 0; i < 31; ++i) {
+            const auto t0 = std::chrono::steady_clock::now();
+            g.RenderTo(dst, band);
+            const auto t1 = std::chrono::steady_clock::now();
+            ms.push_back(
+                std::chrono::duration<double, std::milli>(t1 - t0).count());
+        }
+        std::sort(ms.begin(), ms.end());
+        return ms[ms.size() / 2];
+    };
+    // Interleave the two modes so a slow moment on the machine hits both.
+    const double serial = median_ms(1);
+    const double automatic = median_ms(0);
+    const double serial2 = median_ms(1);
+    const double automatic2 = median_ms(0);
+    GraphicsPipeline::set_render_band_count_for_test(0);
+    const double s = std::min<double>(serial, serial2);
+    const double a = std::min<double>(automatic, automatic2);
+    std::printf("      wide short band: serial %.3f/%.3f ms, auto %.3f/%.3f ms"
+                " (ratio %.2f)\n",
+                serial, serial2, automatic, automatic2, s > 0 ? a / s : 0.0);
+    CHECK(s > 0.0);
+    if (s > 0.0) {
+        CHECK(a <= s * 1.6);
+    }
+#else
+    SkipTest("graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band",
+             "requires NDEBUG");
+#endif  // NDEBUG
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_graphics_tests"); }
