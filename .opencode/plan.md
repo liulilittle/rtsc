@@ -222,3 +222,16 @@
 - [x] 变异：把 DrawCursor 的 clip 换成整个视口 → 三种几何各 104 像素画在上报矩形之外，首个 (640,512)。恢复后 8046 checks 全绿。
 - [x] C0 0/0；ctest 116/116。
 - [ ] 未验证：真机撕裂（需可达 Windows RDP 主机）。
+
+## batch959（2026-11-08，缩小视图的脏区映射漏像素 = 拖动残影）
+
+- [x] 根因：RenderTo 把源脏矩形映射到目标时，四条边界一律用 FirstDestShowingSource（放大轴的中心采样逆规则）。但采样规则按轴按方向变化：缩小轴用覆盖平均（resample.cpp BuildAxis，目标 d 覆盖 [d*S/D, ((d+1)*S-1)/D]），放大轴用双线性双抽头（make_tap）。缩小时 1px 宽的脏列落在两个中心采样之间，算出 cx0==cx1 直接 return，既不写 present_out 也不上传该列 —— 屏幕保留上一帧。放大时目标 4 会以 24/32 权重读取源像素 2，旧映射也漏掉它。
+- [x] 另一处：提前返回时不写 present_out，调用方拿着“源坐标”的矩形去 PresentRect，等于向未绘制的区域呈现。
+- [x] 修复：新增 detail::DestShowingSourceRange(v, S, D, AxisRule, &first,&last)，按 kIdentity/kCoverage/kNearest/kBilinear 四种规则逐轴求包含该源像素的目标区间；RenderTo 用 ChooseResample + 逐轴是否缩小选规则，并用区间两端求脏矩形的四边；空结果显式写 present_out = 空。
+- [x] 红证：view_downscaled_dirty_rect_covers_every_destination_pixel_it_changes，7 个几何 × 脏矩形，判据是“改变前后整帧差分的每个目标像素都必须在呈现矩形内且等于新值”。修复前 0.5x 漏 50 像素、非整数 80→32 漏 64、1.5x 放大漏 300。
+- [x] 变异 3 组：起始边换回 kNearest（50/32/150 漏报）、结束边换回 kNearest（32/150 漏报）、覆盖率上界 v 改 v+1 写成 v（单测 100→50 时 last 全体偏一）。三组全红，恢复后绿。
+- [x] 修正旧断言 GraphicsPipeline 2x 的 present.right/bottom 4 → 5：双线性下目标 4 确有 24/32 权重来自源像素 2；补 (4,4) 已重绘 / (5,5) 仍是哨兵两个像素探针作为数字的依据，避免只改常量。
+- [x] 新单测 graphics_detail_dest_range_matches_each_sampling_rule：对每种规则逐点暴力校验“区间内每个目标都覆盖 v、区间外都不覆盖”，并断言 80→32 确实存在被两个目标共享的源像素（这正是被漏掉的那类）。
+- [x] 顺带定位此前两次“未复现的 ctest 失败”真身：fit_frame_under_16_7ms 是墙钟预算断言，ctest -j 8 并发时中位数 18–25ms、单独跑 3.2–6.5ms。已给 graphics 加 set_tests_properties(RUN_SERIAL TRUE)，之后 3 次 -j 8 全绿。此前把它记成“未复现”，现在有了机制性解释。
+- [x] C0 0 error / 0 warning；ctest 116/116（-j 8 连续 3 次）；graphics 177 tests/7233 checks；view 85 tests/8067 checks。
+- [ ] 未验证：真实 RDP 主机上拖动窗口的肉眼观感（需可达 Windows RDP 凭据）。

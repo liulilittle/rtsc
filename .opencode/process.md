@@ -573,3 +573,14 @@ Checks run against the whole batch, not only this turn:
 - 变异：把 DrawCursor 的 clip 换成整个视口 → 三种几何各 104 像素画在上报矩形之外，首个 (640,512)。恢复后 8046 checks 全绿。
 - C0 0/0；ctest 116/116。
 - 未验证：真机撕裂（需可达 Windows RDP 主机）。
+
+## batch959 进度（2026-11-08）
+
+- 现象：连接远程桌面后拖动其内部窗口，画面扭曲/残影。根因是脏区映射（源→目标）用错采样逆规则。
+- 红证：view_downscaled_dirty_rect_covers_every_destination_pixel_it_changes（7 几何，判据为整帧差分逐像素）。
+- 修复：detail::DestShowingSourceRange 四种规则（kIdentity/kCoverage/kNearest/kBilinear）逐轴求逆区间；RenderTo 按 ChooseResample + 逐轴方向选规则；空结果显式写 present_out。
+- 变异：3 组（起始边/结束边/覆盖率上界），全红；恢复后绿。
+- 旧断言修正：2x 放大的 present 右边/下边 4→5，并用两个哨兵像素探针作为依据。
+- 顺带：graphics 套件加 RUN_SERIAL，消除 fit_frame_under_16_7ms 在 -j 8 下的假失败（此前两次记为“未复现”）。
+- 证据：C0 0/0；ctest 116/116 ×3；graphics 177/7233；view 85/8067。
+- 未验证：真机拖动观感（需可达 RDP 主机）。

@@ -3164,5 +3164,125 @@ RTSC_TEST(view_single_window_render_paints_only_inside_the_reported_rect) {
     }
 }
 
+// Downscaled views average a BOX of source pixels into each destination pixel
+// (resample.cpp BuildAxis: taps [d*S/D, ((d+1)*S-1)/D]). A change in one source
+// pixel therefore alters every destination pixel whose box covers it. The dirty
+// rectangle mapped through the growing-axis inverse instead -- the centre-phase
+// rule -- so a narrow changed column could land between two centre-phase
+// samples, collapse to cx0 == cx1, and be dropped entirely: the repaint reported
+// nothing and the previous frame stayed on screen. Dragging a window inside a
+// fit/downscaled remote desktop is exactly that pattern, and the visible result
+// is the stale smear the report describes.
+//
+// The assertion is the frame-equality contract, not a formula: every destination
+// pixel whose value the change actually alters must be inside the reported
+// rectangle and must hold the new value.
+RTSC_TEST(view_downscaled_dirty_rect_covers_every_destination_pixel_it_changes) {
+    struct Case {
+        int sw, sh, dw, dh;
+        double zoom;
+        bool fit;
+        int x, y, w, h;  // dirty source rectangle
+    };
+    // A 0.5x fit shrink, a non-integer fit shrink, and a non-integer zoom-out.
+    // The two enlargement cases keep the same check honest on the other axis
+    // rule (bilinear): the mapping must cover what that kernel actually samples,
+    // not just what the downscale box covers.
+    static const Case cases[] = {
+        {100, 100, 50, 50, 1.0, true, 3, 0, 1, 100},   // 1-px column, 0.5x
+        {100, 100, 50, 50, 1.0, true, 2, 0, 2, 100},   // 2-px column, 0.5x
+        {37, 23, 11, 7, 1.0, true, 5, 0, 1, 23},       // 1-px column, non-int fit
+        {100, 100, 50, 50, 1.0, true, 0, 3, 100, 1},   // 1-px row, 0.5x
+        {80, 80, 32, 32, 1.0, true, 17, 0, 1, 80},     // 1-px column, non-int fit
+        {100, 100, 150, 150, 1.5, false, 3, 0, 1, 100},  // 1-px column, 1.5x
+        {37, 23, 51, 31, 1.0, false, 5, 0, 1, 23},     // small non-int enlarge
+    };
+    for (const Case& c : cases) {
+        GraphicsPipeline g(static_cast<uint16_t>(c.sw),
+                           static_cast<uint16_t>(c.sh));
+        for (int y = 0; y < c.sh; ++y) {
+            for (int x = 0; x < c.sw; ++x) {
+                g.surface().SetPixel(x, y, static_cast<uint8_t>(x * 7 + y * 3),
+                                     static_cast<uint8_t>(y * 11 + x * 5),
+                                     static_cast<uint8_t>(x * y + 17), 255);
+            }
+        }
+        g.set_zoom(c.zoom);
+        g.set_fit(c.fit);
+
+        // The frame before the change and the frame after it, both full renders.
+        Surface before(static_cast<uint16_t>(c.dw),
+                       static_cast<uint16_t>(c.dh));
+        before.Fill(0, 0, 0, 0);
+        g.RenderTo(before, Rect{0, 0, c.sw, c.sh});
+
+        // Make the dirty rectangle's source pixels unmistakably different.
+        for (int y = c.y; y < c.y + c.h; ++y) {
+            for (int x = c.x; x < c.x + c.w; ++x) {
+                g.surface().SetPixel(x, y, 255, 0, 255, 255);
+            }
+        }
+        Surface after(static_cast<uint16_t>(c.dw),
+                      static_cast<uint16_t>(c.dh));
+        after.Fill(0, 0, 0, 0);
+        g.RenderTo(after, Rect{0, 0, c.sw, c.sh});
+
+        // The destination pixels this change actually alters.
+        std::vector<std::pair<int, int>> changed;
+        for (int y = 0; y < c.dh; ++y) {
+            for (int x = 0; x < c.dw; ++x) {
+                const size_t off = (static_cast<size_t>(y) * c.dw + x) * 4;
+                if (std::memcmp(before.data() + off, after.data() + off, 4) !=
+                    0) {
+                    changed.emplace_back(x, y);
+                }
+            }
+        }
+        CHECK(!changed.empty());
+        if (changed.empty()) continue;
+
+        // Repaint ONLY the dirty rectangle, on top of a sentinel frame.
+        Surface part(static_cast<uint16_t>(c.dw),
+                     static_cast<uint16_t>(c.dh));
+        part.Fill(0xAB, 0xCD, 0xEF, 0xFF);
+        Rect presented;
+        g.RenderTo(part, Rect{c.x, c.y, c.x + c.w, c.y + c.h}, &presented);
+
+        int missed = 0;
+        int first_x = -1;
+        int first_y = -1;
+        int wrong = 0;
+        for (const auto& p : changed) {
+            const int x = p.first;
+            const int y = p.second;
+            const bool inside = x >= presented.left && x < presented.right &&
+                                y >= presented.top && y < presented.bottom;
+            if (!inside) {
+                if (first_x < 0) {
+                    first_x = x;
+                    first_y = y;
+                }
+                ++missed;
+                continue;
+            }
+            const size_t off = (static_cast<size_t>(y) * c.dw + x) * 4;
+            if (std::memcmp(after.data() + off, part.data() + off, 4) != 0) {
+                ++wrong;
+            }
+        }
+        if (missed != 0 || wrong != 0) {
+            std::printf(
+                "      %dx%d -> %dx%d dirty{%d,%d %dx%d}: %d changed pixels"
+                " NOT reported (first (%d,%d)), %d reported but stale;"
+                " reported{%d,%d %dx%d}\n",
+                c.sw, c.sh, c.dw, c.dh, c.x, c.y, c.w, c.h, missed, first_x,
+                first_y, wrong, presented.left, presented.top,
+                presented.width(), presented.height());
+        }
+        CHECK_EQ(missed, 0);
+        CHECK_EQ(wrong, 0);
+    }
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 

@@ -2385,6 +2385,43 @@ void GraphicsPipeline::RenderTo(ui::Surface& dst) const {
 // instead is off by one on non-integer scales, which leaves the last row or
 // column of a changed block unpainted on screen.
 namespace detail {
+
+// The source pixel the centre-phase rules read at destination index `d`.
+// kNearest mirrors resample.cpp NearestIndex; kBilinear mirrors the tap index
+// ResampleBilinear builds (make_tap), including its clamping.
+int CentrePhaseSource(int d, int src_len, int dst_len, bool bilinear) {
+    if (src_len <= 0 || dst_len <= 0 || d < 0) return 0;
+    long long q;
+    if (bilinear) {
+        const long long n = (2LL * d + 1) * src_len - dst_len;
+        const long long den = 2LL * dst_len;
+        q = n / den;
+        if (n - q * den < 0) --q;
+    } else {
+        q = ((2LL * d + 1) * src_len - 1) / (2LL * dst_len);
+    }
+    if (q < 0) q = 0;
+    if (q > src_len - 1) q = src_len - 1;
+    return static_cast<int>(q);
+}
+
+// First destination index whose source index is >= `v`, and the last whose
+// source index is <= `v`. The source index is monotone in `d`, so both are
+// binary searches; `src_len`/`dst_len` are positive.
+int LowerBoundSource(int v, int src_len, int dst_len, bool bilinear) {
+    int lo = 0;
+    int hi = dst_len;  // exclusive
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (CentrePhaseSource(mid, src_len, dst_len, bilinear) < v) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
 int FirstDestShowingSource(int v, int src_len, int dst_len) {
     if (v <= 0) return 0;
     if (v >= src_len) return dst_len;
@@ -2393,6 +2430,74 @@ int FirstDestShowingSource(int v, int src_len, int dst_len) {
     const long long d = c / 2;                        // ceil((c - 1) / 2)
     if (d > dst_len) return dst_len;
     return static_cast<int>(d);
+}
+
+void DestShowingSourceRange(int v, int src_len, int dst_len, AxisRule rule,
+                            int* first, int* last) {
+    if (first == nullptr || last == nullptr) return;
+    if (src_len <= 0 || dst_len <= 0) {
+        *first = 0;
+        *last = -1;
+        return;
+    }
+    if (v < 0) {
+        *first = 0;
+        *last = -1;
+        return;
+    }
+    if (v >= src_len) {
+        *first = dst_len;
+        *last = dst_len - 1;
+        return;
+    }
+
+    switch (rule) {
+        case AxisRule::kIdentity:
+            *first = v;
+            *last = v;
+            return;
+        case AxisRule::kCoverage: {
+            // resample.cpp BuildAxis, shrinking axis: destination d averages
+            // the source box [floor(d*S/D), floor(((d+1)*S-1)/D)]. Pixel v is
+            // covered by d when that box contains it:
+            //   d >= ceil((v*D + 1)/S) - 1     (box end reaches v)
+            //   d <= ceil((v+1)*D/S) - 1       (box start does not pass v)
+            // Two adjacent destinations can share it on a non-integer scale.
+            const long long lo_num = static_cast<long long>(v) * dst_len + 1;
+            const long long lo_den = src_len;
+            int f = static_cast<int>((lo_num + lo_den - 1) / lo_den) - 1;
+            const long long hi_num =
+                static_cast<long long>(v + 1) * dst_len;
+            int l = static_cast<int>((hi_num + lo_den - 1) / lo_den) - 1;
+            if (f < 0) f = 0;
+            if (l < 0) l = -1;
+            if (f > dst_len) f = dst_len;
+            if (l >= dst_len) l = dst_len - 1;
+            *first = f;
+            *last = l;
+            return;
+        }
+        case AxisRule::kNearest: {
+            // Exactly the destinations that sample v: from the first one that
+            // reaches v to the one before the first that passes it.
+            const int f = LowerBoundSource(v, src_len, dst_len, false);
+            const int after = LowerBoundSource(v + 1, src_len, dst_len, false);
+            *first = f;
+            *last = after - 1;
+            return;
+        }
+        case AxisRule::kBilinear: {
+            // The kernel reads v as its lower tap (i0 == v) and as the upper
+            // tap of the destination whose i0 == v-1. Including every such
+            // destination is conservative in the right direction: repainting
+            // one pixel too many is invisible, missing one is the smear.
+            const int f = LowerBoundSource(v - 1, src_len, dst_len, true);
+            const int after = LowerBoundSource(v + 1, src_len, dst_len, true);
+            *first = f;
+            *last = after - 1;
+            return;
+        }
+    }
 }
 }  // namespace detail
 
@@ -2411,15 +2516,60 @@ void GraphicsPipeline::RenderTo(ui::Surface& dst, const Rect& dirty,
     // view started scaling by default -- and then it repainted a destination
     // rectangle taken from source coordinates, leaving the changed area stale
     // and painting an unrelated block: torn, misplaced fragments.
-    const int cx0 = vt.x + detail::FirstDestShowingSource(dirty.left, surface_.width(),
-                                                  vt.width);
-    const int cy0 = vt.y + detail::FirstDestShowingSource(dirty.top, surface_.height(),
-                                                  vt.height);
-    const int cx1 = vt.x + detail::FirstDestShowingSource(dirty.right, surface_.width(),
-                                                   vt.width);
-    const int cy1 = vt.y + detail::FirstDestShowingSource(dirty.bottom, surface_.height(),
-                                                    vt.height);
-    if (cx0 >= cx1 || cy0 >= cy1) return;  // nothing to repaint
+    //
+    // The mapping must follow the sampler the transform actually uses on each
+    // axis (detail::DestShowingSourceRange): an area-average shrink covers a
+    // BOX of source pixels per destination pixel, so one changed source column
+    // can reach two destination columns; a bilinear enlargement reads a pair.
+    // The old code used the growing-axis centre-phase rule for both, which
+    // mapped a one-pixel change to an empty interval (cx0 == cx1 -> early
+    // return -> the change was never uploaded: the drag smear).
+    const Resample kResample = ChooseResample(vt, surface_.width(),
+                                             surface_.height());
+    const bool shrinking_x = vt.width < surface_.width();
+    const bool shrinking_y = vt.height < surface_.height();
+    // kArea is chosen whenever either axis shrinks, and it averages on BOTH
+    // axes: a non-shrinking axis then uses its single-tap index, an enlarging
+    // one is handled by the same average path (BuildAxis grows with one tap).
+    const detail::AxisRule rule_x =
+        kResample == Resample::kExact
+            ? detail::AxisRule::kIdentity
+            : (kResample == Resample::kArea && shrinking_x)
+                  ? detail::AxisRule::kCoverage
+                  : (kResample == Resample::kBilinear
+                         ? detail::AxisRule::kBilinear
+                         : detail::AxisRule::kNearest);
+    const detail::AxisRule rule_y =
+        kResample == Resample::kExact
+            ? detail::AxisRule::kIdentity
+            : (kResample == Resample::kArea && shrinking_y)
+                  ? detail::AxisRule::kCoverage
+                  : (kResample == Resample::kBilinear
+                         ? detail::AxisRule::kBilinear
+                         : detail::AxisRule::kNearest);
+    int dx0 = 0, dx1 = -1, dy0 = 0, dy1 = -1;
+    detail::DestShowingSourceRange(dirty.left, surface_.width(), vt.width,
+                                   rule_x, &dx0, &dx1);
+    detail::DestShowingSourceRange(dirty.top, surface_.height(), vt.height,
+                                   rule_y, &dy0, &dy1);
+    int ex0 = 0, ex1 = -1, ey0 = 0, ey1 = -1;
+    detail::DestShowingSourceRange(std::max(dirty.right - 1, dirty.left),
+                                   surface_.width(), vt.width, rule_x, &ex0,
+                                   &ex1);
+    detail::DestShowingSourceRange(std::max(dirty.bottom - 1, dirty.top),
+                                   surface_.height(), vt.height, rule_y, &ey0,
+                                   &ey1);
+    const int cx0 = vt.x + dx0;
+    const int cy0 = vt.y + dy0;
+    const int cx1 = vt.x + ex1 + 1;
+    const int cy1 = vt.y + ey1 + 1;
+    if (cx0 >= cx1 || cy0 >= cy1) {
+        // Nothing landed on screen. The caller must still be told so: leaving
+        // `present_out` untouched made it present the SOURCE rectangle it had
+        // passed in, i.e. a destination rectangle nothing had painted.
+        if (present_out != nullptr) *present_out = Rect{};
+        return;
+    }
 
     // Image destination rectangle inside the viewport. Bars are the viewport
     // minus this rectangle.

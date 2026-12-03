@@ -1218,14 +1218,26 @@ RTSC_TEST(graphics_render_to_reports_the_destination_rect_actually_painted) {
     rtsc::ui::Surface dst(16, 16);
     dst.Fill(0xFF, 0, 0xFF, 0xFF);  // magenta sentinel
 
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
     Rect present(999, 999, -1, -1);
     g.RenderTo(dst, dirty, &present);
 
-    // A source [0,2) update at 2x lands on destination [0,4), not [0,2).
+    // The update's pixels genuinely first reach destination (4,4): the bilinear
+    // kernel at destination 4 reads source 2 with weight 24/32 (make_tap: n =
+    // (2*4+1)*8-16 = 56, q = 1, rem = 24), and source 2 IS inside the dirty
+    // rectangle [0,2). Destination 5 reads source 2 and 3 only, neither of which
+    // the update touched. So the painted extent is [0,5), and the old [0,4)
+    // expectation under-reported one column and one row -- exactly the stale
+    // seam this test exists to prevent. The two sentinel probes below are what
+    // justify the number, not the number by itself.
+    CHECK(dst.GetPixel(4, 4, r, gg, b, a));
+    CHECK(!(r == 0xFF && gg == 0 && b == 0xFF));  // (4,4) was repainted
+    CHECK(dst.GetPixel(5, 5, r, gg, b, a));
+    CHECK(r == 0xFF && gg == 0 && b == 0xFF);  // (5,5) was NOT
     CHECK_EQ(present.left, 0);
     CHECK_EQ(present.top, 0);
-    CHECK_EQ(present.right, 4);
-    CHECK_EQ(present.bottom, 4);
+    CHECK_EQ(present.right, 5);
+    CHECK_EQ(present.bottom, 5);
 }
 
 RTSC_TEST(graphics_dirty_render_covers_every_source_pixel_at_a_fractional_scale) {
@@ -5395,6 +5407,102 @@ RTSC_TEST(graphics_detail_first_dest_showing_source_edges) {
     CHECK_EQ(FirstDestShowingSource(99, 100, 33), 33);
     // Degenerate inputs stay in range.
     CHECK(FirstDestShowingSource(5, 0, 0) == 0);
+}
+
+// DestShowingSourceRange must invert the sampler that actually runs, and the
+// two axes are not the same rule: a shrinking axis averages a BOX (so one
+// source pixel can be covered by two destinations), a growing axis reads one
+// nearest sample or a bilinear pair. The old code inverted only the growing
+// rule, which mapped a 1-pixel change to an empty interval under a downscale
+// and silently dropped it (the drag smear). Each expectation below is the
+// brute-force answer for the rule named, not a re-derivation of the formula.
+RTSC_TEST(graphics_detail_dest_range_matches_each_sampling_rule) {
+    using rtsc::client::detail::AxisRule;
+    using rtsc::client::detail::DestShowingSourceRange;
+    int first = 0, last = 0;
+
+    // Identity: the pixel is itself.
+    for (int v = 0; v < 20; ++v) {
+        DestShowingSourceRange(v, 20, 20, AxisRule::kIdentity, &first, &last);
+        CHECK_EQ(first, v);
+        CHECK_EQ(last, v);
+    }
+
+    // Coverage, integer 2x reduction (100 -> 50): destination d covers source
+    // {2d, 2d+1} exactly, so each source pixel belongs to ONE destination.
+    for (int v = 0; v < 100; ++v) {
+        DestShowingSourceRange(v, 100, 50, AxisRule::kCoverage, &first, &last);
+        CHECK_EQ(first, v / 2);
+        CHECK_EQ(last, v / 2);
+    }
+
+    // Coverage, non-integer reduction (80 -> 32): destination d covers
+    // [floor(d*80/32), floor(((d+1)*80-1)/32)]. Overlap across a box boundary
+    // makes some source pixels reach TWO destinations.
+    int two_destination_pixels = 0;
+    for (int v = 0; v < 80; ++v) {
+        DestShowingSourceRange(v, 80, 32, AxisRule::kCoverage, &first, &last);
+        CHECK(first >= 0 && first <= last && last < 32);
+        if (last > first) ++two_destination_pixels;
+        // Every destination in the reported interval must really cover v.
+        for (int d = first; d <= last; ++d) {
+            const int s0 = static_cast<int>((static_cast<long long>(d) * 80) / 32);
+            const int s1 = static_cast<int>(
+                ((static_cast<long long>(d + 1) * 80) - 1) / 32);
+            CHECK(v >= s0 && v <= s1);
+        }
+        // And no destination outside it may cover v.
+        if (first > 0) {
+            const int s0 = static_cast<int>(
+                (static_cast<long long>(first - 1) * 80) / 32);
+            const int s1 = static_cast<int>(
+                ((static_cast<long long>(first) * 80) - 1) / 32);
+            CHECK(!(v >= s0 && v <= s1));
+        }
+        if (last + 1 < 32) {
+            const int s0 = static_cast<int>(
+                (static_cast<long long>(last + 1) * 80) / 32);
+            const int s1 = static_cast<int>(
+                ((static_cast<long long>(last + 2) * 80) - 1) / 32);
+            CHECK(!(v >= s0 && v <= s1));
+        }
+    }
+    CHECK(two_destination_pixels > 0);  // the overlap case this fixes
+
+    // Nearest, non-integer enlargement (37 -> 51): each destination samples
+    // exactly one source pixel, so the interval is never wider than the run of
+    // destinations that picked v.
+    for (int v = 0; v < 37; ++v) {
+        DestShowingSourceRange(v, 37, 51, AxisRule::kNearest, &first, &last);
+        CHECK(first >= 0 && first <= last && last < 51);
+        for (int d = first; d <= last; ++d) {
+            const int s = static_cast<int>(
+                ((2LL * d + 1) * 37 - 1) / (2LL * 51));
+            CHECK_EQ(s, v);
+        }
+    }
+
+    // Bilinear, 2x enlargement (8 -> 16): destination 4 reads source 1 as its
+    // lower tap and source 2 with weight 24/32 (make_tap: n = 56, q = 1,
+    // rem = 24), so source 2 reaches destination 4 even though NearestIndex(4)
+    // is 1. This one destination is the off-by-one the old mapping shipped.
+    DestShowingSourceRange(2, 8, 16, AxisRule::kBilinear, &first, &last);
+    CHECK(first <= 4);
+    CHECK(last >= 4);
+    for (int v = 0; v < 8; ++v) {
+        DestShowingSourceRange(v, 8, 16, AxisRule::kBilinear, &first, &last);
+        CHECK(first >= 0 && first <= last && last < 16);
+    }
+
+    // Out-of-source values produce an empty interval, never a bogus one.
+    for (const AxisRule rule :
+         {AxisRule::kIdentity, AxisRule::kCoverage, AxisRule::kNearest,
+          AxisRule::kBilinear}) {
+        DestShowingSourceRange(-1, 8, 16, rule, &first, &last);
+        CHECK(last < first);
+        DestShowingSourceRange(8, 8, 16, rule, &first, &last);
+        CHECK(last < first);
+    }
 }
 
 RTSC_TEST(graphics_mapping_rejects_an_origin_outside_the_output_buffer) {

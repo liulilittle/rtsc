@@ -1244,6 +1244,13 @@ add_test(NAME ui_debug COMMAND rtsc_ui_debug_tests)
 add_test(NAME gui_debug COMMAND rtsc_gui_debug_tests)
 add_test(NAME mstsc_args COMMAND rtsc_mstsc_args_tests)
 add_test(NAME graphics COMMAND rtsc_graphics_tests)
+# The suite carries wall-clock budget assertions (fit_frame_under_16_7ms: a
+# median under 16.7 ms for a 1440p fit frame). Those measure the whole machine,
+# not just this process, so running them beside seven other test executables
+# made the median read 18-25 ms on hardware that measures 3-7 ms alone: a false
+# failure that says nothing about the renderer. Serialise this test so the
+# budget stays a real gate instead of a scheduler artifact.
+set_tests_properties(graphics PROPERTIES RUN_SERIAL TRUE)
 add_test(NAME rdpgfx_pipeline COMMAND rtsc_rdpgfx_pipeline_tests)
 add_test(NAME view COMMAND rtsc_view_tests)
 add_test(NAME session_info COMMAND rtsc_session_info_tests)
