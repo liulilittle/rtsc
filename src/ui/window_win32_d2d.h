@@ -132,8 +132,10 @@ class D2dPresenter final {
     uint16_t bitmap_width_ = 0;   // surface bitmap size
     uint16_t bitmap_height_ = 0;
     bool has_frame_ = false;      // bitmap holds a complete frame
-    // Set by Initialize/Resize/Compose: the next Present uploads the whole
-    // surface, because the bitmap may not match it yet.
+    // Set by CreateDeviceResources, Resize and Upload's mismatch path: the next
+    // Present must upload the whole surface because the bitmap does not describe
+    // it. Cleared once a full upload succeeds. Compose() does NOT touch this: it
+    // replaces the overlay strip only, and the surface bitmap keeps its frame.
     bool needs_full_upload_ = false;
 
     ID2D1Factory* factory_ = nullptr;

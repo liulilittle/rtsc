@@ -90,6 +90,38 @@ struct ScopedEnv {
 // "d2d" is the only value that selects the Direct2D presenter. Everything
 // else -- including null, empty and near-misses -- must stay on GDI, because a
 // typo must never leave the session with a presenter that cannot start.
+// A resize that cannot rebuild its persistent bitmap must not leave the
+// presenter claiming to work. The failure path releases the old bitmap first,
+// so after `CreateBitmap` fails the object has a live target and no bitmap.
+// Publishing false while keeping target_ non-null made ready() disagree with
+// Upload() -- the window then dropped nothing and every later Present failed
+// silently, on a frame the user sees as a frozen or torn picture. The failure
+// branch must drop the device resources so ready() is false.
+RTSC_TEST(win32_d2d_resize_failure_drops_the_device_resources) {
+    const std::string src = ReadSource("src/ui/window_win32_d2d.cpp");
+    CHECK(!src.empty());
+    if (src.empty()) return;
+
+    const std::string resize = FunctionBody(src, "bool D2dPresenter::Resize(",
+                                            "bool D2dPresenter::Upload(");
+    CHECK(!resize.empty());
+    if (resize.empty()) return;
+
+    // The failure branch of the persistent bitmap creation.
+    const size_t failed = resize.find("if (FAILED(target_->CreateBitmap(");
+    CHECK(failed != std::string::npos);
+    if (failed == std::string::npos) return;
+    const size_t branch_end = resize.find("return false;", failed);
+    CHECK(branch_end != std::string::npos);
+    if (branch_end == std::string::npos) return;
+    const std::string branch = resize.substr(failed, branch_end - failed);
+    // The bitmap is released BEFORE this branch, so dropping only the return
+    // value leaves a target with no bitmap. The branch must release the device
+    // resources; without that, ready() (target_ != nullptr) contradicts the
+    // missing bitmap.
+    CHECK(Contains(branch, "ReleaseDeviceResources()"));
+}
+
 RTSC_TEST(d2d_renderer_selection_accepts_only_d2d) {
     using win32::ParseRenderer;
     using win32::Renderer;

@@ -197,6 +197,15 @@ bool D2dPresenter::Resize(uint16_t width, uint16_t height) {
     if (FAILED(target_->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0,
                                      BitmapProperties(kSurfaceFormat),
                                      &bitmap))) {
+        // The old bitmap is already released, so the presenter can no longer
+        // upload anything. Reporting false is not enough on its own: the caller
+        // checks only the return value, and a target that is still non-null
+        // makes ready() claim the presenter works while it has no bitmap. Drop
+        // the device resources so ready() and Upload() agree with reality; the
+        // caller's next Present returns false and the frame falls back to GDI.
+        ReleaseDeviceResources();
+        width_ = 0;
+        height_ = 0;
         return false;
     }
     bitmap_ = bitmap;

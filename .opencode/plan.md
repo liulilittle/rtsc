@@ -254,3 +254,13 @@
 - [x] 教训：断言内存"未初始化"语义时，必须先把被测缓冲区写成产品不会产生的值，再要求产品覆盖它；禁止依赖分配器行为。已写入 discover/memory。
 - [x] 证据：ui 146 tests / 867 checks / 0 fail；C0 0 error / 0 warning；无残留变异（检索 MUTATION-PROBE / else if (false) 为空）。
 - [ ] 仍开放：真机拖动观感；"功能不完善"具体项（需用户指名）。
+
+## batch962（2026-11-08，D2D presenter 的 resize 失败状态不一致）
+
+- [x] 缺陷：D2dPresenter::Resize 在 CreateBitmap 失败时先释放旧 bitmap_，再 return false，但不清 target_、不复位 width_/height_。此时 ready()（target_ != nullptr）谎报可用，而 Upload() 因 bitmap_ 为空恒失败；调用方 window_win32.cpp:327 只检查返回值却未使用，presenter 卡在"有目标无位图"的不一致态，后续每帧静默失败 —— 屏幕上表现为画面卡住或撕裂。
+- [x] 修复：失败分支调用 ReleaseDeviceResources()（清 target_/bitmap_/has_frame_/needs_full_upload_）并把 width_/height_ 归零，使 ready() 与 Upload() 一致；调用方下一帧 Present 返回 false 即回退 GDI。
+- [x] 红证/绿证：新增 win32_d2d_resize_failure_drops_the_device_resources（源码契约：失败分支必须含 ReleaseDeviceResources）。变异（删掉该调用）→ FAIL at test_d2d_render_path.cpp:122；恢复后 10 tests/93 checks 全绿。
+- [x] 顺带修真 C11 矛盾：window_win32_d2d.h 的 needs_full_upload_ 注释称"由 Initialize/Resize/Compose 设置"，实际只有 CreateDeviceResources/Resize/Upload 写入，Compose 从不写（语义上也不该写：它只换覆盖层）。改为列出真实写入点并说明 Compose 不参与。
+- [x] 证伪（本轮未改代码）：① TILE_UPGRADE 三分量共用同一组 BitPos，合法性检查相同，"部分更新残留"不可达；② render_band_count_for_test_ 是 static 但生产恒 0，无并发写风险；③ 分带并行与单线程等价性已有 banded_scaling_is_bit_identical_to_single_thread 覆盖。
+- [x] C0 0 error / 0 warning；ctest 116/116（-j 8）；d2d 10 tests/93 checks。
+- [ ] 未验证：真机撕裂与拖动观感（需可达 Windows RDP 主机）。

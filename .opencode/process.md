@@ -601,3 +601,12 @@ Checks run against the whole batch, not only this turn:
 - 结论：本机 CreateDIBSection 返回零页，"新区域应为全零"与"未初始化"不可区分 → 假绿。
 - 处置：测试**已撤除**，不作为守护；教训写入 discover 与 memory。产品代码未改动（无证据表明存在真实缺陷）。
 - 证据：ui 146/867/0；C0 0/0。
+
+## batch962 进度（2026-11-08）
+
+- 缺陷：D2dPresenter::Resize 的 CreateBitmap 失败分支只 return false，不清 target_、不复位宽高。ready() 仍为 true 而 bitmap_ 已空，presenter 卡在"有目标无位图"态，后续每帧静默失败。
+- 修复：失败分支调用 ReleaseDeviceResources() 并归零宽高。
+- 红证/变异：新增 win32_d2d_resize_failure_drops_the_device_resources；删掉该调用 → FAIL :122；恢复后 10 tests/93 checks 绿。
+- 顺带修 C11 注释矛盾（needs_full_upload_ 的写入点描述与实现不符）。
+- 证伪：TILE_UPGRADE 部分更新不可达；render_band_count_for_test_ 无并发写；分带等价性已受测。
+- 证据：C0 0/0；ctest 116/116；d2d 10/93。

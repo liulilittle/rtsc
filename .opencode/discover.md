@@ -912,3 +912,6 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 
 [batch961][CreateDIBSection 零页让"未初始化"断言变假绿][我写了 win32_resize_growth_publishes_the_surface_for_the_new_region，断言放大后新区域必须是 (0,0,0)。两轮变异（去掉零填充、poison 0x5A）第一轮确实变红，但第二轮"只跳过放大分支"仍绿——因为本机 CreateDIBSection 恰好返回零页，屏幕上新区域本来就是黑，和"已初始化"无法区分。判定被系统偶然行为满足，不是被产品行为满足，属假绿。Next: 断言"未初始化"这类内存语义时，禁止依赖分配器恰好给零；必须先向被测缓冲区写入可区分值（或 poison 后要求产品覆盖它），否则该断言不可用。此测试已撤除，不作为守护。]
 [batch961][撤除无法被变异击穿的测试][同一条测试在第二个变异下仍通过，说明它测不出任何东西。留着它会产生"此处有守护"的错误印象，比没有测试更危险。Next: 变异不能击穿的测试必须删除或重写，禁止以"它至少能捕获某种情况"为理由保留；记录删除理由，避免下次重写同一个无效断言。]
+
+[batch962][失败分支必须让对象自报不可用][D2dPresenter::Resize 的 CreateBitmap 失败分支只 return false：旧 bitmap 已释放，但 target_ 仍在，ready() 于是谎报可用，Upload() 却恒失败。调用方既没检查返回值，也拿不到可用的 presenter，画面就卡住。Next: 任何"释放了内部资源却仍存活"的失败分支，必须同时使 ready()/可用性判定与真实状态一致，而不是只把错误码返回给可能忽略它的调用方。]
+[batch962][注释声明的写入点必须与代码一致][window_win32_d2d.h 称 needs_full_upload_ 由 Initialize/Resize/Compose 设置，实际只有 CreateDeviceResources/Resize/Upload 写它，Compose 从不写且不该写。C11 要求注释陈述当前代码事实，历史性/想象性的写入点陈述属缺陷。]
