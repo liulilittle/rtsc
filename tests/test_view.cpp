@@ -3077,5 +3077,92 @@ RTSC_TEST(view_monitor_render_reports_every_pixel_it_paints) {
     CHECK(pointer_pixels > 0);
 }
 
+// RenderTo is the single-monitor path and the sibling of RenderMonitorTo. It
+// clips the pointer to the rectangle it reports as present_out, so every pixel
+// it paints must lie inside that rectangle. The mirror-image defect (paint
+// outside the reported rect) was just fixed in RenderMonitorTo; this pins the
+// same contract here so the two paths cannot drift apart again.
+RTSC_TEST(view_single_window_render_paints_only_inside_the_reported_rect) {
+    struct Case {
+        int sw, sh, dw, dh;
+        double zoom;
+        bool fit;
+    };
+    static const Case cases[] = {
+        {1280, 1024, 1280, 1024, 1.0, false},
+        {1280, 1024, 900, 700, 1.0, true},
+        {100, 100, 150, 150, 1.5, false},
+    };
+    for (const Case& c : cases) {
+        GraphicsPipeline g(static_cast<uint16_t>(c.sw),
+                           static_cast<uint16_t>(c.sh));
+        g.surface().Fill(0x20, 0x40, 0x60, 255);
+
+        // System arrow plus a pointer near the middle of the desktop.
+        proto::FastPathOutputPdu pdu;
+        proto::FastPathUpdate arrow;
+        arrow.code = proto::FastPathUpdateCode::kPtrDefault;
+        pdu.updates.push_back(arrow);
+        proto::FastPathUpdate pos;
+        pos.code = proto::FastPathUpdateCode::kPtrPosition;
+        const uint16_t px = static_cast<uint16_t>(c.sw / 2);
+        const uint16_t py = static_cast<uint16_t>(c.sh / 2);
+        pos.data.assign({static_cast<uint8_t>(px & 0xFF),
+                         static_cast<uint8_t>((px >> 8) & 0xFF),
+                         static_cast<uint8_t>(py & 0xFF),
+                         static_cast<uint8_t>((py >> 8) & 0xFF)});
+        pdu.updates.push_back(pos);
+        g.ApplyFastPathOutput(pdu);
+        CHECK(g.has_pointer());
+
+        // A dirty rectangle in the middle, so the pointer is inside it, plus a
+        // dirty rectangle far from the pointer, so the pointer is clipped out.
+        const Rect dirties[] = {
+            Rect{c.sw / 2 - 20, c.sh / 2 - 20, c.sw / 2 + 20, c.sh / 2 + 20},
+            Rect{0, 0, 40, 40},
+            Rect{0, 0, c.sw, c.sh},  // full frame
+        };
+        for (const Rect& d : dirties) {
+            Surface dst(static_cast<uint16_t>(c.dw),
+                        static_cast<uint16_t>(c.dh));
+            dst.Fill(0x11, 0x22, 0x33, 0xFF);
+            Rect reported;
+            g.RenderTo(dst, d, &reported);
+            if (reported.empty()) continue;  // nothing painted, nothing to check
+
+            int painted_outside = 0;
+            int first_x = -1;
+            int first_y = -1;
+            for (int y = 0; y < c.dh; ++y) {
+                for (int x = 0; x < c.dw; ++x) {
+                    const bool inside = x >= reported.left &&
+                                        x < reported.right &&
+                                        y >= reported.top &&
+                                        y < reported.bottom;
+                    if (inside) continue;
+                    uint8_t r = 0, gr = 0, b = 0, a = 0;
+                    if (!dst.GetPixel(x, y, r, gr, b, a)) continue;
+                    if (r != 0x11 || gr != 0x22 || b != 0x33) {
+                        if (first_x < 0) {
+                            first_x = x;
+                            first_y = y;
+                        }
+                        ++painted_outside;
+                    }
+                }
+            }
+            if (painted_outside != 0) {
+                std::printf(
+                    "      %dx%d -> %dx%d dirty{%d,%d %dx%d}: %d pixels painted"
+                    " outside reported {%d,%d %dx%d}, first at (%d,%d)\n",
+                    c.sw, c.sh, c.dw, c.dh, d.left, d.top, d.width(),
+                    d.height(), painted_outside, reported.left, reported.top,
+                    reported.width(), reported.height(), first_x, first_y);
+            }
+            CHECK_EQ(painted_outside, 0);
+        }
+    }
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 
