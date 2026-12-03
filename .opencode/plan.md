@@ -329,3 +329,13 @@
 - [x] 既有断言按新契约校正两处：`connection_bar_reveals_at_the_top_edge_and_auto_hides` 的隐藏时点改为 `3001 + bar.height()`（计时从指针离开栏那一刻起算）；`hover_inside_the_bar_counts_as_activity` 补上"仍在栏上超时也不隐藏"与新时点。
 - [x] 绿证：ui 150 tests / 911 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
 - [ ] 未验证：真机全屏下把指针停在栏按钮上的肉眼观感（需可达 Windows RDP 主机）。
+## batch969（2026-11-08，RenderTo 两处提前返回不写 present_out）
+
+- [x] 缺陷：`RenderTo` 有一点七种"什么都没画"的出口，只有 `cx0 >= cx1` 那条写了空 `present_out`（并附注释说明这是缺陷）。另两处提前返回**不写**——空 `dst`（[READ: src/client/graphics.cpp:2539 修复前]）与退化 transform（[READ: 2542-2544 修复前]）。调用方从"传入的源坐标矩形"起步，于是把**源矩形当作目标矩形**呈现：缩放视图下数值错位，空 surface 下更是无意义。
+- [x] 同型证据：2603 处已有正确写法 + 注释 "`leaving present_out untouched` made it present the SOURCE rectangle it had passed in, i.e. a destination rectangle nothing had painted"——说明这一语义早被识别，只是没覆盖全部出口。
+- [x] 修复：两处提前返回补 `*present_out = Rect{}`（判空保护），并把"每个不绘制的出口都必须报告"写成首段注释，避免下一次再漏。
+- [x] 红证：`view_render_reports_nothing_on_every_early_exit`。修复前实测 `empty destination: RenderTo painted nothing but reported {320,256 320x256} as presented`，1 断言 FAIL。
+- [x] 变异 2 组各自命中不同出口：删空 dst 分支的写入 → 报 `{320,256 320x256}`；删退化 transform 分支的写入 → 报 `{10,10 90x90}`。
+- [x] **我的测试两次假绿，均已纠正**（详见 discover）：① `Rect` 是 `{left,top,right,bottom}` 半开区间，我按 `{x,y,w,h}` 理解；② 首版用源尺寸推导预置矩形，空源用例塌成空矩形，断言平凡为真——变异 2 首轮因此**未击穿**，我判定为假绿重写。
+- [x] 绿证：view 86 tests / 8071 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
+- [ ] 未验证：真实 RDP 会话中该路径的实际触发（空 dst 与退化 transform 都属于边界态，生产 GUI 正常时不会进入）。

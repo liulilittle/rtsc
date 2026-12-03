@@ -3284,5 +3284,59 @@ RTSC_TEST(view_downscaled_dirty_rect_covers_every_destination_pixel_it_changes) 
     }
 }
 
+// batch969: RenderTo has three ways not to paint anything, and only one of
+// them told the caller. The "cx0 >= cx1" path already wrote an empty
+// present_out with a comment saying why ("leaving present_out untouched made it
+// present the SOURCE rectangle it had passed in, i.e. a destination rectangle
+// nothing had painted"). The two earlier exits -- an empty destination and a
+// degenerate transform -- returned without writing it at all, so the caller
+// kept the source-space rectangle it had passed in and presented it as a
+// destination rectangle.
+//
+// On a real window that is a present of a region this call never touched, which
+// the front-end then uploads: with a scaled view the numbers are wrong and with
+// an empty surface they are meaningless. The contract must hold on every exit,
+// not just the one that happened to be noticed.
+RTSC_TEST(view_render_reports_nothing_on_every_early_exit) {
+    struct Case {
+        int sw, sh, dw, dh;
+        double zoom;
+        bool fit;
+        const char* what;
+    };
+    static const Case cases[] = {
+        // A destination with no pixels: the very first statement returns.
+        {1280, 1024, 0, 0, 1.0, false, "empty destination"},
+        // A source with no pixels: the transform collapses to 0 and the
+        // second early exit runs.
+        {0, 0, 800, 600, 1.0, false, "empty source"},
+    };
+    for (const Case& c : cases) {
+        GraphicsPipeline g(static_cast<uint16_t>(c.sw),
+                           static_cast<uint16_t>(c.sh));
+        g.set_zoom(c.zoom);
+        g.set_fit(c.fit);
+        Surface dst(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
+        // A caller starts from the dirty rectangle it passed in; that is what
+        // "untouched present_out" means. It must be NON-empty or the assertion
+        // below is vacuous. The rectangle is fixed (independent of the source
+        // size, which is 0 in one case); an earlier version derived it from the
+        // source and collapsed to an empty rect, passing even with the fix
+        // removed. Rect is half-open {left, top, right, bottom}.
+        const Rect dirty{10, 10, 100, 100};
+        Rect presented = dirty;
+        CHECK(!presented.empty());
+        g.RenderTo(dst, dirty, &presented);
+        if (!presented.empty()) {
+            std::printf(
+                "      %s: RenderTo painted nothing but reported {%d,%d %dx%d}"
+                " as presented\n",
+                c.what, presented.left, presented.top, presented.width(),
+                presented.height());
+        }
+        CHECK(presented.empty());
+    }
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 

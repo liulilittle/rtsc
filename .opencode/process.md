@@ -683,3 +683,18 @@ Checks run against the whole batch, not only this turn:
 - 顺带核实：全仓生产代码 0 个 U+FFFD、0 处 mojibake（严格 UTF-8 解码 + 双字节拉丁区扫描）。用户可见文案无乱码。
 - 测量：Win32 Resize 重建 DIB 中位 1.96 ms（1920x1080 量级），未构成帧预算威胁（16.7ms）。
 - 未验证：真机全屏停指针在栏按钮上的观感。
+
+## batch969 进度（2026-11-08）
+
+- 缺陷：RenderTo 的三个"什么都不画"出口里，只有 cx0>=cx1 写了空 present_out；空 dst 与退化 transform 两处直接 return。
+- 后果：调用方从传入的源坐标矩形起步，把源矩形当目标矩形呈现（缩放错位、空 surface 无意义）。
+- 同型证据：2603 处已有正确写法 + 注释点明此缺陷，但没覆盖全部出口。
+- 修复：两处补 *present_out = Rect{}；段首注释确立"每个不绘制出口都必须报告"。
+- 红证：view_render_reports_nothing_on_every_early_exit；修复前 "empty destination ... reported {320,256 320x256}"。
+- 变异 2 组各命中不同出口：空 dst → {320,256 320x256}；退化 transform → {10,10 90x90}。
+- 我的测试两次假绿并纠正：① Rect 是 {left,top,right,bottom} 半开区间，我按 {x,y,w,h} 理解；② 首版由源尺寸推导预置矩形，空源塌成空矩形 → 变异 2 首轮未击穿，判假绿重写。
+- 教训：预置值必须独立于被测参数构造，否则用例退化时断言平凡为真。
+- 绿证 86 tests / 8071 checks / 0 fail；C0 0/0；ctest 116/116。
+- 排除性结论（非缺陷）：连接对话框无 STATIC 子控件，全部文案自绘；WM_PAINT 已按 rcPaint 裁剪；全部对话框已暗色化。
+- 修正上一轮口径：源码 L"麦克风" 等为完整正确字符，控制台 GBK 渲染造成误判；文件无损坏。
+- 未验证：真实会话中该边界路径的实际触发。

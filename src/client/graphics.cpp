@@ -2536,10 +2536,18 @@ void DestShowingSourceRange(int v, int src_len, int dst_len, AxisRule rule,
 
 void GraphicsPipeline::RenderTo(ui::Surface& dst, const Rect& dirty,
                                 Rect* present_out) const {
-    if (dst.width() == 0 || dst.height() == 0) return;
+    // Every exit that paints nothing must say so. A caller starts from the
+    // source-space rectangle it passed in; leaving present_out untouched makes
+    // it present that rectangle as a destination one, i.e. upload a region this
+    // call never touched. The "cx0 >= cx1" exit below already did this.
+    if (dst.width() == 0 || dst.height() == 0) {
+        if (present_out != nullptr) *present_out = Rect{};
+        return;
+    }
     const ViewTransform vt = view_transform(dst.width(), dst.height());
     if (vt.width <= 0 || vt.height <= 0) {
         dst.Fill(0, 0, 0, 255);
+        if (present_out != nullptr) *present_out = Rect{};
         return;
     }
     // `dirty` is in REMOTE-DESKTOP (source) coordinates, because that is the
