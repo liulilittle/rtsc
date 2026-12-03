@@ -192,3 +192,10 @@
 - [x] 新增守卫 agent_memory_files_stay_valid_utf8：红证 4 checks FAIL；修复后 536 checks 0 fail；变异（向 plan.md 注入一个 U+FFFD）1 check FAIL；恢复后全绿。
 - [x] 守卫首版是假绿：用 range-for 的 &c - text.data()（字节偏移）当索引，循环体从不命中。改成按下标比较字节后变异才变红。
 - [ ] 未验证：本轮没有产品改动，修复的是规则要求我维护的工作记忆。
+
+## batch951（2026-11-08，D2D 覆盖层几何）
+- [x] 缺陷：DrawFrame 把整个窗口矩形传给两次 DrawBitmap，Compose() 上传的连接栏条带（surface.width() × 栏高）被拉伸到整个客户区；RTSC_RENDER=d2d 路径上深色栏条带盖住远程画面。overlay_width_/overlay_height_ 在上传时记录，绘制时从未读取。
+- [x] 修复：覆盖层按这两个尺寸构造矩形，绘制在客户区左上角，与 PaintConnectionBarToDib 实际绘制条带的位置一致。
+- [x] 红证 3 checks FAIL；绿证 85 checks 0 fail；变异两组（改回 area、宽度减半）各自变红。首版断言只查标识符是否出现，宽度减半那组仍绿，已收紧为锁定矩形表达式。
+- [ ] 未验证：d2d 的真实观感（RTSC_RENDER=d2d 是环境变量开关，活动会话的窗口级截图不在可取范围）。
+- [ ] 仍然开放：真机撕裂（需可达 RDP 主机）与“功能不完善”的具体项（需用户指名）。

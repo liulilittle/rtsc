@@ -891,3 +891,6 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [batch950][PowerShell 5.1 的 Add-Content/Out-File 会把 UTF-8 记忆文件写坏][PS 5.1 按系统 ANSI 代码页（936）写文本，而记忆文件是 UTF-8；写进去的行中文部分在下次 UTF-8 读取时变成 U+FFFD，之后的整文件重写把损坏固化，事实永久丢失。Next：记忆文件一律用 [System.IO.File]::WriteAllText(path, text, UTF8Encoding(false))；禁止用 Add-Content/Out-File/Set-Content 写入；新增 agent_memory_files_stay_valid_utf8 守卫，出现替换字符即红。]
 [batch950][结构守卫用指针差当索引 = 假绿][首版 UTF-8 守卫写 for (char c : text) 再用 &c - text.data() 当索引，range-for 的引用不保证指向原数组位置，比较对象与实际字节序列不对应，循环体等价于从不命中；注入 U+FFFD 的变异体仍绿。Next：扫描字节一律用下标循环；变异必须先证明会红，再看绿证。]
 [batch950][不要用猜恢复损坏记忆][669 行损坏行里 ASCII 载荷（路径/标识符/数字）完好，只有中文丢失。按上下文猜中文等于伪造证据。Next：损坏内容移入归档并注明只有 ASCII 部分可信，不重建原文。]
+
+[batch951][D2D 覆盖层被拉伸到整窗][window_win32_d2d.cpp 的 DrawFrame 把 area（整个 width_ × height_）传给 overlay 的 DrawBitmap，而 Compose() 上传的只是仅栏高的条带；overlay_width_/overlay_height_ 记录了却从不使用。Next：覆盖层必须按自身尺寸绘制；任何“记录了尺寸但绘制处不读取”的字段都是可疑点。]
+[batch951][结构断言只查标识符 = 假绿][首版断言只要求 DrawFrame 里出现 overlay_width_/overlay_height_；把宽度改成 overlay_width_ * 0.5f 后仍绿，因为标识符还在。Next：锁定表达式形状（两半之间只允许空白），并用变异证明会红。]
