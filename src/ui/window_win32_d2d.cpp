@@ -258,7 +258,15 @@ bool D2dPresenter::DrawFrame() {
     target_->DrawBitmap(bitmap_, area, 1.0f,
                         D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
     if (overlay_ != nullptr) {
-        target_->DrawBitmap(overlay_, area, 1.0f,
+        // The overlay is the connection bar's strip, `overlay_width_ x
+        // overlay_height_`, uploaded by Compose(). It must be drawn over ITS
+        // OWN rectangle, not over `area`: stretching a strip to the full
+        // window paints the bar across the whole remote picture. The strip
+        // always sits at the top-left of the client area.
+        const D2D1_RECT_F overlay_area = D2D1::RectF(
+            0.0f, 0.0f, static_cast<float>(overlay_width_),
+            static_cast<float>(overlay_height_));
+        target_->DrawBitmap(overlay_, overlay_area, 1.0f,
                             D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
     }
     const HRESULT hr = target_->EndDraw();

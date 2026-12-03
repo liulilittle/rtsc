@@ -279,6 +279,67 @@ RTSC_TEST(win32_d2d_presents_once_per_frame_not_once_per_dirty_region) {
     }
 }
 
+// The connection bar is a strip `surface.width()` wide and `bar_.height()`
+// tall, uploaded through Compose(). DrawFrame must draw each bitmap over its
+// OWN rectangle. Passing the full window rect to the overlay's DrawBitmap
+// stretches the strip to cover the whole window: the top bar is blown up over
+// the remote picture, which is what a user sees as a smeared band on top of
+// the session whenever RTSC_RENDER=d2d.
+RTSC_TEST(win32_d2d_draws_each_bitmap_over_its_own_rectangle) {
+    const std::string src = ReadSource("src/ui/window_win32_d2d.cpp");
+    CHECK(!src.empty());
+    if (src.empty()) return;
+
+    const std::string draw =
+        FunctionBody(src, "bool D2dPresenter::DrawFrame()",
+                     "bool D2dPresenter::Present(");
+    CHECK(!draw.empty());
+    if (draw.empty()) return;
+
+    // The surface bitmap covers the render target, so its rectangle is the
+    // full extent.
+    const bool surface_full =
+        draw.find("target_->DrawBitmap(bitmap_, area,") != std::string::npos;
+    CHECK(surface_full);
+
+    // The overlay must be drawn over its own uploaded size, never over `area`.
+    const size_t overlay_draw = draw.find("target_->DrawBitmap(overlay_");
+    CHECK(overlay_draw != std::string::npos);
+    if (overlay_draw != std::string::npos) {
+        const size_t end = draw.find(';', overlay_draw);
+        const std::string call =
+            draw.substr(overlay_draw, end == std::string::npos
+                                         ? std::string::npos
+                                         : end - overlay_draw);
+        // A stretched overlay passes `area`; a correctly placed one passes a
+        // rectangle derived from the uploaded overlay dimensions.
+        CHECK(call.find(", area,") == std::string::npos);
+    }
+    // The strip's rectangle must come from the dimensions Compose() recorded.
+    // Checking that the names merely appear somewhere in DrawFrame is not
+    // enough: a mutation that half-shrinks the width still mentions
+    // overlay_width_ and stayed green. Pin the exact rect expression instead.
+    CHECK(draw.find("overlay_width_") != std::string::npos);
+    CHECK(draw.find("overlay_height_") != std::string::npos);
+    // Whitespace-tolerant: the rect spans two source lines.
+    const auto has_rect = [&]() {
+        size_t pos = 0;
+        const std::string a = "static_cast<float>(overlay_width_),";
+        const std::string b = "static_cast<float>(overlay_height_));";
+        while ((pos = draw.find(a, pos)) != std::string::npos) {
+            const size_t after = draw.find(b, pos);
+            // Only whitespace may separate the two halves of the rect.
+            if (after != std::string::npos &&
+                draw.find_first_not_of(" \t\n", pos + a.size()) == after) {
+                return true;
+            }
+            pos += a.size();
+        }
+        return false;
+    };
+    CHECK(has_rect());
+}
+
 // The build must compile the D2D translation unit into rtsc_ui only on Windows
 // and register this suite, while keeping the pre-existing present-path and
 // connection-dialog registrations intact.
