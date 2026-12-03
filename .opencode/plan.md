@@ -339,3 +339,14 @@
 - [x] **我的测试两次假绿，均已纠正**（详见 discover）：① `Rect` 是 `{left,top,right,bottom}` 半开区间，我按 `{x,y,w,h}` 理解；② 首版用源尺寸推导预置矩形，空源用例塌成空矩形，断言平凡为真——变异 2 首轮因此**未击穿**，我判定为假绿重写。
 - [x] 绿证：view 86 tests / 8071 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
 - [ ] 未验证：真实 RDP 会话中该路径的实际触发（空 dst 与退化 transform 都属于边界态，生产 GUI 正常时不会进入）。
+## batch970（2026-11-08，远端光标隐藏时本地光标也被清空 —— 客户区完全没有光标）
+
+- [x] 缺陷：`WM_SETCURSOR` 在 `HTCLIENT` 且不在连接栏上时**无条件** `SetCursor(nullptr)` [READ: src/ui/window_win32.cpp:685 修复前]，完全不问远端是否真在绘制光标。微软文档（SetCursor）明确："If this parameter is NULL, the cursor is removed from the screen"。因此当服务器发 `TS_PTR_NULL_ATTR`（隐藏光标）或**尚未发送任何指针形状**时，客户区里没有任何光标——用户看到的是一个"点不动、像死了"的界面。
+- [x] 缺口证据：`GraphicsPipeline` 早已提供 `cursor_visible()` [READ: include/rtsc/client/graphics.h:418] 与 `has_pointer()` [READ: :310]，但两者在**生产代码中零调用**（BASH: grep 无命中）——管线知道自己在画什么，窗口层却从不询问。纯函数 `HideLocalCursorForHit` 的签名只有 `(hit_code, over_connection_bar)` [READ: src/ui/win32_frame_theme.h:24 修复前]，结构上无法表达该状态。
+- [x] 可达性：合成服务端 `tools/rtsc_server` 从不发送指针更新（BASH: 该目录下无 `kPtrPosition`/`kPtrDefault`），所以任何用它建立的会话都会落在"远端无光标 + 本地被清空"的状态。真实服务器在会话初期或全屏视频/文字输入场景同样会隐藏光标。
+- [x] 修复：`HideLocalCursorForHit` 增第三参 `remote_cursor_drawn`；`Window::SetRemoteCursorDrawn` 新虚函数（默认 no-op，保持 X11/Wayland/headless 不变）；Win32 后端存 `remote_cursor_drawn_`（初值 true——不画自己指针的后端必须保留系统箭头）；GUI 在每帧呈现前把 `cursor_visible()` 推给**所有**窗口（/multimon 下每个窗口都有同一问题）。
+- [x] 红证：`win32_theme_keeps_the_local_cursor_when_the_remote_one_is_hidden`（策略）与 `win32_remote_cursor_state_is_wired_from_the_pipeline`（接线）。第二条锁住"值必须来自 cursor_visible() 而非常量"，避免修复退化成硬编码。
+- [x] 变异 2 组各命中不同断言：`(remote_cursor_drawn || true)` → 策略断言红；把推入值改成 `true` 常量 → 接线断言红。
+- [x] 变异无效记录：直接删掉 `&& remote_cursor_drawn` 在 /WX 下触发 C4100（未使用参数）编译失败，跑的是旧二进制，不算击穿，已换写法。
+- [x] 绿证：ui 152 tests / 918 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
+- [ ] 未验证：真机上"远端隐藏光标时本地显示系统箭头"的观感；以及真实服务器发送 TS_PTR_NULL_ATTR 的时序（合成服务端根本不发指针，无法覆盖该时序）。

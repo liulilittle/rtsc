@@ -4357,6 +4357,15 @@ reconnecting = false;
                               static_cast<int>(
                                   client.graphics().surface().height())}
                         : client.graphics().dirty_region();
+                // The window hides the system arrow over the remote picture
+                // only while the session is compositing its own pointer.
+                // SetCursor(nullptr) removes the cursor outright, so a hidden
+                // remote pointer (TS_PTR_NULL_ATTR) or a server that has not
+                // sent a shape yet would otherwise leave the client area with
+                // no cursor at all.
+                for (auto& w : windows) {
+                    w->SetRemoteCursorDrawn(client.graphics().cursor_visible());
+                }
                 if (multi_window) {
                     for (size_t i = 0; i < windows.size(); ++i) {
                         if (windows[i]->closed()) continue;  // skip dead windows

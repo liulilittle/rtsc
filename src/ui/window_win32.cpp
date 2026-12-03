@@ -310,6 +310,13 @@ class Win32Window final : public Window {
 
     Surface& surface() override { return surface_; }
 
+    // Records whether the session paints its own pointer. WM_SETCURSOR reads it:
+    // clearing the system arrow is only correct while the remote sprite is
+    // actually on screen (see HideLocalCursorForHit).
+    void SetRemoteCursorDrawn(bool drawn) override {
+        remote_cursor_drawn_ = drawn;
+    }
+
     void Resize(uint16_t width, uint16_t height) override {
         if (width == 0 || height == 0) return;
         // Surface clamps at kMaxSurfacePixels (8192x8192 pixels); accepting a
@@ -682,7 +689,8 @@ class Win32Window final : public Window {
                     over_bar = pt.x >= 0 && pt.x < w && pt.y >= 0 &&
                                pt.y < bar_.height();
                 }
-                if (HideLocalCursorForHit(LOWORD(lp), over_bar)) {
+                if (HideLocalCursorForHit(LOWORD(lp), over_bar,
+                                           remote_cursor_drawn_)) {
                     SetCursor(nullptr);
                     return true;
                 }
@@ -1810,6 +1818,10 @@ class Win32Window final : public Window {
     int last_mouse_x_ = 0;
     int last_mouse_y_ = 0;
     bool have_mouse_pos_ = false;
+    // True while the session composites its own pointer into the surface.
+    // WM_SETCURSOR only hides the system arrow while it does; otherwise the
+    // client area would have no cursor at all (SetCursor(nullptr) removes it).
+    bool remote_cursor_drawn_ = true;
     // Residual wheel deltas for sub-notch mice (a delta of 40 is a third of a
     // WHEEL_DELTA notch); an event leaves only the remainder here.
     int wheel_accum_v_ = 0;
@@ -1999,12 +2011,19 @@ bool UseRoundedCorners(bool maximized, bool fullscreen) {
     return !maximized && !fullscreen;
 }
 
-bool HideLocalCursorForHit(int hit_code, bool over_connection_bar) {
+bool HideLocalCursorForHit(int hit_code, bool over_connection_bar,
+                           bool remote_cursor_drawn) {
     // HTCLIENT == 1; spelled literally because win32_frame_theme.h stays
     // windows.h-free. The connection bar is our own chrome drawn inside the
     // client rect, so it keeps the system arrow like the non-client frame.
+    //
+    // Hiding the system arrow is only correct while the session paints its own
+    // pointer. SetCursor(NULL) removes the cursor from the screen, so doing it
+    // when the remote sprite is hidden (TS_PTR_NULL_ATTR) or not sent yet leaves
+    // the picture with no cursor at all.
     constexpr int kHtClient = 1;
-    return hit_code == kHtClient && !over_connection_bar;
+    return hit_code == kHtClient && !over_connection_bar &&
+           remote_cursor_drawn;
 }
 
 int ScaleForDpi(int value, int dpi) {

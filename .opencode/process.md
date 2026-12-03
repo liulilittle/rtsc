@@ -698,3 +698,17 @@ Checks run against the whole batch, not only this turn:
 - 排除性结论（非缺陷）：连接对话框无 STATIC 子控件，全部文案自绘；WM_PAINT 已按 rcPaint 裁剪；全部对话框已暗色化。
 - 修正上一轮口径：源码 L"麦克风" 等为完整正确字符，控制台 GBK 渲染造成误判；文件无损坏。
 - 未验证：真实会话中该边界路径的实际触发。
+
+## batch970 进度（2026-11-08）
+
+- 缺陷：WM_SETCURSOR 在 HTCLIENT 且不在栏上时无条件 SetCursor(nullptr)，不询问远端是否真在画光标。
+- 文档依据：Microsoft Learn SetCursor —— NULL 会 "removed from the screen"，所以远端光标隐藏时客户区完全没有光标。
+- 缺口：cursor_visible()/has_pointer() 早已存在但生产零调用；纯函数签名 (hit_code, over_bar) 无法表达该状态。
+- 可达：合成服务端从不发指针更新，任何用它建的会话都落在"远端无光标+本地被清空"。
+- 修复：纯函数增第三参；Window::SetRemoteCursorDrawn 新虚函数（默认 no-op，其它后端不变）；Win32 存 remote_cursor_drawn_ 初值 true；GUI 每帧把所有窗口同步为 cursor_visible()。
+- 红证 2 条：策略（远端隐藏时保留系统箭头）与接线（值必须来自 cursor_visible 而非常量）。
+- 变异 2 组各命中不同断言；(remote_cursor_drawn || true) → 策略红；推入常量 true → 接线红。
+- 变异无效：直接删 && remote_cursor_drawn 触发 /WX C4100，编译失败跑旧二进制，已换写法。
+- 绿证 152 tests / 918 checks / 0 fail；C0 0/0；ctest 116/116。
+- 顺带修正编辑事故：我一度把连接栏注释段落覆盖丢失，读回后恢复原结构。
+- 未验证：真机观感；真实服务器 TS_PTR_NULL_ATTR 时序（合成服务端不发指针）。

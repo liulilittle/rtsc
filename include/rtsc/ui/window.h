@@ -392,6 +392,14 @@ class Window {
     // for backends without the overlay.
     virtual bool connection_bar_visible() const { return false; }
 
+    // Tells the window whether the session is compositing its own pointer into
+    // the surface. Hiding the local arrow is only right while it is: a hidden
+    // remote cursor (TS_PTR_NULL_ATTR) or a server that has not sent a pointer
+    // shape yet would otherwise leave the client area with no cursor at all.
+    // The default is true in spirit (a backend that does not draw its own
+    // pointer must keep the system one), which is why the member starts true.
+    virtual void SetRemoteCursorDrawn(bool drawn) { (void)drawn; }
+
     // Selects where the Windows key is applied (see WinKeyMode). The default is
     // a no-op so backends without Win-key handling (headless, X11, Wayland)
     // keep working; Win32 gates its forwarding with this mode. The default mode

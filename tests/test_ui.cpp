@@ -2253,12 +2253,12 @@ RTSC_TEST(win32_theme_hides_local_cursor_only_over_remote_surface) {
     // (GraphicsPipeline::DrawCursor). The system arrow must therefore be hidden
     // over the remote picture, and kept everywhere the window draws its own
     // chrome (non-client area, and the connection bar strip inside the client).
-    CHECK(rtsc::ui::HideLocalCursorForHit(HTCLIENT, false));
-    CHECK(!rtsc::ui::HideLocalCursorForHit(HTCLIENT, true));
-    CHECK(!rtsc::ui::HideLocalCursorForHit(HTNOWHERE, false));
-    CHECK(!rtsc::ui::HideLocalCursorForHit(HTNOWHERE, true));
-    CHECK(!rtsc::ui::HideLocalCursorForHit(HTCAPTION, false));
-    CHECK(!rtsc::ui::HideLocalCursorForHit(HTBOTTOMRIGHT, false));
+    CHECK(rtsc::ui::HideLocalCursorForHit(HTCLIENT, false, true));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTCLIENT, true, true));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTNOWHERE, false, true));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTNOWHERE, true, true));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTCAPTION, false, true));
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTBOTTOMRIGHT, false, true));
 }
 
 RTSC_TEST(win32_theme_hides_local_cursor_with_wm_setcursor_guard) {
@@ -4786,6 +4786,52 @@ RTSC_TEST(connection_bar_a_resting_pointer_keeps_the_bar_up) {
     CHECK(bar.visible());  // 0.9 s off the bar
     bar.Tick(60, bar.height() + 50, 400, t0 + std::chrono::milliseconds(7500));
     CHECK(!bar.visible());  // 3.4 s off the bar
+}
+
+// batch970: the system arrow was hidden over the whole client area regardless
+// of what the session was drawing. Microsoft Learn (SetCursor) is explicit that
+// a NULL handle removes the cursor from the screen, so when the server sent
+// TS_PTR_NULL_ATTR -- or sent no pointer shape at all, which is what the
+// synthetic server does -- the client area ended up with NO cursor. Hiding the
+// local arrow is only correct while the remote sprite is on screen.
+RTSC_TEST(win32_theme_keeps_the_local_cursor_when_the_remote_one_is_hidden) {
+    // Over the remote picture with the session compositing its pointer: the
+    // system arrow must go, or two pointers show.
+    CHECK(rtsc::ui::HideLocalCursorForHit(HTCLIENT, false, true));
+    // Same position, but the session paints no pointer: keep the system arrow.
+    // Hiding it here is what left the window uncursorable.
+    CHECK(!rtsc::ui::HideLocalCursorForHit(HTCLIENT, false, false));
+    // The chrome cases stay unaffected by the new input.
+    for (const bool drawn : {true, false}) {
+        CHECK(!rtsc::ui::HideLocalCursorForHit(HTCLIENT, true, drawn));
+        CHECK(!rtsc::ui::HideLocalCursorForHit(HTNOWHERE, false, drawn));
+        CHECK(!rtsc::ui::HideLocalCursorForHit(HTCAPTION, false, drawn));
+    }
+}
+
+// The window must receive the session's pointer state, or the policy above
+// never sees anything but its default. This pins the wiring: the GUI pushes
+// GraphicsPipeline::cursor_visible() into every window before it presents.
+RTSC_TEST(win32_remote_cursor_state_is_wired_from_the_pipeline) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("win32_remote_cursor_state_is_wired_from_the_pipeline",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // cursor_visible() existed but had no production caller: the pipeline knew
+    // which pointer it was drawing and the window never asked.
+    const size_t push = src.find("SetRemoteCursorDrawn(");
+    CHECK(push != std::string::npos);
+    if (push == std::string::npos) return;
+    // The value pushed must come from the pipeline, not a constant.
+    CHECK(src.find("cursor_visible()", push) != std::string::npos);
+    // And it must happen for every window, not just the first: under /multimon
+    // the other windows have the same problem.
+    const size_t loop = src.rfind("for (auto& w : windows)", push);
+    CHECK(loop != std::string::npos);
 }
 
 // Batch948: the popup was tinted #1E1F24 through MIM_BACKGROUND while the item
