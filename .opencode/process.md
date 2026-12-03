@@ -555,3 +555,13 @@ Checks run against the whole batch, not only this turn:
 - 本轮无产品代码改动：没有找到可证缺陷，只补了两条缺失的不变量测试，不虚构改动。
 - C0 0/0；ctest 116/116；rtsc_view_tests 8025 checks。
 - 未验证：真机撕裂（需可达 Windows RDP 主机）。
+
+## batch955 多显示器光标丢失（2026-11-08）
+
+- 缺陷：RenderMonitorTo 把远控光标画进整个显示器目标，而上报的 dst_dirty 只合并 memcpy 带与映射合成区。光标落在两者之外时，箭头被写入缓冲却永不上传——光标消失，且上一帧的旧箭头留在屏幕上。该函数自己的注释已承诺 dst_dirty 必须覆盖本次绘制的全部像素。
+- 修复：DrawCursor 增加可选 out 矩形（记录实际写到的、与 clip 相交的范围，缓存指针与回退箭头两个分支都写），RenderMonitorTo 把它并进 dst_dirty。RenderTo 原本已把光标裁到上报矩形，行为不变。
+- 红证：view_monitor_render_reports_every_pixel_it_paints 报 49 像素画在报告矩形 {20,20 40x20} 之外，首个在 (40,40)。绿证 8034 checks 0 fail。变异（从并集中删掉 cursor_rect）→ 同样 49 像素变红。
+- 另补 view_accumulated_partial_repaints_match_one_full_render：跨帧累积局部重绘必须等于整帧一次渲染。变异（cy1 少一行）下 5 种形状各 185–7680 像素变红。
+- 我犯了两次低级错误：向 DrawCursor 传入不存在的 MonitorView 与不存在的 out 参数，编译暴露后逐个改正；以及测试里用了不存在的 proto::FastPathUpdatePdu。教训：改签名前先读实际声明，不要凭记忆写。
+- C0 0/0；ctest 116/116。
+- 未验证：真机撕裂（需可达 Windows RDP 主机）。
