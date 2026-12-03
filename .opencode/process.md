@@ -644,3 +644,14 @@ Checks run against the whole batch, not only this turn:
 - 断言边界：墙钟方向性（同机 auto ≤ 1.6×serial，取两轮各自最小），需 ≥8 核否则跳过；graphics 套件已 RUN_SERIAL。
 - C0 全量 0/0；ctest 116/116。
 - 未验证：真机拖动观感。
+
+## batch966 进度（2026-11-08）
+
+- 缺陷：PresentRect 的源行距用 dib_w（目标 DIB 宽），而 surface_ 宽度不同时每行偏移错误（变大行错位、变小越界读）。
+- 同型对照：ConvertWholeSurfaceToDib 早已正确分开 row_bytes/src_row；只有 PresentRect 混用。
+- 修复：拆成 dst_row_bytes（dib_w）与 src_row_bytes（surface_.width()）。
+- 红证/绿证：win32_present_rect_uses_the_surface_pitch_for_the_source_rows 解析实际实参；变异改回 dib_w → 2 checks 红；恢复后 148/890/0。
+- 顺带修既有间歇失败（1/6）：connection_bar_restore 用 PostMessageW+PollEvent 顺序不受控，改 SendMessageW；连跑 10 次全绿。
+- 我的测试缺陷已纠：find(')') 被 static_cast 的右括号截断导致 comma 解析失败，改为完整括号配对。
+- C0 全量 0/0；ctest 116/116。
+- 未验证：RecreateBitmap 失败后继续 PresentRect 的真实路径（无注入手段）；断言是源码契约级。

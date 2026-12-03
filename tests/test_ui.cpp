@@ -507,18 +507,26 @@ RTSC_TEST(window_win32_connection_bar_restore_exits_fullscreen) {
         return;
     }
     w->SetFullscreen(true);
-    PostMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    // Dispatch synchronously: PollEvent pumps the queue and may deliver the
+    // reveal and the click in an order / batching the test does not control.
+    // That made this test fail about one run in six with ev.kind == kNone,
+    // i.e. the click was consumed before the assertion ran. SendMessageW
+    // delivers each message to the window procedure and returns, so the
+    // command queue is deterministic.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    // A move over the bar is consumed by the overlay, so it queues no input
+    // event; the bar is already visible at this point.
     InputEvent ev;
-    w->PollEvent(ev);
+    (void)w->PollEvent(ev);
     CHECK(w->connection_bar_visible());
     // Click the restore button: slot 2, 20 px wide, 2 px margin. Button order
     // right-to-left is close(0), minimize(1), restore(2), pin(3). The restore
     // rect is x = width - margin - (slot+1)*size - slot*margin, i.e.
     // x = width - 66, width 20, centred on x = width - 56.
     const int width = static_cast<int>(w->surface().width());
-    PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
                  MAKELPARAM(width - 56, 10));
-    w->PollEvent(ev);
+    CHECK(w->PollEvent(ev));
     CHECK(ev.kind == InputEvent::Kind::kUiCommand);
     CHECK_EQ(ev.command, rtsc::ui::kCmdToggleFullscreen);
     w->Close();
@@ -2823,6 +2831,102 @@ RTSC_TEST(win32_front_buffer_is_a_complete_frame) {
 // per paint, i.e. two GDI objects per frame for the life of the session. The
 // brushes must live in the window and be deleted once in Destroy(); the count
 // of process GDI objects must not move across many painted frames.
+// batch966: PresentRect converted the dirty rows with the published DIB's pitch
+// used as the SOURCE pitch too. The live surface and the DIB have different
+// widths whenever RecreateBitmap() failed after Resize() had already adopted the
+// new surface size -- the DIB keeps the old geometry while surface_ is the new
+// one. A source row then started at the wrong offset: a grown surface read rows
+// at the old (too small) pitch, a shrunken one read past the end of its buffer.
+// The sibling ConvertWholeSurfaceToDib() already kept the two pitches separate;
+// PresentRect was the only place that reused one width for both.
+RTSC_TEST(win32_present_rect_uses_the_surface_pitch_for_the_source_rows) {
+#if defined(_WIN32)
+    const std::string src = ReadWin32Source();
+    if (src.empty()) {
+        SkipTest("win32_present_rect_uses_the_surface_pitch_for_the_source_rows",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string body =
+        Win32FunctionBody(src, "void PresentRect(int x, int y, int w, int h)");
+    CHECK(!body.empty());
+    if (body.empty()) return;
+
+    // The one line that feeds RgbaToBgra: its source argument must be derived
+    // from surface_.width(), never from the DIB width.
+    const size_t call = body.find("RgbaToBgra(");
+    CHECK(call != std::string::npos);
+    if (call == std::string::npos) return;
+    // Match the CALL's own parentheses. A plain find(')') stops at the first
+    // cast's closing paren (static_cast<uint8_t*>(...)), which is why the first
+    // version of this test could not locate the argument separator at all.
+    const size_t open_paren = body.find('(', call);
+    CHECK(open_paren != std::string::npos);
+    if (open_paren == std::string::npos) return;
+    int depth = 0;
+    size_t close = std::string::npos;
+    size_t comma = std::string::npos;
+    for (size_t i = open_paren; i < body.size(); ++i) {
+        const char c = body[i];
+        if (c == '(') {
+            ++depth;
+            continue;
+        }
+        if (c == ')') {
+            --depth;
+            if (depth == 0) {
+                close = i;
+                break;
+            }
+            continue;
+        }
+        // Depth 1 means "directly inside the call's argument list".
+        if (c == ',' && depth == 1 && comma == std::string::npos) comma = i;
+    }
+    CHECK(close != std::string::npos);
+    if (close == std::string::npos) return;
+    CHECK(comma != std::string::npos);
+    if (comma == std::string::npos) return;
+    const std::string dst_arg =
+        body.substr(open_paren + 1, comma - open_paren - 1);
+    const std::string src_arg = body.substr(comma + 1, close - comma - 1);
+
+    // Destination: the published DIB and its own pitch.
+    CHECK(dst_arg.find("front_bits_") != std::string::npos);
+    // Source: the live surface.
+    CHECK(src_arg.find("surface_.data()") != std::string::npos);
+    // The source pitch must not come from the DIB width. `dib_w` anywhere in
+    // the source argument is exactly the defect (the two widths differ after a
+    // failed RecreateBitmap).
+    CHECK(src_arg.find("dib_w") == std::string::npos);
+    // It must instead be a pitch derived from the surface width. The fixed code
+    // uses a named local `src_row_bytes`; accept either that name or an inline
+    // surface_.width() so the guard is about the derivation, not the spelling.
+    const bool src_pitch_from_surface =
+        src_arg.find("surface_.width()") != std::string::npos ||
+        src_arg.find("src_row_bytes") != std::string::npos;
+    CHECK(src_pitch_from_surface);
+    // And that local, if used, must actually be built from surface_.width():
+    // otherwise the name proves nothing.
+    if (src_arg.find("src_row_bytes") != std::string::npos) {
+        const size_t decl = body.find("src_row_bytes =");
+        CHECK(decl != std::string::npos);
+        if (decl != std::string::npos) {
+            const size_t semi = body.find(';', decl);
+            CHECK(semi != std::string::npos);
+            if (semi != std::string::npos) {
+                const std::string def = body.substr(decl, semi - decl);
+                CHECK(def.find("surface_.width()") != std::string::npos);
+                CHECK(def.find("dib_w") == std::string::npos);
+            }
+        }
+    }
+#else
+    SkipTest("win32_present_rect_uses_the_surface_pitch_for_the_source_rows",
+             "requires _WIN32");
+#endif
+}
+
 RTSC_TEST(gdi_objects_do_not_grow_across_frames) {
 #if defined(_WIN32)
     _putenv_s("RTSC_RENDER", "gdi");

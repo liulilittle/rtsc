@@ -299,3 +299,14 @@
 - [x] 断言的边界说明（W5）：这是墙钟方向性断言（同机内 auto ≤ 1.6×serial，取两轮中各自最小值），不是精确预算；机器需 ≥8 逻辑核，不足则跳过。`graphics` 套件已有 `RUN_SERIAL TRUE`，不会在 -j 8 下被邻居抬高。
 - [x] C0 全量 0 error / 0 warning；ctest 116/116。
 - [ ] 未验证：真机拖动观感（需可达 Windows RDP 主机）。
+
+## batch966（2026-11-08，PresentRect 用 DIB 宽度当源行距 —— 缩放后画面错位/越界读）
+
+- [x] 缺陷：`PresentRect` 的 GDI 转换把 `dib_w` 同时用作目标与**源**行距（[READ: src/ui/window_win32.cpp:512 修复前]），而 `surface_` 的宽度与之不同时（`Resize` 先改 surface_，`RecreateBitmap` 失败则 DIB 保持旧尺寸），每一源行都从错误偏移读取：变大时按旧窄行距读（行错位），变小时越界读。
+- [x] 同型对照：`ConvertWholeSurfaceToDib` 一直正确区分 `row_bytes`（DIB）与 `src_row`（surface）（src/ui/window_win32.cpp:1696-1701）—— 只有 `PresentRect` 一处混用。
+- [x] 修复：拆成 `dst_row_bytes`（dib_w）与 `src_row_bytes`（surface_.width()）。
+- [x] 红证/绿证：`win32_present_rect_uses_the_surface_pitch_for_the_source_rows`，解析 RgbaToBgra 的实际实参；变异（src_row_bytes 改回 dib_w）→ 2 checks 红；恢复后 148 tests/890 checks/0 fail。
+- [x] 顺带修掉一处**既有间歇失败**（1/6 概率）：`window_win32_connection_bar_restore_exits_fullscreen` 用 PostMessageW + PollEvent，消息投递顺序不受控，偶发 `ev.kind == kNone`。改为 SendMessageW 同步派发；连跑 10 次全绿。
+- [x] 测试自身缺陷（我引入并纠正）：首版用 `find(')')` 找实参结尾，被 `static_cast<uint8_t*>(...)` 的右括号截断，comma 解析失败；改为完整括号配对。
+- [x] C0 全量 0 error / 0 warning；ctest 116/116（-j 8）。
+- [ ] 未验证：`RecreateBitmap` 失败后继续 PresentRect 的真实路径（当前无注入手段），断言锁定的是源码契约（源行距来自 surface_.width()），不是端到端行为。

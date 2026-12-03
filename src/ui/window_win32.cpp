@@ -509,12 +509,23 @@ class Win32Window final : public Window {
         // repaint wider than the last dirty span rolled earlier frames back to
         // the background (probe P2/P3/P5). PresentRect never pumps messages, so
         // no paint can observe a half-converted row.
-        const size_t row_bytes = static_cast<size_t>(dib_w) * 4;
+        //
+        // batch966: the destination stride is the published DIB's, the SOURCE
+        // stride is the live surface's. The two differ whenever RecreateBitmap()
+        // failed after Resize() already adopted a new surface size: the DIB then
+        // keeps its old geometry while surface_ is the new one. Using the DIB
+        // width for both skewed every source row (a grown surface read rows at
+        // the old pitch, a shrunken one read past the end of its buffer).
+        const size_t dst_row_bytes = static_cast<size_t>(dib_w) * 4;
+        const size_t src_row_bytes =
+            static_cast<size_t>(surface_.width()) * 4;
         for (int row = y0; row < y1; ++row) {
-            const size_t offset = static_cast<size_t>(row) * row_bytes;
-            RgbaToBgra(static_cast<uint8_t*>(front_bits_) + offset +
+            RgbaToBgra(static_cast<uint8_t*>(front_bits_) +
+                           static_cast<size_t>(row) * dst_row_bytes +
                            static_cast<size_t>(x0) * 4,
-                       surface_.data() + offset + static_cast<size_t>(x0) * 4,
+                       surface_.data() +
+                           static_cast<size_t>(row) * src_row_bytes +
+                           static_cast<size_t>(x0) * 4,
                        static_cast<size_t>(x1 - x0));
         }
         dib_is_current_ = true;

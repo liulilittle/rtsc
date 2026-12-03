@@ -926,3 +926,7 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [batch965][并行度必须按每个工作单元的工作量下限裁剪，不能只按行数][bands 只夹到脏区行数，40 行就开 40 个线程各做 1 行；实测 1920x40 条带串行 0.83ms、并行 1.51ms（慢 1.8 倍），1520x40 同样倒挂。而 1920x1080 全屏并行 4.9ms vs 串行 21.9ms 仍是必要优化。Next: 并行阈值必须同时满足"像素够多"和"每个分片至少 N 行（足够摊薄线程创建）"，只有一维下限会在大而扁的形状上倒挂。]
 [batch965][既有性能测试只覆盖"窄而高"，掩盖了"宽而扁"的倒退][fit_frame_under_16_7ms 的四种几何都是接近全屏的收缩，分带数远小于行数，所以 per-row 线程从未出现；拖动时的工具栏条带、横向滚动带才是受影响形状。Next: 性能断言必须覆盖真实工作负载的极端形状（大而扁、窄而高），不能只测一个典型几何就宣称并行有效。]
 [batch965][墙钟性能断言的口径必须写在断言旁边][serial 与 auto 交替测量两轮、各自取最小值再比，避免机器瞬时抖动单向影响；断言用 1.6x 定向上界而非精确预算，并注明"少于 8 逻辑核则跳过"。Next: 任何墙钟断言必须写清采样方式、比较口径与跳过条件，否则会产生无法复现的红绿。]
+
+[batch966][一条转换语句的两个缓冲区各有自己的行距，禁止共用一个宽度][PresentRect 用 dib_w 同时算目标与源行距；surface_ 与 DIB 宽度不同时（Resize 已改 surface_ 而 RecreateBitmap 失败）每源行偏移错误，变小还会越界读。同型的 ConvertWholeSurfaceToDib 早已分开 row_bytes/src_row，说明这是单点疏忽不是设计。Next: 任何"从 A 拷到 B"的跨缓冲区循环，必须分别命名 A 的行距与 B 的行距，禁止用同一个变量推导两者。]
+[batch966][同一套件里 PostMessageW+PollEvent 的测试会间歇失败，SendMessageW 才确定][window_win32_connection_bar_restore_exits_fullscreen 用 PostMessageW 投递鼠标消息再 PollEvent，消息泵可能把两条消息合并/顺序变化，约 1/6 概率 ev.kind==kNone。Next: 需要确定性的 UI 测试必须用 SendMessageW 同步派发；PostMessageW 只用于测"异步投递本身"的行为。]
+[batch966][结构测试解析函数实参必须做完整括号配对，find(')') 会被内层 cast 截断][首版用 body.find(')') 定位 RgbaToBgra 实参结尾，结果停在 static_cast<uint8_t*>(...) 的右括号，逗号永远找不到。Next: 解析实参列表必须逐字符跟踪括号深度，不能用 find 找最近的右括号。]
