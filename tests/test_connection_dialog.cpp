@@ -2426,3 +2426,127 @@ RTSC_TEST(connection_dialog_resource_toggles_form_a_grid) {
         CHECK(uses >= 2);
     }
 }
+
+// Batch949: the application has five dialogs and two of them do not match the
+// other three. The connection, error and connection-information dialogs are
+// self-drawn dark surfaces (#1E1F24 with a dark DWM caption); the help and
+// connection-information dialogs register COLOR_BTNFACE and set no dark
+// caption, so they render as unthemed system windows. A user who opens Help
+// from a dark session gets a light system dialog: this is the
+// "inconsistent / ugly" complaint in its most visible form.
+RTSC_TEST(gui_dialogs_share_one_surface_style) {
+    struct DialogSource {
+        const char* path;
+        // The caption-owning helper differs only in its name; what matters is
+        // that the file both defines it and calls it.
+        const char* dark_frame_helper;
+    };
+    const DialogSource dialogs[] = {
+        {"tools/rtsc_gui/connect_dialog_win32.cpp", "ApplyDarkGlass"},
+        {"tools/rtsc_gui/error_dialog_win32.cpp", "ApplyDarkFrame"},
+        {"tools/rtsc_gui/help_dialog_win32.cpp", "ApplyDarkFrame"},
+        {"tools/rtsc_gui/connection_info_dialog_win32.cpp", "ApplyDarkFrame"}};
+    for (const DialogSource& dialog : dialogs) {
+        const std::string src = ReadSource(dialog.path);
+        if (src.empty()) {
+            SkipTest("gui_dialogs_share_one_surface_style",
+                     "cannot open a dialog source");
+            return;
+        }
+        // Scan code lines only: the comments explain COLOR_BTNFACE while
+        // deliberately no longer using it, and a plain substring search reads
+        // that explanation as code (this is the same false-positive shape that
+        // made the menu guard green under mutation in batch948).
+        const auto code_lines = [&]() {
+            std::string code;
+            code.reserve(src.size());
+            size_t pos = 0;
+            while (pos <= src.size()) {
+                const size_t end = src.find('\n', pos);
+                const std::string line =
+                    src.substr(pos, end == std::string::npos ? std::string::npos
+                                                             : end - pos);
+                const size_t comment = line.find("//");
+                code +=
+                    (comment == std::string::npos ? line : line.substr(0, comment));
+                code += '\n';
+                if (end == std::string::npos) break;
+                pos = end + 1;
+            }
+            return code;
+        }();
+        const auto count = [&](const char* name) {
+            size_t n = 0;
+            size_t pos = 0;
+            while ((pos = code_lines.find(name, pos)) != std::string::npos) {
+                ++n;
+                pos += std::strlen(name);
+            }
+            return n;
+        };
+        // A dialog that uses the system face colour is not styled at all: on a
+        // light theme it is light grey, and its caption follows the system. The
+        // application's own surface is #1E1F24 painted by the dialog itself. It
+        // appears either as the packed 0x1E1F24 constant or as the RGB() triple,
+        // depending on which dialog owns the brush.
+        CHECK(count("COLOR_BTNFACE") == 0);
+        const bool has_dark =
+            code_lines.find("0x1E1F24") != std::string::npos ||
+            code_lines.find("RGB(0x1E, 0x1F, 0x24)") != std::string::npos;
+        CHECK(has_dark);
+        // The caption is part of the surface: a dark client area under a
+        // light-theme title bar is the mismatch the user sees as "ugly". The
+        // helper alone proves nothing; it must be defined AND invoked, so the
+        // count is two (definition plus call site) and deleting the call turns
+        // this red.
+        CHECK(count(dialog.dark_frame_helper) >= 2);
+    }
+}
+
+// Batch949 defect introduced by the first cut of this batch: the class brush
+// outlives the dialog object. WNDCLASS::hbrBackground is kept by pointer and
+// used to erase any window of that class at any later time; neither dialog
+// unregisters its class, and the second invocation gets
+// ERROR_CLASS_ALREADY_EXISTS, so the brush registered by the FIRST call stays
+// in use for the process lifetime. An instance-owned brush dies when RunModal
+// returns and the next erase uses a dangling GDI handle.
+RTSC_TEST(gui_dialog_class_brush_outlives_the_class) {
+    const char* paths[] = {"tools/rtsc_gui/help_dialog_win32.cpp",
+                           "tools/rtsc_gui/connection_info_dialog_win32.cpp"};
+    for (const char* path : paths) {
+        const std::string src = ReadSource(path);
+        if (src.empty()) {
+            SkipTest("gui_dialog_class_brush_outlives_the_class",
+                     "cannot open a dialog source");
+            return;
+        }
+        std::string code;
+        code.reserve(src.size());
+        size_t pos = 0;
+        while (pos <= src.size()) {
+            const size_t end = src.find('\n', pos);
+            const std::string line = src.substr(
+                pos, end == std::string::npos ? std::string::npos : end - pos);
+            const size_t comment = line.find("//");
+            code += (comment == std::string::npos ? line : line.substr(0, comment));
+            code += '\n';
+            if (end == std::string::npos) break;
+            pos = end + 1;
+        }
+        const auto count = [&](const char* name) {
+            size_t n = 0;
+            size_t at = 0;
+            while ((at = code.find(name, at)) != std::string::npos) {
+                ++n;
+                at += std::strlen(name);
+            }
+            return n;
+        };
+        // No instance may own the class brush: no member of that name and no
+        // destructor delete of it.
+        CHECK(count("background_brush_") == 0);
+        // The brush handed to the window class must come from a function-local
+        // static, which the process never destroys.
+        CHECK(code.find("static HBRUSH") != std::string::npos);
+    }
+}

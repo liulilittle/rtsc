@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <dwmapi.h>
 
 #include <functional>
 #include <string>
@@ -22,6 +23,15 @@ using rtsc::client::SessionInfo;
 
 constexpr const wchar_t* kClassName = L"RtscConnInfoDialog";
 constexpr const wchar_t* kTitle = L"连接信息";
+// The window class keeps WNDCLASS::hbrBackground by pointer and uses it to erase
+// any window of that class for the whole process lifetime: the class is
+// registered once (a later attempt returns ERROR_CLASS_ALREADY_EXISTS) and never
+// unregistered. The brush therefore cannot belong to a dialog instance; a
+// function-local static gives it process lifetime.
+HBRUSH SharedSurfaceBrush() {
+    static HBRUSH brush = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
+    return brush;
+}
 
 // Client-area layout, in 96-DPI pixels. The members below scale to the
 // monitor DPI; collapsing the detail groups shrinks the window by that
@@ -80,7 +90,10 @@ class ConnInfoDialog {
         wc.hInstance = inst;
         wc.lpszClassName = kClassName;
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        // Shared application surface (#1E1F24), not the system face colour:
+        // the connection, error and help dialogs are all dark, and this one
+        // opened as a light system window beside them.
+        wc.hbrBackground = SharedSurfaceBrush();
         if (RegisterClassExW(&wc) == 0 &&
             GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
             return false;
@@ -103,11 +116,22 @@ class ConnInfoDialog {
             return false;
         }
 
+        ApplyDarkFrame();
         CreateControls();
         ApplyInfo(collect_());
         SetTimer(hwnd_, 1, 1000, nullptr);
         CenterOnParent();
         return true;
+    }
+
+    void ApplyDarkFrame() {
+        const BOOL dark = TRUE;
+        // Best effort: the attribute is missing before Windows 10 1809.
+        DwmSetWindowAttribute(hwnd_, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark,
+                              sizeof(dark));
+        const int corner = 2 /*DWMWP_ROUND*/;
+        DwmSetWindowAttribute(hwnd_, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner,
+                              sizeof(corner));
     }
 
     void RunModal() {
@@ -186,6 +210,22 @@ class ConnInfoDialog {
                 // current while the dialog is open.
                 ApplyInfo(collect_());
                 return 0;
+            case WM_CTLCOLORSTATIC: {
+                // The STATIC controls keep the system text colour, which is
+                // black on this light-theme system; on the dark surface that
+                // measured 1.28:1. Return the dark brush with a light glyph.
+                HDC dc = reinterpret_cast<HDC>(wp);
+                SetTextColor(dc, RGB(0xF5, 0xF5, 0xF5));
+                SetBkColor(dc, RGB(0x1E, 0x1F, 0x24));
+                return reinterpret_cast<LRESULT>(SharedSurfaceBrush());
+            }
+            case WM_CTLCOLORBTN: {
+                // Only the surround is ours; the button glyph stays dark so it
+                // contrasts with the light system button face.
+                HDC dc = reinterpret_cast<HDC>(wp);
+                SetBkColor(dc, RGB(0x1E, 0x1F, 0x24));
+                return reinterpret_cast<LRESULT>(SharedSurfaceBrush());
+            }
             case WM_CLOSE:
                 done_ = true;
                 DestroyWindow(hwnd_);

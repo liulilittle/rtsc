@@ -8,6 +8,7 @@
 #define NOMINMAX
 
 #include <windows.h>
+#include <dwmapi.h>
 
 #include <cstdint>
 #include <string>
@@ -17,6 +18,16 @@ namespace {
 
 constexpr const wchar_t* kClassName = L"RtscHelpDialog";
 constexpr const wchar_t* kTitle = L"关于 RTSC";
+
+// The window class keeps WNDCLASS::hbrBackground by pointer and uses it to erase
+// any window of that class for the whole process lifetime: the class is
+// registered once (a later attempt returns ERROR_CLASS_ALREADY_EXISTS) and never
+// unregistered. The brush therefore cannot belong to a dialog instance; a
+// function-local static gives it process lifetime.
+HBRUSH SharedSurfaceBrush() {
+    static HBRUSH brush = CreateSolidBrush(RGB(0x1E, 0x1F, 0x24));
+    return brush;
+}
 
 // Scales a 96-DPI metric to the monitor DPI. Rounded, with a 96 floor so a
 // host that cannot report DPI still lays the dialog out at the base size.
@@ -77,7 +88,12 @@ class HelpDialog {
         wc.hInstance = inst;
         wc.lpszClassName = kClassName;
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        // The application's dialogs share one surface. The connection and error
+        // dialogs paint #1E1F24 themselves; leaving this class on
+        // COLOR_BTNFACE made Help the one dialog that opened as a light system
+        // window next to a dark session. A real brush (not COLOR_*+1) is what
+        // an erase outside WM_PAINT uses.
+        wc.hbrBackground = SharedSurfaceBrush();
         if (RegisterClassExW(&wc) == 0 &&
             GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
             return false;
@@ -93,6 +109,7 @@ class HelpDialog {
                                 CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
                                 r.bottom - r.top, parent_, nullptr, inst, this);
         if (hwnd_ == nullptr) return false;
+        ApplyDarkFrame();
 
         CreateControls();
         CenterOnParent();
@@ -170,6 +187,23 @@ class HelpDialog {
                 // Let the system adopt the suggested frame rect.
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
+            case WM_CTLCOLORSTATIC: {
+                // The STATIC controls keep the system text colour, which is
+                // black on this light-theme system (COLOR_MENUTEXT measured
+                // 0x000000); on the #1E1F24 surface that is 1.28:1. Return the
+                // dark brush and set a light glyph colour.
+                HDC dc = reinterpret_cast<HDC>(wp);
+                SetTextColor(dc, RGB(0xF5, 0xF5, 0xF5));
+                SetBkColor(dc, RGB(0x1E, 0x1F, 0x24));
+                return reinterpret_cast<LRESULT>(SharedSurfaceBrush());
+            }
+            case WM_CTLCOLORBTN: {
+                // Only the surround is ours; the button glyph stays dark so it
+                // contrasts with the light system button face.
+                HDC dc = reinterpret_cast<HDC>(wp);
+                SetBkColor(dc, RGB(0x1E, 0x1F, 0x24));
+                return reinterpret_cast<LRESULT>(SharedSurfaceBrush());
+            }
             case WM_CLOSE:
                 done_ = true;
                 DestroyWindow(hwnd);
@@ -220,6 +254,16 @@ class HelpDialog {
             Sx(130), Sx(74), Sx(28), hwnd_,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdOk)), inst, nullptr);
         apply_font(ok);
+    }
+
+    void ApplyDarkFrame() {
+        const BOOL dark = TRUE;
+        // Best effort: the attribute is missing before Windows 10 1809.
+        DwmSetWindowAttribute(hwnd_, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark,
+                              sizeof(dark));
+        const int corner = 2 /*DWMWP_ROUND*/;
+        DwmSetWindowAttribute(hwnd_, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner,
+                              sizeof(corner));
     }
 
     void CenterOnParent() {
