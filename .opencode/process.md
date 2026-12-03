@@ -762,3 +762,14 @@ Checks run against the whole batch, not only this turn:
 - 编辑事故：edit 把 CMakeLists.txt 注释与 add_executable 拼到同一行导致 CMake 解析失败；已修复并重新 configure。
 - 绿证：view_size_tracker 3 tests / 24 checks / 0 fail；ui 154/934/0；C0 全量 0/0；ctest 117/117。
 - 未验证：真机 /multimon 空闲 CPU 与帧率改善（需多显示器 + Windows RDP 主机）。
+
+## batch975 进度（2026-11-08）
+
+- 缺陷：连接栏画 U+25C9 / U+21F1 / U+2715，但这三个码点在 Microsoft YaHei UI 中不存在（实测 GetGlyphIndicesW 全部返回 65535 MISSING），GDI 画成空方框 → 4 个按钮里 3 个是不可辨识的豆腐块。
+- 实测对照：U+25CB / U+2013 / U+25CF / U+2199 / U+00D7 / U+2573 ok；U+25FE / U+2716 / U+2717 / U+2A2F / U+2921 / U+292C / U+2592 / U+25A3 MISSING。
+- 修复：字形抽到 src/ui/connection_bar_glyphs.h 的 kBarGlyph* 常量（全部实测存在）；window_win32.cpp 引用常量，删除三个缺失码点。
+- 红证：connection_bar_paints_the_verified_glyphs 接线前 9 断言 FAIL；connection_bar_glyphs_exist_in_the_bar_font 用真实 GDI 查询。
+- 变异 2 组：kBarGlyphPinOn 改回 U+25C9 → 字体查询红；close 改回 L"\u2715" → 接线测试红（2 断言）。
+- 绿证：ui 156 tests / 944 checks / 0 fail；C0 全量 0/0；ctest 117/117。
+- 未验证：真机连接栏观感；其它 DPI 的字体回退差异（缺失是字体级，12/15/18/24px 均 MISSING）。
+- 注：探针 probe2.cpp 已删除，未进入产品代码。

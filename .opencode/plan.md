@@ -398,3 +398,16 @@
 - 编辑事故：一次 `edit` 把 CMakeLists.txt 的注释与 `add_executable` 拼到同一行，导致 CMake 解析失败；已修复并重新 configure 验证。
 - 验证：view_size_tracker 3 tests / 24 checks / 0 fail；ui 154/934/0；C0 全量 0 error / 0 warning；ctest 117/117（新增该套件）。
 - 未验证：真机 `/multimon` 下空闲 CPU 占用与帧率的实际改善（需多显示器 + Windows RDP 主机）。
+
+## batch975（2026-11-08）连接栏 5 个字形中 3 个在所用字体里不存在 —— 画成豆腐块
+
+- 缺陷：`PaintConnectionBar` 用 `Microsoft YaHei UI` 画 `U+25C9`(固定图钉)、`U+21F1`(还原)、`U+2715`(关闭) [READ: src/ui/window_win32.cpp 修复前 paint_button 四行]。
+- 实测证据（本机，真实 GDI，`GetGlyphIndicesW` + `GGI_MARK_NONEXISTING_GLYPHS`）：这三个码点均返回 **65535 MISSING**；对照 `U+25CB`/`U+2013` 为 ok。GDI 对缺失码点画**空方框（tofu）**，即 4 个按钮里 3 个是不可辨识的空白方块 —— 正面命中"又丑又难看"。
+- 候选实测：`U+25CF`(●) ok、`U+2199`(↙) ok、`U+00D7`(×) ok；`U+25FE`/`U+2716`/`U+2717`/`U+2573` 中只有 `U+2573` ok。
+- 修复：字形抽到 `src/ui/connection_bar_glyphs.h` 的 `kBarGlyph*` 常量（全部实测存在），`window_win32.cpp` 改为引用常量，删除三个缺失码点。
+- 为什么要抽头文件：测试必须拿**同一份**常量去问**真实 GDI 字体**；写在 paint 内联字符串里，测试只能做文本匹配，无法证明"这个字体有没有这个字"。
+- 红证 1：`connection_bar_glyphs_exist_in_the_bar_font`（真字体查询，修复前未接线时用旧码点会 MISSING）。
+- 红证 2：`connection_bar_paints_the_verified_glyphs`；接线前 9 断言 FAIL（5 个常量未使用 + 3 个缺失码点仍在）。
+- 变异 2 组：把 `kBarGlyphPinOn` 改回 `U+25C9` → 字体查询红（打印 "U+25C9 is MISSING"）；把 close 改回 `L"\u2715"` → 接线测试红（2 断言）。
+- 验证：ui 156 tests / 944 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 117/117。
+- 未验证：真机上连接栏四按钮的实际观感（需 Windows RDP 主机）；其它 DPI 下字体回退链可能有差异，但字号取自同一 DPI 规则，且缺失是**字体级**而非字号级（12/15/18/24 px 全部 MISSING）。

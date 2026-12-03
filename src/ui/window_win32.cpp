@@ -21,6 +21,7 @@
 #include "rtsc/clipboard/clipboard.h"
 #include "rtsc/clipboard/drop_files.h"
 #include "window_win32_d2d.h"
+#include "connection_bar_glyphs.h"
 #include "win32_frame_theme.h"
 
 #if defined(_WIN32)
@@ -1633,12 +1634,18 @@ class Win32Window final : public Window {
             SetTextColor(dc, RGB(235, 235, 235));
             DrawTextW(dc, glyph, -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         };
-        // Pinned shows a filled pin, unpinned an outline.
+        // Pinned shows a filled pin, unpinned an outline. Every glyph comes from
+        // connection_bar_glyphs.h, which the suite checks against the real GDI
+        // face: the previous set used three code points Microsoft YaHei UI does
+        // not carry (U+25C9, U+21F1, U+2715), so those three buttons rendered as
+        // empty tofu boxes.
         paint_button(ConnectionBarButton::kPin,
-                     bar_.pinned() ? L"\u25C9" : L"\u25CB");
-        paint_button(ConnectionBarButton::kRestore, L"\u21F1");
-        paint_button(ConnectionBarButton::kMinimize, L"\u2013");
-        paint_button(ConnectionBarButton::kClose, L"\u2715");
+                     bar_.pinned() ? rtsc::ui::kBarGlyphPinOn
+                                   : rtsc::ui::kBarGlyphPinOff);
+        paint_button(ConnectionBarButton::kRestore, rtsc::ui::kBarGlyphRestore);
+        paint_button(ConnectionBarButton::kMinimize,
+                     rtsc::ui::kBarGlyphMinimize);
+        paint_button(ConnectionBarButton::kClose, rtsc::ui::kBarGlyphClose);
 
         if (previous_font != nullptr) SelectObject(dc, previous_font);
     }

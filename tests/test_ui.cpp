@@ -6,6 +6,7 @@
 #include "rtsc/ui/display_enum.h"
 #include "rtsc/ui/window.h"
 #if defined(_WIN32)
+#include "connection_bar_glyphs.h"
 #include "win32_frame_theme.h"
 #endif
 
@@ -5071,5 +5072,100 @@ RTSC_TEST(win32_menu_popup_keeps_system_text_contrast) {
     if (!dark_opt_in) {
         CHECK(!has_call("MIM_BACKGROUND"));
         CHECK(!has_call("SetMenuInfo("));
+    }
+}
+
+// batch975: the connection bar's button glyphs must exist in the font the bar
+// actually creates. GDI draws a code point the face does not carry as a tofu
+// box, so this is not a cosmetic nicety: with U+25C9 / U+21F1 / U+2715 the pin,
+// restore and close buttons all rendered as empty rectangles -- three quarters
+// of the strip unreadable. Measured on this machine in Microsoft YaHei UI
+// (CreateBarFont's face): all three report MISSING while U+25CF, U+2199 and
+// U+00D7 are present. The test asks the real GDI face rather than trusting a
+// table, because a table cannot see which face the bar selected.
+RTSC_TEST(connection_bar_glyphs_exist_in_the_bar_font) {
+#if defined(_WIN32)
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (dc == nullptr) {
+        SkipTest("connection_bar_glyphs_exist_in_the_bar_font", "no DC");
+        return;
+    }
+    // Same face and height rule as Win32Window::CreateBarFont:
+    // height = button_size * 3 / 5 for the 96-DPI design size.
+    ConnectionBarConfig design;
+    const int height = design.button_size * 3 / 5;
+    HFONT font = CreateFontW(-height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH | FF_DONTCARE,
+                             L"Microsoft YaHei UI");
+    if (font == nullptr) {
+        DeleteDC(dc);
+        SkipTest("connection_bar_glyphs_exist_in_the_bar_font", "no font");
+        return;
+    }
+    HGDIOBJ previous = SelectObject(dc, font);
+    struct Glyph {
+        const char* what;
+        const wchar_t* text;
+    };
+    const Glyph glyphs[] = {
+        {"pin on", rtsc::ui::kBarGlyphPinOn},
+        {"pin off", rtsc::ui::kBarGlyphPinOff},
+        {"restore", rtsc::ui::kBarGlyphRestore},
+        {"minimize", rtsc::ui::kBarGlyphMinimize},
+        {"close", rtsc::ui::kBarGlyphClose},
+    };
+    int missing = 0;
+    for (const Glyph& g : glyphs) {
+        const wchar_t ch = g.text[0];
+        if (ch == 0) {
+            std::printf("      %s: empty glyph string\n", g.what);
+            ++missing;
+            continue;
+        }
+        WORD index = 0;
+        const wchar_t one[2] = {ch, 0};
+        GetGlyphIndicesW(dc, one, 1, &index, GGI_MARK_NONEXISTING_GLYPHS);
+        if (index == 0xFFFF) {
+            std::printf("      %s: U+%04X is MISSING from the bar font\n",
+                        g.what, static_cast<unsigned>(ch));
+            ++missing;
+        }
+    }
+    SelectObject(dc, previous);
+    DeleteObject(font);
+    DeleteDC(dc);
+    CHECK_EQ(missing, 0);
+#else
+    SkipTest("connection_bar_glyphs_exist_in_the_bar_font", "requires _WIN32");
+#endif
+}
+
+// ... and the bar must actually paint those constants, not its own copies: a
+// constant is only worth verifying if the paint routine uses it.
+RTSC_TEST(connection_bar_paints_the_verified_glyphs) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("connection_bar_paints_the_verified_glyphs",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("#include \"connection_bar_glyphs.h\"") !=
+          std::string::npos);
+    for (const char* name :
+         {"kBarGlyphPinOn", "kBarGlyphPinOff", "kBarGlyphRestore",
+          "kBarGlyphMinimize", "kBarGlyphClose"}) {
+        const bool used = src.find(name) != std::string::npos;
+        if (!used) std::printf("      %s is never painted\n", name);
+        CHECK(used);
+    }
+    // The three missing code points must be gone from the paint routine.
+    for (const char* gone : {"\\u25C9", "\\u21F1", "\\u2715"}) {
+        const bool still_there = src.find(gone) != std::string::npos;
+        if (still_there) std::printf("      %s is still painted\n", gone);
+        CHECK(!still_there);
     }
 }
