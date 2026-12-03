@@ -235,3 +235,12 @@
 - [x] 顺带定位此前两次“未复现的 ctest 失败”真身：fit_frame_under_16_7ms 是墙钟预算断言，ctest -j 8 并发时中位数 18–25ms、单独跑 3.2–6.5ms。已给 graphics 加 set_tests_properties(RUN_SERIAL TRUE)，之后 3 次 -j 8 全绿。此前把它记成“未复现”，现在有了机制性解释。
 - [x] C0 0 error / 0 warning；ctest 116/116（-j 8 连续 3 次）；graphics 177 tests/7233 checks；view 85 tests/8067 checks。
 - [ ] 未验证：真实 RDP 主机上拖动窗口的肉眼观感（需可达 Windows RDP 凭据）。
+
+## batch960（2026-11-08，连接栏每次鼠标移动都整条重绘）
+
+- [x] 缺陷：window_win32.cpp 的 WM_MOUSEMOVE 在连接栏可见时无条件 InvalidateBar()。指针只要不在栏上（例如在远程画面里拖动窗口），每次移动都让整条栏（实测 {0,0 2048x24}）重新失效并重绘。拖动远程窗口时鼠标移动按输入速率到达，条带每秒被重填几十次，叠在拖动自身的更新上——正是用户报告的闪烁来源之一。同一按钮内部移动也重绘，属纯浪费。
+- [x] 修复：只在悬停按钮真正变化时 InvalidateBar（进入不同按钮、从按钮移出到栏空白、离开栏进入画面各重绘一次）；栏内同按钮移动与画面内移动不再重绘。bar_hover_button_ 的清除与重绘解耦：只有从非 kNone 变为 kNone 才重绘，避免已隐藏的栏在指针移动时反复失效。
+- [x] 红证：window_win32_bar_repaints_only_when_the_hovered_button_changes。用 SendMessageW 同步派发（PollEvent 会泵 WM_PAINT 清空更新区，导致看不到失效），再用 GetUpdateRect 判断是否请求重绘。修复前 "strip repainted for a move to (100,120): {0,0 2048x24}" 与 "strip repainted while staying on one button" 两处失败。
+- [x] 变异 2 组：① 悬停判断加 `|| true` → 仅"同一按钮内移动"变红；② 追加无条件 InvalidateBar → "画面内移动"变红。两组各自命中不同断言，说明断言不是同一条判据的重复。
+- [x] 绿证：rtsc_ui_tests 146 tests / 867 checks / 0 fail；C0 0 error / 0 warning；ctest 116/116（-j 8）。
+- [ ] 未验证：真机拖动时闪烁的肉眼观感（需可达 Windows RDP 凭据）。

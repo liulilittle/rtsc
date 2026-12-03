@@ -814,19 +814,23 @@ class Win32Window final : public Window {
                 // the bar is not forwarded to the remote desktop: it is our
                 // overlay, not part of the remote surface.
                 bar_.OnMouseMove(mx, my, ConnectionBar::Clock::now());
+                // Only a change of the hovered button changes the strip's
+                // pixels. Repainting the whole strip on every move made a drag
+                // inside the remote picture (which streams mouse moves at the
+                // input rate) re-fill the strip dozens of times per second on
+                // top of the drag's own updates -- visible flicker.
                 if (bar_.visible() && my >= 0 && my < bar_.height()) {
-                    // Record which button the pointer is over so the paint can
-                    // answer it. Without this the bar repainted on every move
-                    // but drew every button identically, so the pointer got no
-                    // feedback at all.
-                    bar_hover_button_ =
+                    const ConnectionBarButton hovered =
                         bar_.HitTest(mx, my, surface_.width());
-                    InvalidateBar();
+                    if (hovered != bar_hover_button_) {
+                        bar_hover_button_ = hovered;
+                        InvalidateBar();
+                    }
                     return true;
                 }
-                if (bar_.visible()) {
+                if (bar_hover_button_ != ConnectionBarButton::kNone) {
                     bar_hover_button_ = ConnectionBarButton::kNone;
-                    InvalidateBar();
+                    if (bar_.visible()) InvalidateBar();
                 }
 
                 InputEvent e;

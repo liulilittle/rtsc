@@ -4361,6 +4361,106 @@ RTSC_TEST(window_win32_connection_bar_has_hover_feedback) {
 #endif
 }
 
+// Batch960: the fullscreen connection bar invalidated the WHOLE strip on every
+// WM_MOUSEMOVE while it was visible, even for a move deep inside the remote
+// picture where no button state changed. Dragging a window inside the remote
+// desktop streams mouse moves at the input rate, so the strip was re-filled
+// dozens of times per second on top of the drag's own updates -- a flicker
+// source the report describes.
+//
+// The contract: a mouse move invalidates the strip ONLY when the hovered button
+// actually changed. The move is dispatched with SendMessageW so no WM_PAINT runs
+// in between (PollEvent pumps it and clears the region, which would make this
+// check unable to see the invalidation at all); GetUpdateRect then reports
+// exactly whether the move asked for a repaint.
+RTSC_TEST(window_win32_bar_repaints_only_when_the_hovered_button_changes) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(320, 240, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_bar_repaints_only_when_the_hovered_button_changes",
+                 why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    if (hwnd == nullptr) {
+        w->Close();
+        SkipTest("window_win32_bar_repaints_only_when_the_hovered_button_changes",
+                 "no HWND");
+        return;
+    }
+
+    // Enter fullscreen and reveal the bar from the top edge. x=10 is blank
+    // strip, not a button, so the hover starts at kNone.
+    w->SetFullscreen(true);
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    CHECK(w->connection_bar_visible());
+    const int width = static_cast<int>(w->surface().width());
+
+    // Paint once so the window starts from an empty update region.
+    w->surface().Fill(20, 30, 40, 255);
+    w->Present();
+    UpdateWindow(hwnd);
+    RECT pending{};
+
+    // A move deep inside the remote picture: the pointer is nowhere near the
+    // strip and no button is hovered before or after, so nothing in the strip
+    // can change and no repaint may be requested.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(100, 120));
+    const bool repaint_inside_picture = GetUpdateRect(hwnd, &pending, FALSE) != 0;
+    if (repaint_inside_picture) {
+        std::printf("      strip repainted for a move to (100,120): {%ld,%ld "
+                    "%ldx%ld}\n",
+                    static_cast<long>(pending.left),
+                    static_cast<long>(pending.top),
+                    static_cast<long>(pending.right - pending.left),
+                    static_cast<long>(pending.bottom - pending.top));
+        UpdateWindow(hwnd);
+    }
+    CHECK(!repaint_inside_picture);
+
+    // A second such move: still no change, still no repaint.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(140, 160));
+    const bool repaint_inside_picture2 =
+        GetUpdateRect(hwnd, &pending, FALSE) != 0;
+    if (repaint_inside_picture2) UpdateWindow(hwnd);
+    CHECK(!repaint_inside_picture2);
+
+    // Moving onto the restore button MUST repaint: the hover tone has to appear.
+    // Button order right-to-left is close, minimize, restore, pin; at 96 DPI
+    // restore spans x = width-66 .. width-46, y = 2 .. 22.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(width - 56, 10));
+    CHECK(GetUpdateRect(hwnd, &pending, FALSE) != 0);
+    UpdateWindow(hwnd);
+
+    // Moving within the SAME button must not repaint again: the hover tone is
+    // already on screen.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(width - 60, 12));
+    const bool repaint_same_button = GetUpdateRect(hwnd, &pending, FALSE) != 0;
+    if (repaint_same_button) {
+        std::printf("      strip repainted while staying on one button\n");
+        UpdateWindow(hwnd);
+    }
+    CHECK(!repaint_same_button);
+
+    // Leaving the strip for the picture must repaint once (the hover tone has to
+    // come off), and staying there must not.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(100, 200));
+    CHECK(GetUpdateRect(hwnd, &pending, FALSE) != 0);
+    UpdateWindow(hwnd);
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(120, 210));
+    const bool repaint_after_leaving = GetUpdateRect(hwnd, &pending, FALSE) != 0;
+    if (repaint_after_leaving) UpdateWindow(hwnd);
+    CHECK(!repaint_after_leaving);
+
+    w->Close();
+#else
+    SkipTest("window_win32_bar_repaints_only_when_the_hovered_button_changes",
+             "requires _WIN32");
+#endif
+}
+
+
 
 // Batch948: the popup was tinted #1E1F24 through MIM_BACKGROUND while the item
 // glyphs stayed in COLOR_MENUTEXT, measured 0x000000 against COLOR_MENU

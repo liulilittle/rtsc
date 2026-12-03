@@ -584,3 +584,12 @@ Checks run against the whole batch, not only this turn:
 - 顺带：graphics 套件加 RUN_SERIAL，消除 fit_frame_under_16_7ms 在 -j 8 下的假失败（此前两次记为“未复现”）。
 - 证据：C0 0/0；ctest 116/116 ×3；graphics 177/7233；view 85/8067。
 - 未验证：真机拖动观感（需可达 RDP 主机）。
+
+## batch960 进度（2026-11-08）
+
+- 缺陷：连接栏可见时，WM_MOUSEMOVE 无条件 InvalidateBar()；指针在远程画面里拖动时每次移动都让整条栏（实测 {0,0 2048x24}）失效重绘。同按钮内移动也重绘。
+- 修复：只在悬停按钮真正变化时重绘；bar_hover_button_ 的清除与重绘解耦。
+- 红证：window_win32_bar_repaints_only_when_the_hovered_button_changes（SendMessageW + GetUpdateRect，避开 PollEvent 泵 WM_PAINT 的干扰）。
+- 变异 2 组：`|| true`（同按钮内移动变红）、无条件 InvalidateBar（画面内移动变红）。
+- 证据：ui 146/867/0；C0 0/0；ctest 116/116。
+- 未验证：真机拖动观感。
