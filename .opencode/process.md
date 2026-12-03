@@ -621,3 +621,14 @@ Checks run against the whole batch, not only this turn:
 - 测试自身修正：初版在全屏前读 surface 宽（320），而全屏 resize 到显示器宽，正确结果被判 FAIL；改为全屏后读取。
 - C0 0/0；ctest 116/116（-j 8）。
 - 未验证：真机全屏栏出现的肉眼观感（窗口级截图受禁令限制）。
+
+## batch964 进度（2026-11-08）
+
+- 缺陷：光标形状变化（kPtrDefault / kColorPointer / kPointer / kCachedPointer / kLargePointer / kPtrNull）全部走 coarse_dirty（整屏标脏），而光标位置变化早已是精确小矩形。拖动远程窗口时光标形状每秒切换多次 → 每次整帧 rescale + RGBA→BGRA。
+- 修复：新增 MarkPointerSpriteDirty()（pointer−origin−hotspot + 当前精灵尺寸，隐藏态不标）；形状路径改为"标旧框 → 换状态 → 标新框"。
+- 红证：graphics_pointer_shape_change_dirties_only_the_cursor_box，修复前 2073600 px / box {0,0 1920x1080}，2 checks FAIL。
+- 绿证：4 px / 1 rect / box {900,600 2x2}；graphics 178/7240/0。
+- 变异：删掉形状更新后的标脏 → 2 checks 红；恢复后绿。
+- 编辑事故（已自纠，提交前读回发现）：误删 MarkSurfaceRectDirty 的空尺寸守卫；把换行并进注释行。最终 diff 仅含实际改动。
+- C0 全量 0 error / 0 warning；ctest 116/116。
+- 未验证：真机拖动观感。

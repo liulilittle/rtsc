@@ -275,3 +275,15 @@
 - [x] 测试自身缺陷已纠正：初版在 `SetFullscreen(true)` 之前读 surface 宽度（320），而全屏会 resize 到显示器宽度，正确的 `{0,0 2048x24}` 被判成 FAIL。宽度改为全屏后读取（4521 的 want 2048）。
 - [x] C0 0 error / 0 warning；ctest 116/116（-j 8）。
 - [ ] 未验证：真机全屏下栏出现的肉眼观感（窗口级截图受禁令限制，且需可达 Windows RDP 主机）。
+
+## batch964（2026-11-08，光标形状变化导致整屏重绘 —— 拖动卡顿的直接来源）
+
+- [x] 缺陷：光标形状变化的四条路径（kPtrDefault / kColorPointer+kPointer / kCachedPointer / kLargePointer / kPtrNull）都设 `coarse_dirty = true`（整屏标脏）；而光标**位置**变化早已是精确小矩形 [READ: src/client/graphics.cpp:419-425, 448-472, 478-495, 497-514, 516-524]。拖动远程窗口时光标在箭头/调整大小/文本 I 型之间每秒切换多次，每次形状变化都强制整帧 rescale + RGBA→BGRA，fit/缩小视图下这是整屏重采样——正是用户报告的卡顿/撕裂加剧源。
+- [x] 修复：新增 `MarkPointerSpriteDirty()`（按 pointer−origin−hotspot 与当前精灵尺寸标脏，隐藏态不标），四条形状路径改为"标旧框 → 换状态 → 标新框"。
+- [x] 红证：`graphics_pointer_shape_change_dirties_only_the_cursor_box`，修复前 "shape change dirty: 2073600 px over 1 rects, box {0,0 1920x1080}"，2 checks FAIL。
+- [x] 绿证：修复后 "shape change dirty: 4 px over 1 rects, box {900,600 2x2}"，178 tests / 7240 checks / 0 fail。
+- [x] 变异：删掉形状更新后的 `MarkPointerSpriteDirty()` → 该测试 2 checks 变红（`!rects.empty()` 与 `covers_new`）；恢复后全绿。
+- [x] 变异轮次的一个观察（已排除）：同一轮 `fit_frame_under_16_7ms` 也报红，但那轮机器被并发占用；恢复后重跑实测 4.55/6.96/4.34/3.36 ms（限 16.7），不是产品缺陷。
+- [x] 顺带修正我自己引入的两处编辑事故：一次误删 `MarkSurfaceRectDirty` 的 `w <= 0 || h <= 0` 守卫、一次把换行并进注释行；两处都在提交前被读回发现并原样恢复，最终 diff 仅含实际改动。
+- [x] C0 0 error / 0 warning（全量 ninja）；ctest 116/116（-j 8）。
+- [ ] 未验证：真机拖动时的肉眼观感（需可达 Windows RDP 主机）；光标精灵框与实际绘制热点在非 1:1 缩放下的对应关系沿用 DrawCursor 的既有规则，未新增测试。

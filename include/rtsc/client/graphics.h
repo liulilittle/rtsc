@@ -489,6 +489,12 @@ class GraphicsPipeline {
     // the rest of the desktop.
     void MarkSurfaceRectDirty(int dst_x, int dst_y, int w, int h);
 
+    // Marks the surface rectangle the composited pointer currently occupies
+    // (pointer position minus virtual-desktop origin minus hotspot, sized by
+    // the cached colour shape or the fallback arrow). A pointer shape change
+    // repaints only that sprite; it is NOT a whole-surface change.
+    void MarkPointerSpriteDirty();
+
     // Adds one already-clipped, non-empty surface rectangle to the dirty set:
     // merges it into an existing rectangle when they intersect or when the
     // union grows the covered area by less than the merge threshold, appends

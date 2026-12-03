@@ -418,9 +418,12 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
             }
             case proto::FastPathUpdateCode::kPtrDefault: {
                 // TS_PTR_DEFAULT_ATTR (0x6, no payload): show the system arrow.
+                // The OLD sprite box must be repainted too (it may have been a
+                // different size or hotspot), so mark it before swapping state.
+                MarkPointerSpriteDirty();
                 cursor_style_ = kArrow;
                 cached_pointer_.valid_shape = false;  // fall back to the arrow
-                coarse_dirty = true;
+                MarkPointerSpriteDirty();
                 ++drawn;  // the style change must repaint
                 break;
             }
@@ -444,6 +447,8 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
                     update.code == proto::FastPathUpdateCode::kPointer;
                 if (DecodeColorPointerUpdate(update.data, decoded,
                                              /*has_xor_bpp=*/has_bpp)) {
+                    // Repaint the shape being replaced, then the new one.
+                    MarkPointerSpriteDirty();
                     cursor_style_ = kArrow;
                     cached_pointer_ = decoded;
                     // Store into the pointer cache at the index carried by the update, so a later
@@ -464,7 +469,7 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
                             pointer_cache_[idx] = decoded;
                         }
                     }
-                    coarse_dirty = true;
+                    MarkPointerSpriteDirty();
                     ++drawn;
                 } else {
                     ++pointer_decode_fail_count_;  // batch462
@@ -481,9 +486,10 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
                         update.data[0] | (update.data[1] << 8));
                     if (idx < pointer_cache_.size() &&
                         pointer_cache_[idx].valid_shape) {
+                        MarkPointerSpriteDirty();
                         cached_pointer_ = pointer_cache_[idx];
                         cursor_style_ = kArrow;
-                        coarse_dirty = true;
+                        MarkPointerSpriteDirty();
                         ++drawn;
                     }
                 }
@@ -497,8 +503,9 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
                 // Same decode path as the color pointer, but the length fields
                 // are 4 bytes wide.
                 if (DecodeLargePointerUpdate(update.data, cached_pointer_)) {
+                    MarkPointerSpriteDirty();
                     cursor_style_ = kArrow;
-                    coarse_dirty = true;
+                    MarkPointerSpriteDirty();
                     ++drawn;
                 } else {
                     // batch476: a rejected large pointer must be counted like
@@ -511,9 +518,11 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
             case proto::FastPathUpdateCode::kPtrNull: {
                 ++pointer_update_count_;  // batch462
                 // TS_PTR_NULL_ATTR (0x5, no payload): the server hides the
-                // pointer (e.g. over a hidden-cursor surface).
+                // pointer (e.g. over a hidden-cursor surface). The sprite that
+                // is on screen must be repainted away, so mark its box BEFORE
+                // the style becomes kHidden (which paints nothing).
+                MarkPointerSpriteDirty();
                 cursor_style_ = kHidden;
-                coarse_dirty = true;
                 ++drawn;
                 break;
             }
@@ -796,6 +805,30 @@ void GraphicsPipeline::MarkSurfaceRectDirty(int dst_x, int dst_y, int w,
                                                 : surface_.height();
     if (x0 >= x1 || y0 >= y1) return;  // nothing landed
     MarkDirtyRect(Rect{x0, y0, x1, y1});
+}
+
+// Marks the surface rectangle the composited pointer occupies right now. A
+// pointer SHAPE change alters only the sprite painted under the pointer, not
+// every pixel of the desktop, so marking it as a rectangle is what keeps a
+// drag inside a remote session from re-scaling the whole frame every time the
+// server alternates the cursor between the arrow, the sizing cursors and the
+// text I-beam. The sprite is drawn at (pointer - origin - hotspot) in surface
+// coordinates by DrawCursor, so this uses the same origin subtraction; the
+// extent falls back to the built-in arrow when no colour shape is cached.
+void GraphicsPipeline::MarkPointerSpriteDirty() {
+    if (!has_pointer_) return;
+    // A hidden pointer paints nothing, so a shape change under it changes no
+    // pixel. Only a visible sprite has a box to repaint.
+    if (cursor_style_ != kArrow) return;
+    const int sprite_w = cached_pointer_.valid_shape ? cached_pointer_.width
+                                                     : kArrowWidth;
+    const int sprite_h = cached_pointer_.valid_shape ? cached_pointer_.height
+                                                      : kArrowHeight;
+    const int hot_x = cached_pointer_.valid_shape ? cached_pointer_.hot_x : 0;
+    const int hot_y = cached_pointer_.valid_shape ? cached_pointer_.hot_y : 0;
+    MarkSurfaceRectDirty(static_cast<int>(pointer_x_) - origin_x_ - hot_x,
+                         static_cast<int>(pointer_y_) - origin_y_ - hot_y,
+                         sprite_w, sprite_h);
 }
 
 void GraphicsPipeline::MarkOffscreenRectDirty(uint16_t surface_id, int x, int y,

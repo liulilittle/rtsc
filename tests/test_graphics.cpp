@@ -1978,6 +1978,90 @@ RTSC_TEST(graphics_surface_commands_blit_nscodec_bitmap) {
     CHECK_EQ(a, static_cast<uint8_t>(0xFF));
 }
 
+// batch964: a pointer SHAPE change is rectangle-addressed in draw space, just
+// like a pointer move. The shape update used to set coarse_dirty (whole-surface
+// repaint), so dragging a window inside a remote desktop -- where the server
+// alternates the pointer between the arrow, the sizing cursors and the text
+// I-beam many times per second -- forced a full-desktop rescale and re-upload
+// on every alternation. At fit/downscale that is a full-screen resample plus a
+// full-screen RGBA->BGRA conversion per shape change, which is the stutter the
+// report describes.
+//
+// The contract asserted here: the dirty set after a shape change must stay
+// small and must cover the cursor's sprite box. A whole-surface rectangle makes
+// the smallness assertion vacuous, so the box guard is checked explicitly.
+RTSC_TEST(graphics_pointer_shape_change_dirties_only_the_cursor_box) {
+    GraphicsPipeline g(1920, 1080);
+
+    // Put the pointer well away from the origin so a whole-screen fallback is
+    // distinguishable from the sprite box.
+    const uint16_t px = 900;
+    const uint16_t py = 600;
+    {
+        ByteWriter w;
+        w.u8(0x00);
+        w.u8(0x09);
+        w.u8(0x08);
+        w.u16le(4);
+        w.u16le(px);
+        w.u16le(py);
+        const auto start = w.take();
+        FastPathOutputPdu parsed;
+        CHECK(FastPathOutputPdu::parse(start.data(), start.size(), parsed) ==
+              Status::Ok);
+        CHECK_EQ(g.ApplyFastPathOutput(parsed), 1);
+    }
+    g.clear_dirty();
+
+    // A pointer shape update (code 11, the xorBpp-prefixed form real Windows
+    // servers send) carrying a valid 2x2 32bpp sprite.
+    ByteWriter b;
+    b.u16le(32);             // xorBpp
+    b.u16le(0);              // cacheIndex
+    b.u16le(0); b.u16le(0);  // hotSpot
+    b.u16le(2);              // width
+    b.u16le(2);              // height
+    b.u16le(4);              // lengthAndMask (2 rows * align2(ceil(2/8))=2)
+    b.u16le(16);             // lengthXorMask (2 rows * 2 px * 4 bytes)
+    for (int i = 0; i < 4 + 16; ++i) b.u8(0xFF);
+    FastPathUpdate upd;
+    upd.code = FastPathUpdateCode::kPointer;
+    upd.data = b.take();
+    FastPathOutputPdu pdu;
+    pdu.flags = 0;
+    pdu.updates.push_back(upd);
+    CHECK_EQ(g.ApplyFastPathOutput(pdu), 1);
+
+    const Rect d = g.dirty_region();
+    // Guard: a whole-surface fallback makes every "small" assertion vacuous.
+    CHECK(!(d.left == 0 && d.top == 0 && d.right == 1920 && d.bottom == 1080));
+
+    const std::vector<Rect>& rects = g.dirty_regions();
+    CHECK(!rects.empty());
+    long long covered = 0;
+    for (const Rect& r : rects) {
+        covered += static_cast<long long>(r.width()) * r.height();
+    }
+    std::printf("      shape change dirty: %lld px over %zu rects, box"
+                " {%d,%d %dx%d}\n",
+                covered, rects.size(), d.left, d.top, d.width(), d.height());
+    // Two sprites (old arrow 12x19, new 2x2 at the same spot) plus slack; a
+    // whole-desktop repaint is 2,073,600 px, which this catches by orders of
+    // magnitude.
+    CHECK(covered < 64 * 64);
+
+    // The new sprite box must be covered, or the shape would not be uploaded.
+    bool covers_new = false;
+    for (const Rect& r : rects) {
+        if (r.left <= px && r.top <= py && r.right >= px + 2 &&
+            r.bottom >= py + 2) {
+            covers_new = true;
+            break;
+        }
+    }
+    CHECK(covers_new);
+}
+
 // A color-pointer update (code 9) carries a pointer shape, which the pipeline
 // does not implement yet. It must not clear or corrupt the current pointer
 // state: a shape update the client cannot draw must leave the previous
