@@ -930,3 +930,7 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [batch966][一条转换语句的两个缓冲区各有自己的行距，禁止共用一个宽度][PresentRect 用 dib_w 同时算目标与源行距；surface_ 与 DIB 宽度不同时（Resize 已改 surface_ 而 RecreateBitmap 失败）每源行偏移错误，变小还会越界读。同型的 ConvertWholeSurfaceToDib 早已分开 row_bytes/src_row，说明这是单点疏忽不是设计。Next: 任何"从 A 拷到 B"的跨缓冲区循环，必须分别命名 A 的行距与 B 的行距，禁止用同一个变量推导两者。]
 [batch966][同一套件里 PostMessageW+PollEvent 的测试会间歇失败，SendMessageW 才确定][window_win32_connection_bar_restore_exits_fullscreen 用 PostMessageW 投递鼠标消息再 PollEvent，消息泵可能把两条消息合并/顺序变化，约 1/6 概率 ev.kind==kNone。Next: 需要确定性的 UI 测试必须用 SendMessageW 同步派发；PostMessageW 只用于测"异步投递本身"的行为。]
 [batch966][结构测试解析函数实参必须做完整括号配对，find(')') 会被内层 cast 截断][首版用 body.find(')') 定位 RgbaToBgra 实参结尾，结果停在 static_cast<uint8_t*>(...) 的右括号，逗号永远找不到。Next: 解析实参列表必须逐字符跟踪括号深度，不能用 find 找最近的右括号。]
+
+[batch967][overlay 的"归我"判定必须看事件归属，不能只看坐标是否落在覆盖区][连接栏对栏带内的所有鼠标消息无条件 return true，包括本窗口已转发给远端的按下所引发的 move 与 release。坐标落在栏上不等于该事件属于栏：判断依据是"这个按钮的按下是否由本窗口转发过"（held_buttons_ 位）。Next: 任何 client-side overlay（栏、浮动工具条、自绘 HUD）接管输入前，必须有一个"该输入是否已被下游消费/转发"的状态位；只看命中测试必然吞掉跨越边界的连续手势。]
+[batch967][同一语义的分支散落多处时，缺陷常只修一半]["栏内消息归栏"这一语义在 move 分支与 button 分支各写了一次，两处独立 return true。第一次只改 move 仍会吞 release，变异 1 绿而变异 2 红就是信号。Next: 修一处命中测试/归属判定前，必须枚举同一语义的全部出现点（grep 该条件表达式），逐点判断，并让每点各有能击穿它的断言。]
+[batch967][提前算共用值时必须删掉原处的重复计算，否则是两类缺陷共用一份判据][把 button/down 提到分支前复用后，函数下方仍留着相同的一段三元表达式；两处若漂移就会让"转发过的按钮"判定与实际发送的按钮不同。Next: 为复用而移动计算时，同一次编辑里删除原处，不要留下双份真值。]

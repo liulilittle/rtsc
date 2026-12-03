@@ -310,3 +310,11 @@
 - [x] 测试自身缺陷（我引入并纠正）：首版用 `find(')')` 找实参结尾，被 `static_cast<uint8_t*>(...)` 的右括号截断，comma 解析失败；改为完整括号配对。
 - [x] C0 全量 0 error / 0 warning；ctest 116/116（-j 8）。
 - [ ] 未验证：`RecreateBitmap` 失败后继续 PresentRect 的真实路径（当前无注入手段），断言锁定的是源码契约（源行距来自 surface_.width()），不是端到端行为。
+## batch967（2026-11-08，连接栏 overlay 吞掉已转发的拖动，远端窗口粘住光标）
+
+- [x] 缺陷：全屏连接栏把落在 24px 栏带内的鼠标消息**无条件 `return true`** 吞掉——包括本窗口**已经转发给远端的按下**所对应的移动与释放。[READ: src/ui/window_win32.cpp:847-851, 889-916 修复前]。在栏带处拖动即冻结（move 被吞），松手被吞则远端只见过 down、永远等不到 up，远端窗口粘在指针上跟着走——正是用户报告的"拖动里面的窗口"异常。
+- [x] 半边证据：move 路径与 button 路径**各自独立**吞消息（两处 `return true`），只改一处仍会漏。这就是两条断言的来源。
+- [x] 修复：① move 仅在 `held_buttons_ == 0` 时才把指针当栏内悬停处理；② 释放仅当该按钮**未被本窗口转发过**（`(held_buttons_ & bit) == 0`）才归栏，否则照常转发。按下仍归栏（栏是自己的 chrome）。顺带把重复的 button/down 计算提到分支之前复用（C6 禁止重复知识）。
+- [x] 红证：`window_win32_bar_does_not_swallow_a_forwarded_drag`。变异 1（恢复 move 无条件吞）→ "move over the strip was swallowed"，3 断言红；变异 2（让 `release_of_forwarded` 恒 false）→ "release over the strip was swallowed"，另 3 断言红。两组命中**不同**断言，说明两条判据不是同一条的重复。
+- [x] 绿证：恢复后 ui 149 tests / 906 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
+- [ ] 未验证：真机全屏拖动时远端窗口是否确实跟随（需可达 Windows RDP 主机，凭据仍受阻于 docs/real-server-investigation.md）。

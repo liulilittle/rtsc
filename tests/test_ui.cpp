@@ -4645,6 +4645,107 @@ RTSC_TEST(window_win32_bar_repaints_when_the_top_edge_reveals_it) {
 
 
 
+// batch967: the connection-bar overlay swallowed input that belonged to the
+// remote desktop. Both the move path and the button path returned true for any
+// point inside the strip, so a drag that STARTED in the picture and crossed the
+// top edge stopped reaching the server (the window froze under the pointer) and
+// its release was eaten on the strip: the remote saw the press and never the
+// release, leaving its window latched to the cursor. That is exactly the
+// "dragging a window inside the session goes wrong" report.
+//
+// The strip may still claim a PRESS that starts on it (that is its own chrome),
+// but it must not claim a move or a release while a button this window already
+// forwarded is down.
+RTSC_TEST(window_win32_bar_does_not_swallow_a_forwarded_drag) {
+#if defined(_WIN32)
+    _putenv_s("RTSC_RENDER", "gdi");
+    std::string why;
+    auto w = CreateWindow(320, 240, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_bar_does_not_swallow_a_forwarded_drag", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    if (hwnd == nullptr) {
+        w->Close();
+        SkipTest("window_win32_bar_does_not_swallow_a_forwarded_drag",
+                 "no HWND");
+        return;
+    }
+    w->SetFullscreen(true);
+    // Reveal the bar at the top edge; the strip is now overlaying the picture.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    CHECK(w->connection_bar_visible());
+
+    InputEvent ev;
+    while (w->PollEvent(ev)) {
+    }
+
+    // Press well inside the remote picture: this press belongs to the server.
+    const int picture_y = 200;
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(100, picture_y));
+    CHECK(w->PollEvent(ev));
+    CHECK(ev.kind == InputEvent::Kind::kMouseButton);
+    CHECK_EQ(static_cast<int>(ev.button), 1);
+    CHECK(ev.button_down);
+    CHECK_EQ(static_cast<int>(ev.x), 100);
+    CHECK_EQ(static_cast<int>(ev.y), picture_y);
+
+    // The drag reaches the strip: the move must still reach the server, or the
+    // remote window stops following the pointer exactly at the top edge.
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100, 10));
+    const bool got_move = w->PollEvent(ev);
+    if (got_move) {
+        std::printf("      move over the strip forwarded as kind=%d at (%u,%u)\n",
+                    static_cast<int>(ev.kind), static_cast<unsigned>(ev.x),
+                    static_cast<unsigned>(ev.y));
+    } else {
+        std::printf("      move over the strip was swallowed by the bar\n");
+    }
+    CHECK(got_move);
+    CHECK(ev.kind == InputEvent::Kind::kMouseMove);
+    CHECK_EQ(static_cast<int>(ev.x), 100);
+    CHECK_EQ(static_cast<int>(ev.y), 10);
+
+    // And the release, delivered on the strip, must reach the server too: it
+    // is the up of a press the server already saw.
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(100, 10));
+    const bool got_up = w->PollEvent(ev);
+    if (got_up) {
+        std::printf("      release over the strip forwarded as kind=%d down=%d\n",
+                    static_cast<int>(ev.kind),
+                    static_cast<int>(ev.button_down));
+    } else {
+        std::printf("      release over the strip was swallowed by the bar\n");
+    }
+    CHECK(got_up);
+    CHECK(ev.kind == InputEvent::Kind::kMouseButton);
+    CHECK_EQ(static_cast<int>(ev.button), 1);
+    CHECK(!ev.button_down);
+
+    // A press that STARTS on the strip is still the bar's own chrome and must
+    // not reach the remote desktop.
+    while (w->PollEvent(ev)) {
+    }
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10));
+    InputEvent swallowed;
+    const bool leaked = w->PollEvent(swallowed);
+    if (leaked) {
+        std::printf("      bar click leaked to the remote as kind=%d\n",
+                    static_cast<int>(swallowed.kind));
+    }
+    CHECK(!leaked);
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(10, 10));
+    while (w->PollEvent(ev)) {
+    }
+    w->Close();
+#else
+    SkipTest("window_win32_bar_does_not_swallow_a_forwarded_drag",
+             "requires _WIN32");
+#endif
+}
+
 // Batch948: the popup was tinted #1E1F24 through MIM_BACKGROUND while the item
 // glyphs stayed in COLOR_MENUTEXT, measured 0x000000 against COLOR_MENU
 // 0xF0F0F0 on this machine. Black on #1E1F24 is 1.28:1, against the 4.5:1

@@ -655,3 +655,15 @@ Checks run against the whole batch, not only this turn:
 - 我的测试缺陷已纠：find(')') 被 static_cast 的右括号截断导致 comma 解析失败，改为完整括号配对。
 - C0 全量 0/0；ctest 116/116。
 - 未验证：RecreateBitmap 失败后继续 PresentRect 的真实路径（无注入手段）；断言是源码契约级。
+
+## batch967 进度（2026-11-08）
+
+- 缺陷：全屏连接栏把栏带内的鼠标消息无条件 return true，连带吞掉本窗口已转发按下的 move 与 release。
+- 后果：拖动跨到顶部时远端窗口冻结；松手被吞 → 远端只见过 down，窗口粘光标跟着走。
+- 两处独立吞点：WM_MOUSEMOVE 的栏内分支、WM_MOUSEBUTTON* 的栏内分支。只修一处仍漏。
+- 修复：move 仅在 held_buttons_==0 时按栏内处理；release 仅在该按钮未被转发过时才归栏。按下仍归栏。
+- 顺带把重复的 button/down 计算提前复用，消除两处同型重复（C6）。
+- 红证/绿证：window_win32_bar_does_not_swallow_a_forwarded_drag；变异 2 组各命中不同断言（move 3 红 / release 3 红）；恢复后 149/906/0。
+- C0 全量 0/0；ctest 116/116。
+- 评论为陈述当前事实（capture 语义），无历史叙事。
+- 未验证：真机全屏拖动跟随（需可达 RDP 主机）。

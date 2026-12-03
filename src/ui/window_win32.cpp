@@ -836,12 +836,20 @@ class Win32Window final : public Window {
                     bar_hover_button_ = ConnectionBarButton::kNone;
                     InvalidateBar();
                 }
+                // While a button this window forwarded is held, the pointer
+                // belongs to the remote: SetCapture keeps delivering the moves
+                // here, and swallowing the ones that cross the strip froze a
+                // remote window being dragged towards the top edge (it stopped
+                // following the pointer, then jumped when the release arrived
+                // at a strip coordinate).
+                const bool remote_drag = held_buttons_ != 0;
                 // Only a change of the hovered button changes the strip's
                 // pixels. Repainting the whole strip on every move made a drag
                 // inside the remote picture (which streams mouse moves at the
                 // input rate) re-fill the strip dozens of times per second on
                 // top of the drag's own updates -- visible flicker.
-                if (bar_.visible() && my >= 0 && my < bar_.height()) {
+                if (!remote_drag && bar_.visible() && my >= 0 &&
+                    my < bar_.height()) {
                     const ConnectionBarButton hovered =
                         bar_.HitTest(mx, my, surface_.width());
                     if (hovered != bar_hover_button_) {
@@ -877,9 +885,35 @@ class Win32Window final : public Window {
                 const int by = GET_Y_LPARAM(lp);
                 last_mouse_x_ = bx;
                 last_mouse_y_ = by;
+                // Button number and direction are needed before the bar
+                // branches: the forwarded-release test below keys off both.
+                uint8_t button = 0;
+                if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP) {
+                    // GET_XBUTTON_WPARAM is 1 for X1 and 2 for X2.
+                    button = static_cast<uint8_t>(3 + GET_XBUTTON_WPARAM(wp));
+                } else {
+                    button = (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)
+                                 ? 1
+                                 : (msg == WM_RBUTTONDOWN ||
+                                    msg == WM_RBUTTONUP)
+                                       ? 2
+                                       : 3;
+                }
+                const bool down = (msg == WM_LBUTTONDOWN ||
+                                   msg == WM_RBUTTONDOWN ||
+                                   msg == WM_MBUTTONDOWN ||
+                                   msg == WM_XBUTTONDOWN);
                 // A click on the fullscreen connection bar belongs to the
-                // overlay: run its button action and never forward it.
-                if (bar_.visible() && by >= 0 && by < bar_.height()) {
+                // overlay: run its button action and never forward it. A
+                // RELEASE of a button this window already forwarded does not:
+                // the remote saw the press and must see the release, or its
+                // window keeps the button latched and the drag never ends. The
+                // press that is still held says it started in the picture, not
+                // on the strip.
+                const bool release_of_forwarded =
+                    !down && (held_buttons_ & (1u << button)) != 0;
+                if (!release_of_forwarded && bar_.visible() && by >= 0 &&
+                    by < bar_.height()) {
                     if (msg == WM_LBUTTONDOWN) {
                         const ConnectionBarButton hit =
                             bar_.HitTest(bx, by, surface_.width());
@@ -919,22 +953,7 @@ class Win32Window final : public Window {
                 e.kind = InputEvent::Kind::kMouseButton;
                 e.x = static_cast<uint16_t>(bx < 0 ? 0 : bx);
                 e.y = static_cast<uint16_t>(by < 0 ? 0 : by);
-                if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP) {
-                    // GET_XBUTTON_WPARAM is 1 for X1 and 2 for X2.
-                    e.button = static_cast<uint8_t>(
-                        3 + GET_XBUTTON_WPARAM(wp));
-                } else {
-                    e.button = (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)
-                                   ? 1
-                                   : (msg == WM_RBUTTONDOWN ||
-                                      msg == WM_RBUTTONUP)
-                                         ? 2
-                                         : 3;
-                }
-                const bool down = (msg == WM_LBUTTONDOWN ||
-                                   msg == WM_RBUTTONDOWN ||
-                                   msg == WM_MBUTTONDOWN ||
-                                   msg == WM_XBUTTONDOWN);
+                e.button = button;
                 e.button_down = down;
                 // Track the held buttons in a bitmask and derive the capture
                 // lifetime from it: the first press installs SetCapture so a
