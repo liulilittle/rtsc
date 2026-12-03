@@ -610,3 +610,14 @@ Checks run against the whole batch, not only this turn:
 - 顺带修 C11 注释矛盾（needs_full_upload_ 的写入点描述与实现不符）。
 - 证伪：TILE_UPGRADE 部分更新不可达；render_band_count_for_test_ 无并发写；分带等价性已受测。
 - 证据：C0 0/0；ctest 116/116；d2d 10/93。
+
+## batch963 进度（2026-11-08）
+
+- 缺陷：连接栏由隐藏变可见时不请求重绘。WM_MOUSEMOVE 先 OnMouseMove（顶部揭示区→Show 置可见），随后只比较悬停按钮；空白栏上悬停前后都是 kNone，于是栏可见却无失效。batch960 把“无条件 InvalidateBar”收窄为“悬停变化才失效”时留下的回归。
+- 修复：记录 OnMouseMove 前后的可见性，`!was && visible` 时清悬停 + InvalidateBar()；batch960 的“仅悬停变化重绘”契约不变。
+- 红证：window_win32_bar_repaints_when_the_top_edge_reveals_it，修复前 3 checks FAIL（"bar revealed without requesting a repaint"）。
+- 绿证：失效矩形 {0,0 2048x24}，147/876/0；batch960 的同主题测试保持绿。
+- 变异：删掉揭示分支的 InvalidateBar() → 同测试 3 checks 红；恢复后绿。
+- 测试自身修正：初版在全屏前读 surface 宽（320），而全屏 resize 到显示器宽，正确结果被判 FAIL；改为全屏后读取。
+- C0 0/0；ctest 116/116（-j 8）。
+- 未验证：真机全屏栏出现的肉眼观感（窗口级截图受禁令限制）。

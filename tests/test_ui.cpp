@@ -4460,6 +4460,85 @@ RTSC_TEST(window_win32_bar_repaints_only_when_the_hovered_button_changes) {
 #endif
 }
 
+// batch963: revealing the bar must request a repaint. WM_MOUSEMOVE calls
+// bar_.OnMouseMove first, and reaching the top reveal zone makes the bar
+// visible; but the hover check that follows compares only the hovered button,
+// and a pointer over blank strip has hover == kNone both before and after. The
+// bar therefore became visible with no invalidation, so on an idle session
+// (where no remote update repaints anything) the strip stayed invisible until
+// some unrelated frame change. Repainting on reveal is required; this pins it.
+//
+// The move is dispatched with SendMessageW so no WM_PAINT runs in between,
+// and GetUpdateRect reports whether the reveal asked for the strip.
+RTSC_TEST(window_win32_bar_repaints_when_the_top_edge_reveals_it) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(320, 240, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_bar_repaints_when_the_top_edge_reveals_it", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    if (hwnd == nullptr) {
+        w->Close();
+        SkipTest("window_win32_bar_repaints_when_the_top_edge_reveals_it",
+                 "no HWND");
+        return;
+    }
+
+    // Enter fullscreen: the bar stays hidden until the top edge is touched.
+    // Fullscreen resizes the window to the monitor, so the surface width must
+    // be read AFTER this call: the strip spans the surface, and reading it
+    // before gave the pre-fullscreen 320 and failed on a correct repaint.
+    w->SetFullscreen(true);
+    const int width = static_cast<int>(w->surface().width());
+    CHECK(!w->connection_bar_visible());
+    // Paint once so the update region starts empty.
+    w->surface().Fill(20, 30, 40, 255);
+    w->Present();
+    UpdateWindow(hwnd);
+    RECT pending{};
+    CHECK(GetUpdateRect(hwnd, &pending, FALSE) == 0);
+
+    // Touch the top reveal zone on blank strip (x=10 is left of every
+    // right-aligned button). This makes the bar visible; the strip's pixels
+    // now differ from what the window shows, so a repaint must be requested.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(10, 0));
+    const bool revealed = w->connection_bar_visible();
+    const bool repaint = GetUpdateRect(hwnd, &pending, FALSE) != 0;
+    if (!repaint) {
+        std::printf("      bar revealed without requesting a repaint\n");
+    } else {
+        std::printf("      bar reveal repaint rect: {%ld,%ld %ldx%ld}\n",
+                    static_cast<long>(pending.left),
+                    static_cast<long>(pending.top),
+                    static_cast<long>(pending.right - pending.left),
+                    static_cast<long>(pending.bottom - pending.top));
+    }
+    CHECK(revealed);
+    CHECK(repaint);
+    // The repaint must be the bar strip, not some unrelated corner: it starts
+    // at the top-left and spans the full client width.
+    CHECK_EQ(static_cast<long>(pending.left), 0L);
+    CHECK_EQ(static_cast<long>(pending.top), 0L);
+    CHECK_EQ(static_cast<long>(pending.right), static_cast<long>(width));
+    CHECK(pending.bottom > 0);
+    UpdateWindow(hwnd);
+
+    // A second move inside the reveal zone must not repaint again: the bar is
+    // already visible and no button state changed.
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(20, 2));
+    const bool repaint_again = GetUpdateRect(hwnd, &pending, FALSE) != 0;
+    if (repaint_again) UpdateWindow(hwnd);
+    CHECK(!repaint_again);
+
+    w->Close();
+#else
+    SkipTest("window_win32_bar_repaints_when_the_top_edge_reveals_it",
+             "requires _WIN32");
+#endif
+}
+
 
 
 // Batch948: the popup was tinted #1E1F24 through MIM_BACKGROUND while the item

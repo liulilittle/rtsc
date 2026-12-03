@@ -813,7 +813,18 @@ class Win32Window final : public Window {
                 // keeps itself up while the pointer is over it. A pointer over
                 // the bar is not forwarded to the remote desktop: it is our
                 // overlay, not part of the remote surface.
+                const bool bar_was_visible = bar_.visible();
                 bar_.OnMouseMove(mx, my, ConnectionBar::Clock::now());
+                // batch963: the reveal itself changes the strip's pixels. The
+                // pointer reaching the top edge makes the bar visible, and the
+                // strip must be painted over the remote picture that is on
+                // screen right now. The hover comparison below cannot see it:
+                // a pointer over blank strip is kNone before and after, so the
+                // bar became visible while nothing asked for a repaint.
+                if (!bar_was_visible && bar_.visible()) {
+                    bar_hover_button_ = ConnectionBarButton::kNone;
+                    InvalidateBar();
+                }
                 // Only a change of the hovered button changes the strip's
                 // pixels. Repainting the whole strip on every move made a drag
                 // inside the remote picture (which streams mouse moves at the

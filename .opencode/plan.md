@@ -264,3 +264,14 @@
 - [x] 证伪（本轮未改代码）：① TILE_UPGRADE 三分量共用同一组 BitPos，合法性检查相同，"部分更新残留"不可达；② render_band_count_for_test_ 是 static 但生产恒 0，无并发写风险；③ 分带并行与单线程等价性已有 banded_scaling_is_bit_identical_to_single_thread 覆盖。
 - [x] C0 0 error / 0 warning；ctest 116/116（-j 8）；d2d 10 tests/93 checks。
 - [ ] 未验证：真机撕裂与拖动观感（需可达 Windows RDP 主机）。
+
+## batch963（2026-11-08，连接栏揭示时不请求重绘 —— batch960 引入的回归）
+
+- [x] 缺陷：WM_MOUSEMOVE 先调用 `bar_.OnMouseMove`（y < reveal_zone → `Show()` 置 visible_），随后失效判定只比较悬停按钮。指针进入顶部揭示区且在空白栏上时 `hovered == kNone == bar_hover_button_`，于是栏已可见却不请求重绘；[READ: src/ui/window_win32.cpp:816-845; src/ui/connection_bar.cpp:35-46]。batch960 之前该分支是无条件 InvalidateBar，所以是 batch960 的优化引入的回归：空闲会话（无远程更新触发帧）里栏看不见，直到某个无关帧变化才出现。
+- [x] 修复：在 `OnMouseMove` 前后记录可见性，`!bar_was_visible && bar_.visible()` 时清除悬停并 `InvalidateBar()`；不改变 batch960 的"仅悬停变化才重绘"契约。
+- [x] 红证：`window_win32_bar_repaints_when_the_top_edge_reveals_it`，修复前 "bar revealed without requesting a repaint" + 3 checks FAIL（4516/4521/4522）。
+- [x] 修复后绿：实测失效矩形 `{0,0 2048x24}`（整条栏、从左上起、覆盖满宽），147 tests/876 checks/0 fail；batch960 的 `window_win32_bar_repaints_only_when_the_hovered_button_changes` 同时保持绿。
+- [x] 变异：删掉揭示分支的 `InvalidateBar()` → 同一测试 3 checks 变红；恢复后全绿。
+- [x] 测试自身缺陷已纠正：初版在 `SetFullscreen(true)` 之前读 surface 宽度（320），而全屏会 resize 到显示器宽度，正确的 `{0,0 2048x24}` 被判成 FAIL。宽度改为全屏后读取（4521 的 want 2048）。
+- [x] C0 0 error / 0 warning；ctest 116/116（-j 8）。
+- [ ] 未验证：真机全屏下栏出现的肉眼观感（窗口级截图受禁令限制，且需可达 Windows RDP 主机）。
