@@ -667,3 +667,19 @@ Checks run against the whole batch, not only this turn:
 - C0 全量 0/0；ctest 116/116。
 - 评论为陈述当前事实（capture 语义），无历史叙事。
 - 未验证：真机全屏拖动跟随（需可达 RDP 主机）。
+
+## batch968 进度（2026-11-08）
+
+- 缺陷：连接栏只在 OnMouseMove 时刷新 activity，指针静止在栏上时 Tick 到期即隐藏。
+- 契约矛盾：connection_bar.h 明写 "Hovering the bar keeps it up"。
+- 修复：Tick 接收 (pointer_x, pointer_y, window_width)，指针在栏带内即刷新 activity 并返回。
+- 我引入的回归并自查修复：last_mouse 初值 (0,0) 落在栏带内 → 无鼠标输入的窗口永久判为悬停。新增 have_mouse_pos_，未收到消息时传 (-1,-1)。
+- 红证：connection_bar_a_resting_pointer_keeps_the_bar_up；修复前 "bar hid under a resting pointer after 4 s"。
+- 红证自身首版写错：OnMouseMove(60, height/2) 未进 reveal_zone=8 栏未显示；改为先 (60,2) 再停靠。
+- 变异：2 组有效命中（删 last_activity_ 写入 1 红；pointer_y < height*0 两测试 3 红）。
+- 变异无效记录：if(false&&) 触发 C4127、删宽度判断触发 C4100，/WX 下编译失败，不算击穿，已换。
+- 既有断言按新契约校正 2 处：auto_hides 的隐藏时点改为 3001+height；hover_inside 补"仍在栏上超时也可见"。
+- 绿证 150 tests / 911 checks / 0 fail；C0 0/0；ctest 116/116。
+- 顺带核实：全仓生产代码 0 个 U+FFFD、0 处 mojibake（严格 UTF-8 解码 + 双字节拉丁区扫描）。用户可见文案无乱码。
+- 测量：Win32 Resize 重建 DIB 中位 1.96 ms（1920x1080 量级），未构成帧预算威胁（16.7ms）。
+- 未验证：真机全屏停指针在栏按钮上的观感。

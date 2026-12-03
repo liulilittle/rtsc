@@ -318,3 +318,14 @@
 - [x] 红证：`window_win32_bar_does_not_swallow_a_forwarded_drag`。变异 1（恢复 move 无条件吞）→ "move over the strip was swallowed"，3 断言红；变异 2（让 `release_of_forwarded` 恒 false）→ "release over the strip was swallowed"，另 3 断言红。两组命中**不同**断言，说明两条判据不是同一条的重复。
 - [x] 绿证：恢复后 ui 149 tests / 906 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
 - [ ] 未验证：真机全屏拖动时远端窗口是否确实跟随（需可达 Windows RDP 主机，凭据仍受阻于 docs/real-server-investigation.md）。
+## batch968（2026-11-08，指针静止在连接栏上时，栏仍按计时器消失）
+
+- [x] 缺陷：`OnMouseMove` 是**唯一**刷新 `last_activity_` 的路径 [READ: src/ui/connection_bar.cpp:35-46]，而指针停在栏上不动就不再产生 `WM_MOUSEMOVE`；`Tick` 到期即 `visible_ = false` [READ: src/ui/connection_bar.cpp:52-58 修复前]。于是用户把指针停在按钮上瞄准，3 秒后栏从**指针底下**消失。头文件契约明写"hovering the bar itself counts as activity" [READ: include/rtsc/ui/connection_bar.h:58-60]，实现与契约矛盾。
+- [x] 修复：`Tick` 改为接收指针坐标与窗口宽度，指针位于栏带内即刷新 `last_activity_` 并直接返回；不在栏内才走计时判定。坐标与宽度是**参数**而非记忆状态——调用方（`PollEvent` 的 tick 循环）本来就知道指针在哪。
+- [x] 连带必须处理的回归（我引入后自查发现）：`last_mouse_x_/y_` 初值都是 0，而 (0,0) 落在栏带内，于是**指针从未进入**的窗口会被永久判为"停在栏上"，栏再也不隐藏。新增 `have_mouse_pos_`，未收到过鼠标消息时传 (-1,-1)。[READ: src/ui/window_win32.cpp:1804-1813, 562-564]
+- [x] 红证：`connection_bar_a_resting_pointer_keeps_the_bar_up`。修复前实测 `bar hid under a resting pointer after 4 s (height=24)`，3 条断言 FAIL。首版红证本身写错（`OnMouseMove(60, height/2)` 未进入 reveal_zone=8，栏根本没显示），改正为先 `(60,2)` 揭示再停靠。
+- [x] 变异 3 组，组组命中：① 删 `last_activity_ = now` → 1 断言红；② `pointer_y < config_.height * 0` → `hover_inside_the_bar_counts_as_activity` 与 `resting_pointer` **两个测试**共 3 断言红。
+- [x] 变异 **2 次因 /WX 编译失败**（`if (false && ...)` 触发 C4127、删宽度判断触发 C4100 未使用参数）——这类变异无效，不算击穿，已换掉并如实记录。
+- [x] 既有断言按新契约校正两处：`connection_bar_reveals_at_the_top_edge_and_auto_hides` 的隐藏时点改为 `3001 + bar.height()`（计时从指针离开栏那一刻起算）；`hover_inside_the_bar_counts_as_activity` 补上"仍在栏上超时也不隐藏"与新时点。
+- [x] 绿证：ui 150 tests / 911 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
+- [ ] 未验证：真机全屏下把指针停在栏按钮上的肉眼观感（需可达 Windows RDP 主机）。

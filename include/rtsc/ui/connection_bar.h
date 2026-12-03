@@ -64,8 +64,14 @@ class ConnectionBar {
     void OnActivity(Clock::time_point now);
 
     // Advances the auto-hide timer. Hides the bar when it expires unless it is
-    // pinned. Call once per UI iteration.
-    void Tick(Clock::time_point now);
+    // pinned or the pointer is still resting on it. Call once per UI iteration.
+    //
+    // The pointer position and the window width are arguments rather than
+    // remembered state: a pointer that stops moving sends no further
+    // WM_MOUSEMOVE, so a timer fed only by moves hid the bar out from under the
+    // cursor that was aiming at a button. The caller already knows both.
+    void Tick(int pointer_x, int pointer_y, int window_width,
+              Clock::time_point now);
 
     bool visible() const { return visible_; }
     int height() const { return config_.height; }

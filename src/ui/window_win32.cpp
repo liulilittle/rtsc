@@ -554,9 +554,14 @@ class Win32Window final : public Window {
             DispatchMessageW(&msg);
         }
         // The connection bar's auto-hide runs on the poll cycle, which the
-        // render loop drives. Repaint the strip when visibility changed.
+        // render loop drives. Repaint the strip when visibility changed. The
+        // pointer position travels with the tick: a still pointer emits no
+        // WM_MOUSEMOVE, and without it the bar hid under a cursor resting on
+        // one of its buttons.
         const bool was_visible = bar_.visible();
-        bar_.Tick(ConnectionBar::Clock::now());
+        bar_.Tick(have_mouse_pos_ ? last_mouse_x_ : -1,
+                  have_mouse_pos_ ? last_mouse_y_ : -1, surface_.width(),
+                  ConnectionBar::Clock::now());
         if (was_visible != bar_.visible()) {
             // A hidden bar has no button under the pointer; keeping the last
             // hovered slot would light a button the moment the bar returned.
@@ -820,6 +825,7 @@ class Win32Window final : public Window {
                 const int my = GET_Y_LPARAM(lp);
                 last_mouse_x_ = mx;
                 last_mouse_y_ = my;
+                have_mouse_pos_ = true;
                 // The fullscreen connection bar reveals at the top edge and
                 // keeps itself up while the pointer is over it. A pointer over
                 // the bar is not forwarded to the remote desktop: it is our
@@ -885,6 +891,7 @@ class Win32Window final : public Window {
                 const int by = GET_Y_LPARAM(lp);
                 last_mouse_x_ = bx;
                 last_mouse_y_ = by;
+                have_mouse_pos_ = true;
                 // Button number and direction are needed before the bar
                 // branches: the forwarded-release test below keys off both.
                 uint8_t button = 0;
@@ -1014,6 +1021,7 @@ class Win32Window final : public Window {
                     e.y = static_cast<uint16_t>(pt.y < 0 ? 0 : pt.y);
                     last_mouse_x_ = pt.x;
                     last_mouse_y_ = pt.y;
+                    have_mouse_pos_ = true;
                 }
                 events_.push_back(e);
                 return true;
@@ -1794,8 +1802,14 @@ class Win32Window final : public Window {
     // drops it, and WM_CAPTURECHANGED / focus loss clear it and synthesise the
     // missing ups (a lost release used to leave the counter permanently > 0).
     uint32_t held_buttons_ = 0;
-    int last_mouse_x_ = 0;  // last known pointer position (signed client coords)
+    // Last known pointer position in signed client coordinates, plus whether a
+    // mouse message has reported one yet. The initial (0,0) lies inside the
+    // connection-bar strip, so an unset position must never read as "the
+    // pointer is resting on the bar" -- that would keep the bar up forever on a
+    // window the pointer has not entered.
+    int last_mouse_x_ = 0;
     int last_mouse_y_ = 0;
+    bool have_mouse_pos_ = false;
     // Residual wheel deltas for sub-notch mice (a delta of 40 is a third of a
     // WHEEL_DELTA notch); an event leaves only the remainder here.
     int wheel_accum_v_ = 0;

@@ -49,8 +49,17 @@ void ConnectionBar::OnActivity(Clock::time_point now) {
     if (visible_) last_activity_ = now;
 }
 
-void ConnectionBar::Tick(Clock::time_point now) {
+void ConnectionBar::Tick(int pointer_x, int pointer_y, int window_width,
+                         Clock::time_point now) {
     if (!visible_ || pinned_) return;
+    // A pointer resting on the strip is activity even though it produced no new
+    // WM_MOUSEMOVE: the user is aiming at a button. Without this the timer
+    // expired under a still cursor and the bar vanished from under it.
+    if (pointer_x >= 0 && pointer_x < window_width && pointer_y >= 0 &&
+        pointer_y < config_.height) {
+        last_activity_ = now;
+        return;
+    }
     const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(
                           now - last_activity_)
                           .count();

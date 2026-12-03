@@ -2043,27 +2043,27 @@ RTSC_TEST(connection_bar_state_machine) {
     CHECK(bar.visible());  // leaving the bar does not hide it immediately
 
     // Auto-hide after the idle timeout.
-    bar.Tick(t0 + ms(1000));
+    bar.Tick(10, 100, 400, t0 + ms(1000));
     CHECK(bar.visible());
-    bar.Tick(t0 + ms(3000));
+    bar.Tick(10, 100, 400, t0 + ms(3000));
     CHECK(!bar.visible());
 
     // Hovering the bar restarts the timer.
     bar.OnMouseMove(10, 0, t0);
     CHECK(bar.visible());
     bar.OnActivity(t0 + ms(2000));
-    bar.Tick(t0 + ms(4000));  // 2 s after the activity
+    bar.Tick(10, 100, 400, t0 + ms(4000));  // 2 s after the activity
     CHECK(bar.visible());
-    bar.Tick(t0 + ms(5000));  // 3 s after the activity
+    bar.Tick(10, 100, 400, t0 + ms(5000));  // 3 s after the activity
     CHECK(!bar.visible());
 
     // Pinned stays visible regardless of the timer.
     bar.SetPinned(true, t0);
     CHECK(bar.visible());
-    bar.Tick(t0 + ms(60000));
+    bar.Tick(10, 100, 400, t0 + ms(60000));
     CHECK(bar.visible());
     bar.SetPinned(false, t0);
-    bar.Tick(t0 + ms(120000));
+    bar.Tick(10, 100, 400, t0 + ms(120000));
     CHECK(!bar.visible());
 
     // Leaving fullscreen hides it (the pin preference survives).
@@ -4017,10 +4017,12 @@ RTSC_TEST(connection_bar_reveals_at_the_top_edge_and_auto_hides) {
     CHECK(bar.visible());
     // Activity restarts the auto-hide timer.
     bar.OnMouseMove(50, 2, t0);
-    bar.Tick(t0 + std::chrono::milliseconds(bar.height()));
+    bar.Tick(50, bar.height() / 2, 400, t0 + std::chrono::milliseconds(bar.height()));
     CHECK(bar.visible());
-    // Idle for auto_hide_ms hides it again.
-    bar.Tick(t0 + std::chrono::milliseconds(3001));
+    // Idle for auto_hide_ms hides it again. The timer restarted when the
+    // pointer was last ON the strip (t0 + height ms), so this tick is well past
+    // the 3 s that must elapse after the pointer left it.
+    bar.Tick(50, 200, 400, t0 + std::chrono::milliseconds(3001 + bar.height()));
     CHECK(!bar.visible());
 }
 
@@ -4045,9 +4047,13 @@ RTSC_TEST(connection_bar_hover_inside_the_bar_counts_as_activity) {
     // Hovering inside the bar (y below the reveal-zone but on the bar)
     // restarts the timer so the bar does not vanish under the pointer.
     bar.OnMouseMove(50, bar.height() / 2, t0);
-    bar.Tick(t0 + std::chrono::milliseconds(2900));
+    bar.Tick(50, bar.height() / 2, 400, t0 + std::chrono::milliseconds(2900));
     CHECK(bar.visible());
-    bar.Tick(t0 + std::chrono::milliseconds(3100));
+    // Still on the bar well past the timeout: it must stay up.
+    bar.Tick(50, bar.height() / 2, 400, t0 + std::chrono::milliseconds(3100));
+    CHECK(bar.visible());
+    // Off the bar, 3 s after the last moment it was on it, it hides.
+    bar.Tick(50, 200, 400, t0 + std::chrono::milliseconds(6100));
     CHECK(!bar.visible());
 }
 
@@ -4744,6 +4750,42 @@ RTSC_TEST(window_win32_bar_does_not_swallow_a_forwarded_drag) {
     SkipTest("window_win32_bar_does_not_swallow_a_forwarded_drag",
              "requires _WIN32");
 #endif
+}
+
+// The header promises that hovering the bar counts as activity: "Hovering the
+// bar keeps it up". The auto-hide timer, however, was only refreshed by
+// OnMouseMove, and the pointer resting still on the bar produces no further
+// moves. Three seconds after the pointer arrived the bar therefore vanished
+// from under the cursor that was still on it -- the strip blinking away while
+// the user aims at a button. Tick has to treat "the pointer is inside the bar
+// right now" as activity in its own right.
+RTSC_TEST(connection_bar_a_resting_pointer_keeps_the_bar_up) {
+    ConnectionBar bar;  // default: auto_hide_ms = 3000, reveal_zone = 8
+    const auto t0 = ConnectionBar::Clock::now();
+    bar.SetFullscreen(true, t0);
+    // Reach the reveal zone to show it (y must be < reveal_zone), then park the
+    // pointer on a button and never move again.
+    bar.OnMouseMove(60, 2, t0);
+    CHECK(bar.visible());
+    bar.OnMouseMove(60, bar.height() / 2, t0);
+    // The only other thing happening is the UI tick, which is what runs while
+    // the pointer is still. It must not hide the bar the pointer is over.
+    bar.Tick(60, bar.height() / 2, 400, t0 + std::chrono::milliseconds(4000));
+    const bool still_up = bar.visible();
+    if (!still_up) {
+        std::printf(
+            "      bar hid under a resting pointer after 4 s (height=%d)\n",
+            bar.height());
+    }
+    CHECK(still_up);
+
+    // Leaving the bar starts the normal countdown: once the pointer is off the
+    // strip and 3 s pass with no activity, it hides.
+    bar.OnMouseMove(60, bar.height() + 50, t0 + std::chrono::milliseconds(4100));
+    bar.Tick(60, bar.height() + 50, 400, t0 + std::chrono::milliseconds(5000));
+    CHECK(bar.visible());  // 0.9 s off the bar
+    bar.Tick(60, bar.height() + 50, 400, t0 + std::chrono::milliseconds(7500));
+    CHECK(!bar.visible());  // 3.4 s off the bar
 }
 
 // Batch948: the popup was tinted #1E1F24 through MIM_BACKGROUND while the item
