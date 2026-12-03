@@ -2666,5 +2666,239 @@ RTSC_TEST(reconnect_schedule_backs_off_and_gives_up) {
     CHECK_EQ(s.NextDelayMs(), 0);
 }
 
+// A scaled frame is split into destination-row bands and rendered on up to 16
+// threads whenever the dirty rectangle is big enough (kParallelMinPixels). Each
+// band owns a disjoint row range, so the result must be byte-identical to a
+// single-band render: if the split changes any pixel, the picture the user sees
+// depends on how many dirty regions the server happened to send that frame.
+// That is the mechanism by which a dragged remote window shows a smeared band
+// instead of its true content.
+RTSC_TEST(view_band_split_is_byte_identical_to_single_band) {
+    struct Case {
+        int sw, sh, dw, dh;
+        double zoom;
+        bool fit;
+    };
+    static const Case cases[] = {
+        {1280, 1024, 1024, 1904, 1.0, false},  // enlarge one axis only
+        {1280, 1024, 1904, 1021, 1.0, false},  // enlarge the other axis
+        {37, 23, 51, 31, 1.0, false},          // small, non-integer scales
+        {100, 100, 150, 150, 1.5, false},      // integer enlargement
+        {100, 100, 80, 80, 0.8, false},        // reduction (area average)
+        {1920, 1080, 800, 600, 1.0, true},     // fit (letterboxed)
+    };
+    for (const Case& c : cases) {
+        GraphicsPipeline g(static_cast<uint16_t>(c.sw),
+                           static_cast<uint16_t>(c.sh));
+        for (int y = 0; y < c.sh; ++y) {
+            for (int x = 0; x < c.sw; ++x) {
+                g.surface().SetPixel(x, y, static_cast<uint8_t>(x * 7 + y * 3),
+                                     static_cast<uint8_t>(y * 11 + x * 5),
+                                     static_cast<uint8_t>(x * y + 17), 255);
+            }
+        }
+        g.set_zoom(c.zoom);
+        g.set_fit(c.fit);
+        const Rect whole{0, 0, c.sw, c.sh};
+
+        // Reference: exactly one band, so there is no split at all.
+        GraphicsPipeline::set_render_band_count_for_test(1);
+        Surface one(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
+        one.Fill(0, 0, 0, 0);
+        g.RenderTo(one, whole);
+
+        for (unsigned bands : {2u, 3u, 4u, 8u, 16u}) {
+            GraphicsPipeline::set_render_band_count_for_test(bands);
+            Surface many(static_cast<uint16_t>(c.dw),
+                         static_cast<uint16_t>(c.dh));
+            many.Fill(0, 0, 0, 0);
+            g.RenderTo(many, whole);
+            int bad = 0;
+            int first_x = -1;
+            int first_y = -1;
+            for (int y = 0; y < c.dh; ++y) {
+                for (int x = 0; x < c.dw; ++x) {
+                    const size_t off = (static_cast<size_t>(y) * c.dw + x) * 4;
+                    if (std::memcmp(one.data() + off, many.data() + off, 4) !=
+                        0) {
+                        if (first_x < 0) {
+                            first_x = x;
+                            first_y = y;
+                        }
+                        ++bad;
+                    }
+                }
+            }
+            if (bad != 0) {
+                std::printf(
+                    "      %dx%d -> %dx%d zoom=%.2f fit=%d bands=%u: "
+                    "%d pixels differ, first at (%d,%d)\n",
+                    c.sw, c.sh, c.dw, c.dh, c.zoom, static_cast<int>(c.fit),
+                    bands, bad, first_x, first_y);
+            }
+            CHECK_EQ(bad, 0);
+        }
+    }
+    // Restore the production default for any test that runs after this one.
+    GraphicsPipeline::set_render_band_count_for_test(0);
+}
+
+// A remote window drag arrives as a sequence of SMALL dirty rectangles, and the
+// render loop repaints only the mapped rectangle of each one. Those pixels must
+// equal the pixels a full-source frame would put there. If the partial repaint
+// lands even one pixel off, the moved content leaves a stale sliver behind and
+// the picture looks smeared along the drag direction.
+RTSC_TEST(view_partial_repaint_matches_the_full_frame) {
+    struct Case {
+        int sw, sh, dw, dh;
+        double zoom;
+        bool fit;
+    };
+    static const Case cases[] = {
+        {1280, 1024, 1280, 1024, 1.0, false},   // 1:1, the default view
+        {1280, 1024, 1024, 1904, 1.0, false},   // enlarged one axis
+        {1280, 1024, 900, 700, 1.0, true},      // fit, letterboxed
+        {1920, 1080, 1280, 720, 1.0, true},     // fit, 16:9 into 16:9
+        {100, 100, 150, 150, 1.5, false},       // zoom 150%
+        {37, 23, 51, 31, 1.0, false},           // small non-integer scale
+    };
+    // Dirty rectangles of the shapes a server sends while a window is dragged:
+    // a narrow vertical band, a wide horizontal band, and a small box.
+    struct Dirty {
+        int x, y, w, h;
+    };
+    for (const Case& c : cases) {
+        GraphicsPipeline g(static_cast<uint16_t>(c.sw),
+                           static_cast<uint16_t>(c.sh));
+        for (int y = 0; y < c.sh; ++y) {
+            for (int x = 0; x < c.sw; ++x) {
+                g.surface().SetPixel(x, y, static_cast<uint8_t>(x * 7 + y * 3),
+                                     static_cast<uint8_t>(y * 11 + x * 5),
+                                     static_cast<uint8_t>(x * y + 17), 255);
+            }
+        }
+        g.set_zoom(c.zoom);
+        g.set_fit(c.fit);
+
+        // Reference frame: the whole source rendered in one call.
+        Surface full(static_cast<uint16_t>(c.dw), static_cast<uint16_t>(c.dh));
+        full.Fill(0, 0, 0, 0);
+        g.RenderTo(full, Rect{0, 0, c.sw, c.sh});
+
+        const Dirty dirties[] = {
+            {0, 0, 8, c.sh},                     // left edge sliver
+            {c.sw - 8, 0, 8, c.sh},              // right edge sliver
+            {c.sw / 2, c.sh / 2, 16, 16},        // a small box mid-desktop
+            {0, 0, c.sw, 6},                     // top band
+            {0, c.sh - 6, c.sw, 6},              // bottom band
+            {37, 41, 23, 17},                    // odd origin, odd size
+        };
+        for (const Dirty& d : dirties) {
+            Surface part(static_cast<uint16_t>(c.dw),
+                         static_cast<uint16_t>(c.dh));
+            // A sentinel the repaint must overwrite. Starting from the reference
+            // frame would hide under-coverage: a stale sliver would already
+            // contain the right pixels and the drag smear would look correct.
+            part.Fill(0xAB, 0xCD, 0xEF, 0xFF);
+            Rect presented;
+            g.RenderTo(part, Rect{d.x, d.y, d.x + d.w, d.y + d.h}, &presented);
+
+            // The reported rectangle must cover every destination pixel whose
+            // sampled source pixel lies inside the dirty rectangle. Without
+            // this, a repaint that shrinks the reported rect and the painted
+            // rect together satisfies "inside matches" while leaving the far
+            // edge of the changed area stale -- the drag smear itself. The
+            // rule is the same centre-phase inverse the resampler samples with.
+            const ViewTransform vt =
+                ComputeViewTransform(c.sw, c.sh, c.dw, c.dh, c.zoom, c.fit, 0, 0);
+            int needed_x0 = c.dw;
+            int needed_y0 = c.dh;
+            int needed_x1 = 0;
+            int needed_y1 = 0;
+            for (int y = 0; y < c.dh; ++y) {
+                for (int x = 0; x < c.dw; ++x) {
+                    // Destination pixel (x,y) shows source pixel
+                    // ((2*dx+1)*S-1)/(2*D) per axis, inside the image box.
+                    const int dx = x - vt.x;
+                    const int dy = y - vt.y;
+                    if (dx < 0 || dy < 0 || dx >= vt.width || dy >= vt.height) {
+                        continue;
+                    }
+                    const int sx = static_cast<int>(
+                        ((2LL * dx + 1) * c.sw - 1) / (2LL * vt.width));
+                    const int sy = static_cast<int>(
+                        ((2LL * dy + 1) * c.sh - 1) / (2LL * vt.height));
+                    if (sx < d.x || sx >= d.x + d.w || sy < d.y ||
+                        sy >= d.y + d.h) {
+                        continue;
+                    }
+                    if (x < needed_x0) needed_x0 = x;
+                    if (y < needed_y0) needed_y0 = y;
+                    if (x + 1 > needed_x1) needed_x1 = x + 1;
+                    if (y + 1 > needed_y1) needed_y1 = y + 1;
+                }
+            }
+            if (needed_x1 > needed_x0) {
+                const bool covers = presented.left <= needed_x0 &&
+                                    presented.top <= needed_y0 &&
+                                    presented.right >= needed_x1 &&
+                                    presented.bottom >= needed_y1;
+                if (!covers) {
+                    std::printf(
+                        "      %dx%d -> %dx%d dirty{%d,%d %dx%d}: presented "
+                        "{%d,%d %dx%d} does not cover needed {%d,%d %dx%d}\n",
+                        c.sw, c.sh, c.dw, c.dh, d.x, d.y, d.w, d.h,
+                        presented.left, presented.top, presented.width(),
+                        presented.height(), needed_x0, needed_y0,
+                        needed_x1 - needed_x0, needed_y1 - needed_y0);
+                }
+                CHECK(covers);
+            }
+
+            int bad_inside = 0;
+            int bad_outside = 0;
+            int first_x = -1;
+            int first_y = -1;
+            for (int y = 0; y < c.dh; ++y) {
+                for (int x = 0; x < c.dw; ++x) {
+                    const size_t off = (static_cast<size_t>(y) * c.dw + x) * 4;
+                    const bool inside = x >= presented.left &&
+                                        x < presented.right &&
+                                        y >= presented.top &&
+                                        y < presented.bottom;
+                    if (inside) {
+                        // Every reported pixel must match the full frame.
+                        if (std::memcmp(full.data() + off, part.data() + off,
+                                        4) != 0) {
+                            if (first_x < 0) {
+                                first_x = x;
+                                first_y = y;
+                            }
+                            ++bad_inside;
+                        }
+                    } else if (part.data()[off] != 0xAB ||
+                               part.data()[off + 1] != 0xCD ||
+                               part.data()[off + 2] != 0xEF) {
+                        // Anything the caller was not told about must be
+                        // untouched, or the presenter would upload it.
+                        ++bad_outside;
+                    }
+                }
+            }
+            if (bad_inside != 0 || bad_outside != 0) {
+                std::printf(
+                    "      %dx%d -> %dx%d dirty{%d,%d %dx%d} presented{%d,%d "
+                    "%dx%d}: inside mismatch %d (first %d,%d), outside touched"
+                    " %d\n",
+                    c.sw, c.sh, c.dw, c.dh, d.x, d.y, d.w, d.h, presented.left,
+                    presented.top, presented.width(), presented.height(),
+                    bad_inside, first_x, first_y, bad_outside);
+            }
+            CHECK_EQ(bad_inside, 0);
+            CHECK_EQ(bad_outside, 0);
+        }
+    }
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 
