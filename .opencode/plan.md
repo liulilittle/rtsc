@@ -385,3 +385,16 @@
 - 测试不依赖 DPI：按钮位置改为从右边缘向左扫描，命中第一个触发重绘的槽位，而非假设 (310,5)。
 - 验证：ui 154 tests / 934 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 116/116。
 - 未验证：真机上"指针从顶边移出后连接栏 3 秒自动隐藏"的观感（需 Windows RDP 主机）。
+
+## batch974（2026-11-08）/multimon 下共享"上次视口尺寸"每轮翻转 —— 空闲也满帧重绘
+
+- 缺陷：渲染循环只保留**一对** `last_view_w/h`，遍历每个窗口逐个比较 [READ: tools/rtsc_gui/main.cpp:4308-4315 修复前]。单窗口时正确；`/multimon` 下每个窗口是一块尺寸不同的显示器，这对值被窗口 0 覆盖后再与窗口 1 比较必然不等，下一轮反向亦然。
+- 后果：`view_dirty` **每轮都为真** → 每帧走全源重绘路径（重采样整个虚拟桌面 + 全量上传），即使会话完全静止。这正是"UI 性能差 / 画面持续闪烁"的直接来源之一；同时 DISP 通道拿到的是最后被遍历那个窗口的宽度。
+- 修复：抽出 `rtsc::gui::ViewSizeTracker`（每窗口各自记住尺寸），前端改为 `view_sizes.Observe(wi, w, h)`；DISP 用 `last_width(0)/last_height(0)`（通道只为窗口 0 打开）；`/multimon` 重建窗口后 `Reset()`（否则新窗口继承旧尺寸被判"未变化"而永不绘制）。
+- 红证：`gui_render_loop_tracks_view_size_per_window`；修复前 6 断言 FAIL（无 include、无 tracker、无 Observe、无 Reset、`last_view_w/h` 仍存在）。
+- 变异 2 组：所有索引都写 `sizes_[0]`（单槽退化）→ **spurious 从 0 变 16**，7 断言红，精确复现"每轮误报"；`Reset()` 空实现 → 2 断言红。
+- 变异失败记录：首次变异删掉 `index` 使用触发 C4100，/WX 下编译失败，跑的是旧二进制（看似全绿）；改为仍使用 `index` 的写法后重做。
+- 陷阱复现：`Copy-Item` 恢复后 mtime 未变，ninja 跳过重编，测试仍红；必须重置 `LastWriteTime` 后重编（本会话第 2 次踩到）。
+- 编辑事故：一次 `edit` 把 CMakeLists.txt 的注释与 `add_executable` 拼到同一行，导致 CMake 解析失败；已修复并重新 configure 验证。
+- 验证：view_size_tracker 3 tests / 24 checks / 0 fail；ui 154/934/0；C0 全量 0 error / 0 warning；ctest 117/117（新增该套件）。
+- 未验证：真机 `/multimon` 下空闲 CPU 占用与帧率的实际改善（需多显示器 + Windows RDP 主机）。

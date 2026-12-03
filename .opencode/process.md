@@ -749,3 +749,16 @@ Checks run against the whole batch, not only this turn:
 - 测试不依赖 DPI：从右边缘向左扫描找第一个触发重绘的按钮槽位。
 - 绿证：ui 154 tests / 934 checks / 0 fail；C0 全量 0/0；ctest 116/116。
 - 未验证：真机"顶边移出后 3 秒自动隐藏"观感。
+
+## batch974 进度（2026-11-08）
+
+- 缺陷：渲染循环只保留一对 last_view_w/h 遍历所有窗口比较 [READ: tools/rtsc_gui/main.cpp:4308-4315 修复前]；/multimon 下窗口尺寸不同 → 每轮必报变化 → view_dirty 永真 → 每帧全源重绘（整虚拟桌面重采样 + 全量上传），空闲也满帧。
+- 附带：DISP 通道拿到最后被遍历窗口的宽度。
+- 修复：抽出 ViewSizeTracker（每窗口各自记尺寸）；前端 Observe(wi,w,h)；DISP 用 last_width(0)/last_height(0)；/multimon 重建后 Reset()。
+- 红证：gui_render_loop_tracks_view_size_per_window，修复前 6 断言 FAIL。
+- 变异 2 组：所有索引写 sizes_[0] → spurious 0→16（7 红，精确复现）；Reset 空实现 → 2 红。
+- 变异失败记录：删 index 使用触发 C4100，/WX 编译失败跑旧二进制（看似全绿），改用仍用 index 的写法重做。
+- 陷阱复现（第 2 次）：Copy-Item 恢复后 mtime 未变，ninja 跳过重编，测试仍红；必须重置 LastWriteTime。
+- 编辑事故：edit 把 CMakeLists.txt 注释与 add_executable 拼到同一行导致 CMake 解析失败；已修复并重新 configure。
+- 绿证：view_size_tracker 3 tests / 24 checks / 0 fail；ui 154/934/0；C0 全量 0/0；ctest 117/117。
+- 未验证：真机 /multimon 空闲 CPU 与帧率改善（需多显示器 + Windows RDP 主机）。

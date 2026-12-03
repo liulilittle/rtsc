@@ -1,0 +1,114 @@
+// View-size tracking for the render loop, and the /multimon case that broke it.
+
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "test_framework.h"
+#include "test_main.h"
+#include "view_size_tracker.h"
+
+namespace {
+[[maybe_unused]] void SkipTest(const char* test_name, const std::string& why) {
+    std::printf("[ SKIP ] %s (%s)\n", test_name, why.c_str());
+}
+}  // namespace
+
+// The render loop used ONE remembered view size and compared it against every
+// window in turn. With one window that is correct. Under /multimon each window
+// is a different monitor with a different client size, so the remembered pair
+// was overwritten by window 0 and then disagreed with window 1, and on the next
+// iteration the other way round: the comparison reported a change on every
+// single loop, so the full-source repaint (re-composite and re-upload the whole
+// virtual desktop) ran forever at the frame cap even on an idle session. That is
+// a permanent CPU burn plus a continuous stream of presents -- the "UI is slow
+// and the picture keeps flickering" report.
+RTSC_TEST(view_size_tracker_keeps_one_size_per_window) {
+    rtsc::gui::ViewSizeTracker tracker;
+
+    // Two monitors of different sizes, as /multimon presents them.
+    const int w0 = 1920, h0 = 1080;
+    const int w1 = 1280, h1 = 1024;
+
+    // First sight of each window is a change (the frame must be painted).
+    CHECK(tracker.Observe(0, w0, h0));
+    CHECK(tracker.Observe(1, w1, h1));
+
+    // The steady state is the one that matters: alternating between the windows
+    // must NOT keep reporting changes. A single shared pair reports a change on
+    // every call here, which is the defect.
+    int spurious = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (tracker.Observe(0, w0, h0)) ++spurious;
+        if (tracker.Observe(1, w1, h1)) ++spurious;
+    }
+    if (spurious != 0) {
+        std::printf(
+            "      %d of 16 steady-state observations reported a change; each "
+            "one repaints the whole virtual desktop\n",
+            spurious);
+    }
+    CHECK_EQ(spurious, 0);
+
+    // Each window keeps its own remembered size.
+    CHECK_EQ(tracker.last_width(0), w0);
+    CHECK_EQ(tracker.last_height(0), h0);
+    CHECK_EQ(tracker.last_width(1), w1);
+    CHECK_EQ(tracker.last_height(1), h1);
+
+    // A real resize of one window is still reported, and only for that window.
+    CHECK(tracker.Observe(1, 1600, 1200));
+    CHECK(!tracker.Observe(0, w0, h0));
+    CHECK_EQ(tracker.last_width(1), 1600);
+
+    // A window that was never seen reports -1 rather than a plausible size.
+    CHECK_EQ(tracker.last_width(7), -1);
+    CHECK_EQ(tracker.last_height(7), -1);
+}
+
+// The /multimon rebuild destroys the original window and creates one per
+// monitor. Remembered sizes must not survive that: a new window inheriting a
+// destroyed window's size would be treated as "unchanged" and never painted.
+RTSC_TEST(view_size_tracker_reset_reports_the_rebuilt_windows_as_changed) {
+    rtsc::gui::ViewSizeTracker tracker;
+    CHECK(tracker.Observe(0, 1920, 1080));
+    CHECK(!tracker.Observe(0, 1920, 1080));
+    tracker.Reset();
+    CHECK_EQ(tracker.window_count(), 0u);
+    CHECK(tracker.Observe(0, 1920, 1080));
+    CHECK_EQ(tracker.last_width(0), 1920);
+}
+
+// The front-end must actually use the per-window tracker, not the shared pair it
+// used before: a source-level guard, because the loop lives in the rtsc_gui
+// executable that no test target can link.
+RTSC_TEST(gui_render_loop_tracks_view_size_per_window) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_render_loop_tracks_view_size_per_window",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("#include \"view_size_tracker.h\"") != std::string::npos);
+    CHECK(src.find("rtsc::gui::ViewSizeTracker view_sizes;") !=
+          std::string::npos);
+    CHECK(src.find("view_sizes.Observe(") != std::string::npos);
+    // The rebuild replaces the window set, so the tracker must be reset there.
+    const size_t clear = src.find("windows.clear();");
+    CHECK(clear != std::string::npos);
+    if (clear == std::string::npos) return;
+    CHECK(src.find("view_sizes.Reset();", clear) != std::string::npos);
+    // And the shared pair must be gone: keeping it would silently restore the
+    // per-iteration flip even with the tracker present.
+    CHECK(src.find("int last_view_w") == std::string::npos);
+    CHECK(src.find("int last_view_h") == std::string::npos);
+}
+
+
+int main() {
+    return rtsc::test::run_all("rtsc_view_size_tracker_tests");
+}

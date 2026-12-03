@@ -37,6 +37,7 @@
 #include "connection_info_dialog_win32.h"
 #include "connect_dialog_win32.h"
 #include "diag_format.h"
+#include "view_size_tracker.h"
 #include "error_dialog_win32.h"
 #include "help_dialog_win32.h"
 #include "file_trace.h"
@@ -2911,6 +2912,21 @@ if (std::strcmp(a, "--no-usb") == 0) {
     // lossless even when the requested window size differed from the negotiated
     // desktop: the surface is recreated at the authoritative size before the
     // desktop is painted.
+    //
+    // One remembered client size per window. A single shared pair is only
+    // correct for one window: under /multimon each window is a different
+    // monitor, so the pair was overwritten by window 0 and then disagreed with
+    // window 1 (and back again on the next iteration). The comparison then
+    // reported a change on every loop, so the full-source repaint ran forever
+    // on an idle session -- a permanent CPU burn and a continuous stream of
+    // presents (the "UI is slow / the picture keeps flickering" report).
+    rtsc::gui::ViewSizeTracker view_sizes;
+    // Last viewport size handed to the Display Control channel, so a steady
+    // window does not re-send the same layout every iteration. Starts at the
+    // negotiated size: the server already has it, and only a local resize
+    // should ask for a new layout.
+    int last_disp_w = static_cast<int>(windows[0]->surface().width());
+    int last_disp_h = static_cast<int>(windows[0]->surface().height());
     const uint16_t desk_w = client.desktop_width();
     const uint16_t desk_h = client.desktop_height();
     const bool multi_window = multimon && client.has_monitor_layout();
@@ -2940,6 +2956,11 @@ if (std::strcmp(a, "--no-usb") == 0) {
                 windows[0]->win_key_mode();
             const bool rebuild_fullscreen = windows[0]->fullscreen();
             windows.clear();
+            // The remembered sizes belong to the windows that were just
+            // destroyed. Keeping them would let a new window whose client size
+            // happens to match an old one be reported as "unchanged" and never
+            // painted.
+            view_sizes.Reset();
             for (const auto& m : monitors) {
                 auto w = rtsc::ui::CreateWindow(
                     static_cast<uint16_t>(m.width()),
@@ -3084,14 +3105,6 @@ if (std::strcmp(a, "--no-usb") == 0) {
     // iteration. A legitimate operator batch is far below it.
     constexpr size_t kMaxPendingInputEvents = 256 * 1024;
     unsigned input_drop_count = 0;
-    int last_view_w = static_cast<int>(windows[0]->surface().width());
-    int last_view_h = static_cast<int>(windows[0]->surface().height());
-    // Last viewport size handed to the Display Control channel, so a steady
-    // window does not re-send the same layout every iteration. Starts at the
-    // negotiated size: the server already has it, and only a local resize
-    // should ask for a new layout.
-    int last_disp_w = static_cast<int>(windows[0]->surface().width());
-    int last_disp_h = static_cast<int>(windows[0]->surface().height());
     // Last desktop size the server granted. A Deactivation-Reactivation can
     // change it after a DISP layout request; the window follows only when the
     // server's size changes, so a local resize in flight is never fought.
@@ -4305,29 +4318,30 @@ reconnecting = false;
                         "reactivation\n",
                         last_desktop_w, last_desktop_h);
         }
-        for (const auto& w : windows) {
-            if (static_cast<int>(w->surface().width()) != last_view_w ||
-                static_cast<int>(w->surface().height()) != last_view_h) {
-                last_view_w = static_cast<int>(w->surface().width());
-                last_view_h = static_cast<int>(w->surface().height());
-                view_dirty = true;
-            }
+        for (size_t wi = 0; wi < windows.size(); ++wi) {
+            const int w = static_cast<int>(windows[wi]->surface().width());
+            const int h = static_cast<int>(windows[wi]->surface().height());
+            if (view_sizes.Observe(wi, w, h)) view_dirty = true;
         }
         // Multi-window mode has no single viewport to request; send the layout
         // only for the window the Display Control channel was opened for.
+        // The size comes from the tracker, which remembers window 0's own size
+        // rather than whichever window the loop looked at last.
+        const int view_w = view_sizes.last_width(0);
+        const int view_h = view_sizes.last_height(0);
         if (disp_client != nullptr && !multi_window &&
-            (last_view_w != last_disp_w || last_view_h != last_disp_h)) {
+            (view_w != last_disp_w || view_h != last_disp_h)) {
             rtsc::proto::DisplayControlMonitor monitor;
             if (rtsc::proto::MakePrimaryMonitorFromViewport(
-                    static_cast<uint32_t>(last_view_w),
-                    static_cast<uint32_t>(last_view_h), monitor)) {
+                    static_cast<uint32_t>(view_w),
+                    static_cast<uint32_t>(view_h), monitor)) {
                 const bool sent = disp_client->SetMonitors({monitor});
                 // Before caps arrive SetMonitors remembers the request and
                 // returns false; retry on the next iteration is unnecessary
                 // because the client flushes it when caps land.
                 if (sent || disp_client->has_pending()) {
-                    last_disp_w = last_view_w;
-                    last_disp_h = last_view_h;
+                    last_disp_w = view_w;
+                    last_disp_h = view_h;
                 }
             }
         }

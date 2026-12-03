@@ -580,6 +580,17 @@ target_link_libraries(rtsc_cli_args_tests PRIVATE rtsc_util)
 target_include_directories(rtsc_cli_args_tests PRIVATE tests tools/rtsc_gui)
 add_test(NAME cli_args COMMAND rtsc_cli_args_tests)
 
+# Per-window view-size tracking: the render loop keeps ONE remembered client
+# size per window. A single shared pair flipped on every iteration under
+# /multimon (windows of different sizes), which made the full-source repaint run
+# forever on an idle session.
+add_executable(rtsc_view_size_tracker_tests tests/test_view_size_tracker.cpp)
+target_link_libraries(rtsc_view_size_tracker_tests PRIVATE rtsc_util)
+target_include_directories(rtsc_view_size_tracker_tests PRIVATE tests tools/rtsc_gui)
+target_compile_definitions(rtsc_view_size_tracker_tests PRIVATE
+                           "RTSC_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+add_test(NAME view_size_tracker COMMAND rtsc_view_size_tracker_tests)
+
 # RTSC_REDIRECT_USB whitelist semantics (fail-closed parsing) moved out of
 # main.cpp into usb_spec.{h,cpp} so the matching rules are directly testable.
 add_executable(rtsc_usb_spec_tests
