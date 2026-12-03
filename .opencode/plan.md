@@ -244,3 +244,13 @@
 - [x] 变异 2 组：① 悬停判断加 `|| true` → 仅"同一按钮内移动"变红；② 追加无条件 InvalidateBar → "画面内移动"变红。两组各自命中不同断言，说明断言不是同一条判据的重复。
 - [x] 绿证：rtsc_ui_tests 146 tests / 867 checks / 0 fail；C0 0 error / 0 warning；ctest 116/116（-j 8）。
 - [ ] 未验证：真机拖动时闪烁的肉眼观感（需可达 Windows RDP 凭据）。
+
+## batch961（2026-11-08，假绿测试撤除）
+
+- [x] 假设：Resize 放大后 RecreateBitmap 只拷贝重叠区，新区域保留 CreateDIBSection 未初始化内存，而 dib_is_current_=true 使 WM_PAINT 直接 blit。写守护测试 win32_resize_growth_publishes_the_surface_for_the_new_region。
+- [x] 变异 1（poison 整个新 DIB 为 0x5A）：变红（overlap 与 grown 都报 90,90,90）。
+- [x] 变异 2（只让放大的零填充分支失效）：**仍绿**。原因：本机 CreateDIBSection 返回零页，"新区域全零"与"未初始化"在屏幕上无法区分 —— 断言被分配器的偶然行为满足，是假绿。
+- [x] 处理：测试已**撤除**（不作为守护），不保留无法被变异击穿的断言。产品代码未改：两轮变异都没能证明存在真实缺陷，凭推测改代码违反第 6 条。
+- [x] 教训：断言内存"未初始化"语义时，必须先把被测缓冲区写成产品不会产生的值，再要求产品覆盖它；禁止依赖分配器行为。已写入 discover/memory。
+- [x] 证据：ui 146 tests / 867 checks / 0 fail；C0 0 error / 0 warning；无残留变异（检索 MUTATION-PROBE / else if (false) 为空）。
+- [ ] 仍开放：真机拖动观感；"功能不完善"具体项（需用户指名）。

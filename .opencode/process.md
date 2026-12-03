@@ -593,3 +593,11 @@ Checks run against the whole batch, not only this turn:
 - 变异 2 组：`|| true`（同按钮内移动变红）、无条件 InvalidateBar（画面内移动变红）。
 - 证据：ui 146/867/0；C0 0/0；ctest 116/116。
 - 未验证：真机拖动观感。
+
+## batch961 进度（2026-11-08）
+
+- 假设：Resize 放大后，RecreateBitmap 只拷贝重叠区，新区域保留 CreateDIBSection 未初始化内存。
+- 尝试写守护测试 win32_resize_growth_publishes_the_surface_for_the_new_region。两轮变异：poison 0x5A 变红；仅跳过放大分支的精确变异仍绿。
+- 结论：本机 CreateDIBSection 返回零页，"新区域应为全零"与"未初始化"不可区分 → 假绿。
+- 处置：测试**已撤除**，不作为守护；教训写入 discover 与 memory。产品代码未改动（无证据表明存在真实缺陷）。
+- 证据：ui 146/867/0；C0 0/0。
