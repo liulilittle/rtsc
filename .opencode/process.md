@@ -545,3 +545,13 @@ Checks run against the whole batch, not only this turn:
 - 红证 3 checks FAIL；绿证 85 checks 0 fail；变异两组（改回 area、宽度减半）各自变红。首版断言只查标识符是否出现，宽度减半那组仍绿，已收紧为锁定矩形表达式。
 - C0 0/0；ctest 116/116。
 - 未验证：d2d 的真实观感。RTSC_RENDER=d2d 是环境变量开关，活动会话的窗口级截图仍不在可取范围，本轮只有结构证据与既有的 GDI/D2D 像素测试。
+
+## batch953 帧不变量（2026-11-08）
+
+- 证伪：主窗口类未设 hbrBackground 不会导致白闪。微软文档明确类背景刷为 NULL 时系统不擦除、由应用自行绘制背景；RTSC 没有任何路径画白。该假设关闭，不作为缺陷修复。
+- 新增 view_band_split_is_byte_identical_to_single_band：带分块（最多 16 线程）必须与单块逐字节一致。变异（band 行范围少一行）报 19 处空隙，每处 300–19200 像素。
+- 新增 view_partial_repaint_matches_the_full_frame：三条独立判据——报告矩形内与整帧一致、矩形外未被写、报告矩形覆盖脏区域映射出的全部目标像素。变异（cx1 少一源列）在六种形状上打印 "presented 7x1024 does not cover needed 8x1024"。
+- 首版覆盖测试是假绿：用参考帧预填充目标，掩盖了覆盖不足；改为哨兵填充 + 独立覆盖规则后才捕获变异。
+- 本轮无产品代码改动：没有找到可证缺陷，只补了两条缺失的不变量测试，不虚构改动。
+- C0 0/0；ctest 116/116；rtsc_view_tests 8025 checks。
+- 未验证：真机撕裂（需可达 Windows RDP 主机）。

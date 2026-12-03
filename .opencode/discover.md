@@ -894,3 +894,7 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 
 [batch951][D2D 覆盖层被拉伸到整窗][window_win32_d2d.cpp 的 DrawFrame 把 area（整个 width_ × height_）传给 overlay 的 DrawBitmap，而 Compose() 上传的只是仅栏高的条带；overlay_width_/overlay_height_ 记录了却从不使用。Next：覆盖层必须按自身尺寸绘制；任何“记录了尺寸但绘制处不读取”的字段都是可疑点。]
 [batch951][结构断言只查标识符 = 假绿][首版断言只要求 DrawFrame 里出现 overlay_width_/overlay_height_；把宽度改成 overlay_width_ * 0.5f 后仍绿，因为标识符还在。Next：锁定表达式形状（两半之间只允许空白），并用变异证明会红。]
+
+[batch953][类背景刷为 NULL 不等于白闪][微软 WNDCLASSW 文档：hbrBackground 为 NULL 时系统不擦除背景，应用必须自行绘制。RTSC 主窗口任何路径都不画白，所以"缺 hbrBackground 导致拖动白闪"是错误假设。Next: 擦除类缺陷要看窗口是否在某处真画了非帧内容，不能只凭字段缺失推断。]
+[batch953][覆盖断言必须独立于被测方的自洽][首版局部重绘测试用参考帧预填充目标，再只检查"报告矩形内一致"；把 cx1 和绘制范围同时缩小一格时两者自洽，测试仍绿。Next: 覆盖必须有独立判据——报告矩形须覆盖脏区域按中心相位映射出的全部目标像素，且矩形外必须是哨兵值。]
+[batch953][band 重叠是无害变异][把 band 上界 +1 造成行重叠，测试仍绿：重叠只是把同一行写两次，结果不变。Next: 变异必须选择会改变观测量的方向（造成空隙、偏移、少写），重叠类改动不能作为有效性证据。]
