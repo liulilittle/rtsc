@@ -773,3 +773,15 @@ Checks run against the whole batch, not only this turn:
 - 绿证：ui 156 tests / 944 checks / 0 fail；C0 全量 0/0；ctest 117/117。
 - 未验证：真机连接栏观感；其它 DPI 的字体回退差异（缺失是字体级，12/15/18/24px 均 MISSING）。
 - 注：探针 probe2.cpp 已删除，未进入产品代码。
+
+## batch976 进度（2026-11-08）
+
+- 缺陷：kMouseMove 分支 `if (!state.dragging || !can_pan) return false;`；can_pan 每事件重算，按下后 fit/预设降回 1:1 → can_pan 假 → 移动被转发。
+- 后果：远端收到没有 button-down 的指针移动序列。
+- 同族：batch971 修释放，本条修移动，同一契约三段中的第三段。
+- 修复：!dragging 才 return false；dragging 但 !can_pan 时 return true（消费但不再平移）。
+- 红证：zoom_pan_moves_stay_consumed_after_the_gesture_stops_panning，修复前 "a move of a consumed pan press was forwarded to the remote (zoom 2.00, fit=1, dragging=1)"，1 断言 FAIL。
+- 变异 2 组：return false 复现原缺陷；!dragging 也 return true 被"手势后移动必须转发"抓住。
+- 测试修正：初版 pan_x != pan_before 失败（pan_x 从 0 起被 clamp），改预置 pan_x=-60。
+- 绿证：view 88 tests / 8089 checks / 0 fail；C0 全量 0/0；ctest 117/117。
+- 排除：probe3 实测渲染 0.59–1.12 ms（各缩放比），远低于 16.7ms，重采样非瓶颈；探针已删。

@@ -312,7 +312,15 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             return true;
         }
         case Kind::kMouseMove: {
-            if (!state.dragging || !can_pan) return false;
+            // A move during a gesture this view started is consumed even when
+            // panning is no longer allowed: the press was consumed, so the
+            // remote desktop must not receive the moves of a drag it never saw
+            // begin. A fit/preset command can drop `can_pan` mid-gesture, and
+            // forwarding the moves then made the remote pointer jump around
+            // with no button-down. The header states the contract: press, every
+            // move and the release are all consumed while dragging.
+            if (!state.dragging) return false;
+            if (!can_pan) return true;
             // Moving the pointer right/down must reveal more of the image's
             // left/top, i.e. the origin moves toward zero (pan_x grows).
             const int dx = static_cast<int>(ev.x) - state.drag_last_x;

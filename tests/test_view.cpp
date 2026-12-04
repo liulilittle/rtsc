@@ -3396,5 +3396,85 @@ RTSC_TEST(zoom_pan_gesture_release_is_always_consumed_after_its_press) {
     CHECK(!ApplyZoomInput(up, one_to_one));
 }
 
+// batch976: the third leg of the batch971 symmetry. The doc comment on
+// ApplyZoomInput states the contract: while a pan drag is in progress the
+// press, EVERY MOVE and the release are all consumed, so the remote desktop
+// never sees a click-drag it cannot complete. batch971 fixed the release (a
+// zoom/fit change mid-gesture left `dragging` cleared, so the release escaped);
+// the MOVE still escaped, because the pan handler returns false whenever
+// `can_pan` turns false -- and `can_pan` is recomputed from the current zoom on
+// every event. Pan at 200%, press, then let a fit/preset command drop the view
+// back to 1:1, and every move of the still-held button was forwarded to the
+// server: a pointer that jumps around the remote desktop with no button-down,
+// during a gesture the user believes is local.
+RTSC_TEST(zoom_pan_moves_stay_consumed_after_the_gesture_stops_panning) {
+    ZoomState zs;
+    zs.zoom = 2.0;
+    // Start the pan away from the origin: pan_x is clamped to <= 0, so a pan
+    // starting at 0 and moving right stays 0 and would make the "it panned"
+    // check below vacuous.
+    zs.pan_x = -60;
+    zs.pan_y = -40;
+    InputEvent down;
+    down.kind = InputEvent::Kind::kMouseButton;
+    down.button = 1;
+    down.button_down = true;
+    down.x = 100;
+    down.y = 100;
+    CHECK(ApplyZoomInput(down, zs));
+    CHECK(zs.dragging);
+
+    // A move while the view is still pannable is consumed and pans.
+    InputEvent move;
+    move.kind = InputEvent::Kind::kMouseMove;
+    move.x = 120;
+    move.y = 110;
+    const int pan_before = zs.pan_x;
+    CHECK(ApplyZoomInput(move, zs));
+    CHECK(zs.pan_x != pan_before);
+
+    // A fit command drops out of zoom mode while the button is still held.
+    InputEvent fit;
+    fit.kind = InputEvent::Kind::kUiCommand;
+    fit.command = rtsc::ui::kCmdFit;
+    CHECK(ApplyZoomInput(fit, zs));
+    CHECK(zs.fit);
+    CHECK(zs.dragging);  // batch971: only a release closes the gesture
+
+    // The gesture is still in progress, so this move must be consumed: the
+    // server never saw the press. Forwarding it moves the remote pointer as a
+    // side effect of a local pan.
+    InputEvent move2;
+    move2.kind = InputEvent::Kind::kMouseMove;
+    move2.x = 150;
+    move2.y = 140;
+    const bool consumed = ApplyZoomInput(move2, zs);
+    if (!consumed) {
+        std::printf(
+            "      a move of a consumed pan press was forwarded to the remote "
+            "(zoom %.2f, fit=%d, dragging=%d)\n",
+            zs.zoom, static_cast<int>(zs.fit),
+            static_cast<int>(zs.dragging));
+    }
+    CHECK(consumed);
+
+    // The release closes it, and the gesture is then over.
+    InputEvent up;
+    up.kind = InputEvent::Kind::kMouseButton;
+    up.button = 1;
+    up.button_down = false;
+    up.x = 160;
+    up.y = 150;
+    CHECK(ApplyZoomInput(up, zs));
+    CHECK(!zs.dragging);
+
+    // With no gesture in progress a move belongs to the remote again: the fix
+    // must not swallow every move.
+    InputEvent idle_move;
+    idle_move.kind = InputEvent::Kind::kMouseMove;
+    idle_move.x = 200;
+    idle_move.y = 200;
+    CHECK(!ApplyZoomInput(idle_move, zs));
+}
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 

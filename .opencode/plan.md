@@ -411,3 +411,17 @@
 - 变异 2 组：把 `kBarGlyphPinOn` 改回 `U+25C9` → 字体查询红（打印 "U+25C9 is MISSING"）；把 close 改回 `L"\u2715"` → 接线测试红（2 断言）。
 - 验证：ui 156 tests / 944 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 117/117。
 - 未验证：真机上连接栏四按钮的实际观感（需 Windows RDP 主机）；其它 DPI 下字体回退链可能有差异，但字号取自同一 DPI 规则，且缺失是**字体级**而非字号级（12/15/18/24 px 全部 MISSING）。
+
+## batch976（2026-11-08）手势中途退出可平移后，移动被透传 —— batch971 同族的第三条腿
+
+- 缺陷：`kMouseMove` 分支 `if (!state.dragging || !can_pan) return false;` [READ: src/client/view.cpp:315 修复前]。`can_pan` 每事件重算（`!fit && zoom > 1`），所以按下后若 fit/预设把视图降回 1:1，`can_pan` 变假，**移动被 return false 转发**。
+- 后果：远端收到一串没有 button-down 的指针移动，本地手势期间远端指针乱跳。
+- 与 batch971 同族：batch971 修了**释放**（dragging 被误清 → 释放逃逸），本条是**移动**逃逸，同一个契约（`view.h` 明示"press, every move and the release are all consumed"）的第三段。逐条核对该契约三段后才发现移动这一路没修。
+- 修复：`if (!state.dragging) return false;` 之后立即 `if (!can_pan) return true;` —— 手势中一律消费，只是不再平移。
+- 红证：`zoom_pan_moves_stay_consumed_after_the_gesture_stops_panning`；修复前实测 `a move of a consumed pan press was forwarded to the remote (zoom 2.00, fit=1, dragging=1)`，1 断言 FAIL。
+- 测试双侧守护：手势结束后（`dragging == false`）的移动必须正常转发，防止"吞掉所有移动"的过度修正。
+- 变异 2 组：`return true` 改回 `return false` → 精确复现原缺陷；`!state.dragging` 也 `return true` → 被"手势后移动必须转发"抓住（不同断言）。
+- 测试自身修正：初版断言 `pan_x != pan_before` 失败，因为 `pan_x` 从 0 起、向右移动被 clamp 到 0；改为预置 `pan_x=-60` 后再测，避免断言平凡为真/假。
+- 验证：view 88 tests / 8089 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 117/117。
+- 排除：`probe3.cpp` 实测渲染耗时 0.59–1.12 ms（1:1 / 缩小 1px / 1% / 10% / 25% / 50% / 放大 50%），全部远低于 16.7 ms 预算，**重采样不是性能瓶颈**，该方向已用证据排除（探针已删）。
+- 未验证：真机手势观感（需 Windows RDP 主机）。
