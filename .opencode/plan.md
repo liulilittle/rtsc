@@ -459,3 +459,25 @@ batch978（2026-11-08）强制视口被服务器桌面尺寸覆盖
 
 阻塞（未验证，需用户）：
 - 真机 RDP 观感与视觉截图（需可达 Windows RDP 主机 + 凭据）。
+batch979（2026-11-08）所有 UI 命令必须在每个窗口模式下都有效果
+
+计划：
+1. [x] 审计全部 kCmd* 命令的处理位置（main.cpp 引用计数 + ApplyZoomInput 内部处理）。
+2. [x] 定位缺陷：缩放/fit/Ctrl+滚轮整块处理被写在 multi_window 的 else 分支内。
+3. [x] 修复：提到 multi_window 之前，消费后 continue；else 只剩坐标映射。
+4. [x] 红证 gui_view_commands_run_in_every_window_mode（位置 + 处理块数量两条独立断言）。
+5. [x] 变异 2 组（推到分支后 / 复制处理块），各命中不同断言。
+6. [x] C0 0/0；view_size_tracker 5/37/0；ctest 117/117；单显示器 headless 端到端正常。
+
+验证方式：
+- 结构断言以 `while (windows[wi]->PollEvent(ev))` 为锚点，防止文件其他位置的同名调用蒙混。
+- 变异 = 改坏结构后对应断言必红；ANCHOR MISS 视为未注入。
+
+下一步（用户新要求剩余项）：
+1. 连接栏 4 按钮（pin/restore/minimize/close）与系统菜单的可见效果审计。
+2. UI 视觉质量（需实机截图，当前只能窗口级截图）。
+3. 性能继续查剩余瓶颈（已测 render 0.6–1.4ms/call、空闲 CPU 5%）。
+
+阻塞（未验证，需用户）：
+- `/multimon` 真机效果（合成服务端只支持单显示器）。
+- 真机 RDP 观感与视觉截图（需可达主机 + 凭据）。

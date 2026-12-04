@@ -823,3 +823,22 @@ batch977（2026-11-08）远端指针"报了却没画"
 1. 审计每个 UI 模式控件确有可见效果。
 2. UI 视觉质量（"最好看的原生 UI"）。
 3. 性能继续查剩余瓶颈。
+## batch979 进度（2026-11-08）所有 UI 命令必须在每个窗口模式下都有效果
+
+- 用户新要求："所有的 UI 上面的模式控件都要有效果"。据此系统审计命令路由。
+- 缺陷：整块 `ApplyZoomInput` 处理（13 个缩放预设、fit、Ctrl+滚轮）写在输入分发器的 `else`（单窗口）分支内 [READ: tools/rtsc_gui/main.cpp:4225-4278 修复前]。`/multimon` 下点"缩放 200%"完全无效；未消费的 `kUiCommand` 落到 SendInput，被 `EncodeInput` 静默丢弃（对 kUiCommand 返回空）。
+- 判据：缩放/fit/Ctrl+滚轮改的是**本地**视图（标题、菜单勾选、graphics transform），属模式无关的窗口命令；只有每显示器坐标映射是模式相关的。
+- 修复：把该块提到 `if (multi_window)` 之前，消费后 `continue`；`else` 分支只剩坐标映射。删除重复的第二份处理块（C6 禁止重复知识）。
+- 红证（结构）：`gui_view_commands_run_in_every_window_mode` —— 冻结 PollEvent 循环位置为锚点，断言 ① 处理块在 `if (multi_window)` 之前；② `set_zoom` 只出现一次。
+- 测试自身修正：首版断言"ApplyZoomInput 只出现一次"误报——Ctrl+滚轮与其他事件是同一 if/else 的两个**合法**分支。改为分别断言"位置"与"处理块数量"。
+- 变异 2 组，各命中不同断言：① 在缩放处理前插入 `if (multi_window) {}`（把处理推到分支后）→ `zoom_call < multi` 红；② 在 `if (multi_window)` 后复制一份 `set_zoom` → "set_zoom 只出现一次" 红。
+- 变异失败记录：两次 ANCHOR MISS —— main.cpp 是 **CRLF**，我按 LF 拼锚点。ANCHOR MISS 必须视为"变异未注入"，不得解读测试结果。
+- 验证：view_size_tracker 5 tests/37 checks/0 fail；C0 全量 0 error 0 warning；ctest 117/117；单显示器 headless 端到端 `view: 1920x1080 -> 1920x1080 ..., window 1920x1080`。
+- 未验证：`/multimon` 真机效果（合成服务端只支持单显示器，`--monitor` 是 GDI 捕获源索引，无法构造多显示器会话）；真机 RDP 观感。
+
+审计结论（其余 kCmd* 均已有真实处理器，main.cpp 引用数）：kCmdToggleFullscreen 2 / kCmdConnectionInfo 2 / kCmdToggleSmartCard 1 / kCmdHelp 2 / kCmdSaveScreenshot 1 / kCmdSaveConnectionFile 1 / kCmdCycleWinKey 2 / kCmdDisconnect 1 / kCmdSendCtrlAltDel 2 / kCmdSendPause 1；kCmdFit 与 kCmdToggleSmartSizing 由 ApplyZoomInput 内部处理（本轮修好其可达性）。
+
+下一步（用户新要求剩余项）：
+1. 继续审计其余控件（连接栏 4 按钮、系统菜单）的可见效果。
+2. UI 视觉质量（需实机截图）。
+3. 性能继续查剩余瓶颈。

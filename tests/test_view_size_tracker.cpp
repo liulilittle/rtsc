@@ -127,6 +127,50 @@ RTSC_TEST(forced_viewport_wins_over_the_granted_desktop_size) {
     CHECK(!rtsc::gui::ShouldAdoptDesktopSize(0, 0, 1280, 0));
 }
 
+// The zoom presets, fit and the Ctrl+wheel step are window commands, not
+// desktop input, so they must run in every window mode. They used to sit inside
+// the single-window branch of the input handler: under /multimon the "缩放"
+// submenu and the fit toggle did nothing at all, and the unconsumed command fell
+// through to the send path where EncodeInput drops it (silently, because a
+// kUiCommand is not forwarded).
+//
+// The loop lives in the rtsc_gui executable that no test target can link, so
+// this is a structural guard: the zoom handler must be reached before the
+// multi-window branch, and there must be exactly one call site group (a second
+// copy inside the else branch would let the two drift).
+RTSC_TEST(gui_view_commands_run_in_every_window_mode) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_view_commands_run_in_every_window_mode",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // Anchor on the input dispatch loop, so an unrelated ApplyZoomInput
+    // reference elsewhere in the file cannot satisfy this.
+    const size_t loop = src.find("while (windows[wi]->PollEvent(ev))");
+    CHECK(loop != std::string::npos);
+    if (loop == std::string::npos) return;
+    const size_t zoom_call = src.find("rtsc::client::ApplyZoomInput(ev, zs)", loop);
+    const size_t multi = src.find("if (multi_window) {", loop);
+    CHECK(zoom_call != std::string::npos);
+    CHECK(multi != std::string::npos);
+    if (zoom_call == std::string::npos || multi == std::string::npos) return;
+    // Reaching the zoom handler BEFORE the multi-window branch is what makes it
+    // mode-independent.
+    CHECK(zoom_call < multi);
+    // Exactly one handling BLOCK: the consumed branch must not also exist
+    // inside the multi-window split. The two call sites above are the Ctrl+wheel
+    // and the plain-event arms of one if/else and are expected; a second
+    // `set_zoom` is what a duplicated block would bring back.
+    const size_t first_set = src.find("client.graphics().set_zoom(zs.zoom)", loop);
+    CHECK(first_set != std::string::npos);
+    if (first_set == std::string::npos) return;
+    CHECK(src.find("client.graphics().set_zoom(zs.zoom)", first_set + 1) ==
+          std::string::npos);
+}
+
 int main() {
     return rtsc::test::run_all("rtsc_view_size_tracker_tests");
 }

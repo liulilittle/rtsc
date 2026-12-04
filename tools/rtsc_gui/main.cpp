@@ -4189,6 +4189,42 @@ reconnecting = false;
                     continue;
                 }
                 bool consumed = false;
+                // Client-side view controls run in EVERY mode. The zoom
+                // presets, fit and the Ctrl+wheel step are window commands, not
+                // desktop input: under /multimon they were left inside the
+                // single-window branch, so choosing "缩放 200%" from the menu
+                // did nothing at all there (and the unconsumed command fell
+                // through to the send path, where EncodeInput drops it).
+                if (ev.kind == rtsc::ui::InputEvent::Kind::kMouseWheel && zs.ctrl) {
+                    consumed = rtsc::client::ApplyZoomInput(ev, zs);
+                } else if (ev.kind != rtsc::ui::InputEvent::Kind::kMouseWheel) {
+                    consumed = rtsc::client::ApplyZoomInput(ev, zs);
+                }
+                if (consumed) {
+                    client.graphics().set_zoom(zs.zoom);
+                    client.graphics().set_fit(zs.fit);
+                    // batch942 H2/H4: ApplyZoomInput pans with the wheel
+                    // (zoom > 1) and with a left-button drag, so the new
+                    // offset must reach the pipeline or the frame does not
+                    // move.
+                    client.graphics().set_pan(zs.pan_x, zs.pan_y);
+                    view_dirty = true;
+                    const std::string view_status =
+                        rtsc::client::ZoomStatusText(zs);
+                    const std::string title =
+                        rtsc::client::WindowTitleText(host, port, zs);
+                    // Every window carries the same view state; retitling
+                    // only windows[0] left the other /multimon windows
+                    // showing a stale zoom.
+                    for (auto& w : windows) w->SetTitle(title);
+                    // Keep the View menu ticked in sync with the zoom/fit
+                    // state (matches the title-bar status line).
+                    menu_state.zoom = zs.zoom;
+                    menu_state.fit = zs.fit;
+                    for (auto& w : windows) w->SetViewMenuState(menu_state);
+                    std::printf("view: %s\n", view_status.c_str());
+                    continue;
+                }
                 if (multi_window) {
                     // Each window is 1:1 with its monitor, so the local pointer
                     // is offset into the virtual desktop coordinate space. There
@@ -4223,44 +4259,9 @@ reconnecting = false;
                         ev.y = static_cast<uint16_t>(dy);
                     }
                 } else {
-                    // Client-side view controls: Ctrl+wheel and the menu presets
-                    // are ours; a plain wheel belongs to the remote desktop (it
-                    // used to be swallowed by the zoom handler, so the remote
-                    // never scrolled). Menu commands are never forwarded.
-                    if (ev.kind == rtsc::ui::InputEvent::Kind::kMouseWheel &&
-                        zs.ctrl) {
-                        consumed = rtsc::client::ApplyZoomInput(ev, zs);
-                    } else if (ev.kind != rtsc::ui::InputEvent::Kind::kMouseWheel) {
-                        consumed = rtsc::client::ApplyZoomInput(ev, zs);
-                    }
-                    if (consumed) {
-                        client.graphics().set_zoom(zs.zoom);
-                        client.graphics().set_fit(zs.fit);
-                        // batch942 H2/H4: ApplyZoomInput pans with the wheel
-                        // (zoom > 1) and with a left-button drag, so the new
-                        // offset must reach the pipeline or the frame does not
-                        // move.
-                        client.graphics().set_pan(zs.pan_x, zs.pan_y);
-                        view_dirty = true;
-                        const std::string view_status =
-                            rtsc::client::ZoomStatusText(zs);
-                        const std::string title =
-                            rtsc::client::WindowTitleText(host, port, zs);
-                        // Every window carries the same view state; retitling
-                        // only windows[0] left the other /multimon windows
-                        // showing a stale zoom.
-                        for (auto& w : windows) w->SetTitle(title);
-                        // Keep the View menu ticked in sync with the zoom/fit
-                        // state (matches the title-bar status line).
-                        menu_state.zoom = zs.zoom;
-                        menu_state.fit = zs.fit;
-                        for (auto& w : windows) w->SetViewMenuState(menu_state);
-                        std::printf("view: %s\n", view_status.c_str());
-                    } else if (ev.kind == rtsc::ui::InputEvent::Kind::kMouseMove ||
-                               ev.kind ==
-                                   rtsc::ui::InputEvent::Kind::kMouseButton ||
-                               ev.kind ==
-                                   rtsc::ui::InputEvent::Kind::kMouseWheel) {
+                    if (ev.kind == rtsc::ui::InputEvent::Kind::kMouseMove ||
+                        ev.kind == rtsc::ui::InputEvent::Kind::kMouseButton ||
+                        ev.kind == rtsc::ui::InputEvent::Kind::kMouseWheel) {
                         // While zoomed/fitted the local pointer must be mapped
                         // back to the remote desktop coordinate under it.
                         const auto vt = client.graphics().view_transform(
@@ -4276,7 +4277,6 @@ reconnecting = false;
                         ev.y = static_cast<uint16_t>(ry);
                     }
                 }
-                if (consumed) continue;
                 // Post-active input is application data on the secured
                 // transport. SendInput lets the connection driver pick the
                 // framing: both security models place the Fast-Path PDU in an
