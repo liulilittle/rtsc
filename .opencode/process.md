@@ -891,3 +891,14 @@ batch977（2026-11-08）远端指针"报了却没画"
 1. 用同一套真实窗口手法继续核对其余对话框（连接对话框、错误对话框）视觉一致性。
 2. 主窗口标题栏/菜单在真实 DPI 下的观感。
 3. 性能剩余瓶颈。
+
+## batch982 进度（2026-11-08）：菜单栏改成真正深色
+
+- 起点：真实窗口菜单栏像素 #FFFFFF，深色外壳上一条纯白，刺眼。结构测试全绿但用户仍看到白色 —— 说明当时的守卫测的是"字符串存在"，不是"像素变了"。
+- 探针结论（逐个证伪，源码在 temp/probe/）：uxtheme ordinal 135 SetPreferredAppMode + 136 FlushMenuThemes，浅色/深色两种模式都仍是 #FFFFFF；MENUINFO MIM_BACKGROUND + 普通 MF_STRING 亦 #FFFFFF；只有 AppendMenuW(MF_OWNERDRAW) + MIM_BACKGROUND 得到 #1E1F24 底盘 + 浅色标签。
+- 代价：owner-draw 让 GetMenuStringW 返回 item data 而不是文字（按标签定位的测试全部失效），也让 CheckMenuItem 不再画勾（模式控件的勾选状态会静默丢失）。两者都必须搬进 item 记录并自绘。
+- 验证：真实 win32 取色 #1E1F24；真实 WM_DRAWITEM 打进 DIB 后断言 plate/light/seed 三件事。
+- 自省（重要）：第一版守卫只在源码里找 MIM_BACKGROUND/WM_MEASUREITEM/WM_DRAWITEM，删掉 MF_OWNERDRAW（正是恢复白条的变异）后仍然全绿。结构化"符号存在"测试对"标志位决定行为"的代码天然无效。补了真实 HMENU 的 MFT_OWNERDRAW 断言才变红。
+- 顺带修掉一个 HEAD 就存在的偶发失败：window_win32_connection_bar_restore_exits_fullscreen 注释自述 1/6 失败，本轮实测 4/8。原因是断言取"第一个事件"，而揭示动作可能先入队一个 motion。改为排空到命令事件，8 连跑 0 失败。
+- 教训（PowerShell）：无 BOM 的 .ps1 按 ANSI(936) 解码，脚本里的中文字面量全部损坏，锚点 MISS 四次。改用行号区间 / 纯 ASCII 标记定位后一次成功。
+- C0：全量 ninja exit=0，无 error 无 warning；ctest 117/117；rtsc_ui_tests 159 tests / 970 checks / 0 failing。

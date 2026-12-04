@@ -530,3 +530,31 @@ batch981（2026-11-08）真实窗口端到端 + 帮助对话框视觉修复
 阻塞（未验证，需用户）：
 - 真机 RDP 拖动撕裂/撕裂观感：需可达 Windows 主机 + 凭据。
 - /multimon 端到端：合成服务端只支持单显示器。
+
+batch982(2026-11-08)：菜单栏纯白 = owner-draw 才有效
+
+方案：
+1. [x] 用探针逐一证伪声明式路线（uxtheme SetPreferredAppMode+FlushMenuThemes 两种模式均 #FFFFFF；MIM_BACKGROUND+普通 MF_STRING 亦 #FFFFFF）。
+2. [x] 改为全 owner-draw：MenuItem 记录（label/id/checkable/checked）+ unique_ptr 稳定地址作 item data，WM_MEASUREITEM 量宽高，WM_DRAWITEM 画底盘/文字/勾选。
+3. [x] 补齐 owner-draw 丢掉的两件事：GetMenuStringW 不再返回文字（改为行为探测）、CheckMenuItem 不再画勾（改为记录 + 自绘勾选）。
+4. [x] 新增 gui_menu_owner_draw_paints_the_plate_and_light_text：真实 WM_DRAWITEM 打进 DIB，断言底盘 #1E1F24、存在浅色像素、种子色被覆盖。
+5. [x] 修好 window_win32_save_screenshot_menu_raises_command：按 GetMenuItemID 遍历 + 行为探测（自绘项无法按文字定位）。
+6. [x] 修掉 window_win32_connection_bar_restore_exits_fullscreen 的偶发失败（HEAD 即存在，本轮 4/8 失败）：改为排空非命令事件直到命令到达。
+7. [x] 三类变异均变红：删 MF_OWNERDRAW（owned==total 红）、文字色改黑（light>0 红）、底盘改白（plate==0x001E1F24 红）。
+8. [x] 真实 win32 GUI 截图取证：菜单栏像素 #1E1F24，标签为浅色（连接(C) 查看(V) 帮助(H)）。
+9. [x] C0 全量 0 error 0 warning；ctest 117/117；rtsc_ui_tests 159 tests/970 checks/0 fail（8 连跑 0 失败）。
+
+验证方式：
+- 视觉 = WGC 窗口截图 + 逐像素取色（不是看代码推断）。
+- 结构 = 真实 HMENU 的 MIIM_FTYPE 必须每项带 MFT_OWNERDRAW。
+- 渲染 = 真实 WM_DRAWITEM 打进 DIB 后读像素。
+- 变异 = 改坏实现，对应断言必须变红。
+
+下一步：
+1. 错误对话框视觉核对（同一深浅双色方案）。
+2. 主窗口在真实 DPI 下的观感。
+3. 性能剩余瓶颈。
+
+仍未验证（需用户配合）：
+- 真机 RDP 拖动/撕裂观感（须可达 Windows 主机 + 凭据）。
+- /multimon 视觉效果（合成服务端只支持单显示器）。

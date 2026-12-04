@@ -999,3 +999,25 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [尝试] 一次性整段替换 main.cpp 的输入分发 30 行。
 [错误] 破坏作用域，产生 100+ 未定义符号。
 [下一步] 本轮再次改用最小锚点（只替换内层循环）成功；编译错误一旦成片出现立即整体回滚，不原地补。
+
+## batch982 失败与教训
+
+[尝试] 用声明式 API 把菜单栏变深：uxtheme SetPreferredAppMode(ordinal 135) + FlushMenuThemes(136)，以及 MENUINFO MIM_BACKGROUND + 普通 MF_STRING。
+[错误] 两种路线实测都是 #FFFFFF。API 调用成功、无错误返回，但像素没变。
+[下一步] 桌面 chrome 的颜色主张必须以像素为准；声明式开关"接受调用"不等于"改变输出"。唯一有效路线是 MF_OWNERDRAW + 自绘。
+
+[尝试] 用源码字符串断言保护 owner-draw（检查 MIM_BACKGROUND / WM_MEASUREITEM / WM_DRAWITEM 是否出现）。
+[错误] 删掉两处 MF_OWNERDRAW（正是恢复白条的变异）后测试仍然全绿。符号还在，行为已变。
+[下一步] 结构化守卫必须断言决定行为的标志：取真实 HMENU，读 MIIM_FTYPE，要求每个非分隔项都带 MFT_OWNERDRAW。渲染类改动再加像素断言（真实 WM_DRAWITEM 打进 DIB 读回 plate/light/seed）。
+
+[尝试] 删除 SetTextColor 作为"文字色"变异。
+[错误] 触发 C4189（disabled 变量不再使用），/WX 下编译失败，跑的是旧二进制，结果读作"没变红"，实际什么都没测。
+[下一步] 变异必须能编译：改常量（RGB 值）而不是删语句。读测试结果前先确认构建成功。
+
+[尝试] 用含中文字面量的 PowerShell 脚本做源码替换。
+[错误] 无 BOM 的 .ps1 被按 ANSI(936) 解码，中文全部损坏，锚点 MISS 四次，浪费数轮。
+[下一步] 编辑脚本只写 ASCII：用行号区间或唯一英文标记定位；新增中文正文写到独立 UTF-8 文件，脚本用 ReadAllText 读入。
+
+[尝试] window_win32_connection_bar_restore_exits_fullscreen 断言"第一个事件就是恢复命令"。
+[错误] 揭示动作有时先入队一个 motion 事件，测试偶发失败（HEAD 注释自述 1/6，本轮实测 4/8）。注释把偶发当成了环境噪声。
+[下一步] 断言"命令最终出现"而不是"命令是第一个"：排空非命令事件直到命令到达，并断言确实到达。前后各跑 8 次给计数，不给单次绿。

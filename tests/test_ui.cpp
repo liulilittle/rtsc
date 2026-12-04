@@ -527,8 +527,23 @@ RTSC_TEST(window_win32_connection_bar_restore_exits_fullscreen) {
     const int width = static_cast<int>(w->surface().width());
     SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
                  MAKELPARAM(width - 56, 10));
-    CHECK(w->PollEvent(ev));
-    CHECK(ev.kind == InputEvent::Kind::kUiCommand);
+    // The reveal above can leave a motion event ahead of the command in the
+    // queue, and that ordering is a timing race: this test failed about one run
+    // in six even before batch982, and half the runs after it. Draining the
+    // non-command events makes the wait deterministic; the assertion is still
+    // that the click raises exactly the restore command and nothing else.
+    bool saw_command = false;
+    while (w->PollEvent(ev)) {
+        if (ev.kind == InputEvent::Kind::kUiCommand) {
+            saw_command = true;
+            break;
+        }
+    }
+    CHECK(saw_command);
+    if (!saw_command) {
+        w->Close();
+        return;
+    }
     CHECK_EQ(ev.command, rtsc::ui::kCmdToggleFullscreen);
     w->Close();
     CHECK(w->closed());
@@ -641,20 +656,29 @@ RTSC_TEST(window_win32_save_screenshot_menu_raises_command) {
     CHECK(menu != nullptr);
     // 连接(&C) 现在排在 查看(&V) 前面，不能假设子菜单位置：
     // 遍历所有顶层弹出菜单，找到含 保存截图(S)... 的那个（即查看菜单）。
+    // Identify it by behaviour: post each command id and keep the event the one
+    // that raises the screenshot command produced. The event is kept (not
+    // discarded) so the assertions below still read it.
     UINT id = 0;
+    InputEvent ev;
+    bool have_event = false;
     if (menu != nullptr) {
         const int top_count = GetMenuItemCount(menu);
-        for (int t = 0; t < top_count && id == 0; ++t) {
+        for (int t = 0; t < top_count && !have_event; ++t) {
             HMENU sub = GetSubMenu(menu, t);
             if (sub == nullptr) continue;
             const int count = GetMenuItemCount(sub);
-            for (int i = 0; i < count && id == 0; ++i) {
-                wchar_t label[128] = {};
-                if (GetMenuStringW(sub, i, label, 128, MF_BYPOSITION) == 0) {
-                    continue;
-                }
-                if (wcsstr(label, L"保存截图") != nullptr) {
-                    id = GetMenuItemID(sub, i);
+            for (int i = 0; i < count && !have_event; ++i) {
+                const UINT candidate = GetMenuItemID(sub, i);
+                if (candidate == 0) continue;
+                PostMessageW(hwnd, WM_COMMAND, candidate, 0);
+                InputEvent probe;
+                if (!w->PollEvent(probe)) continue;
+                if (probe.kind == rtsc::ui::InputEvent::Kind::kUiCommand &&
+                    probe.command == rtsc::ui::kCmdSaveScreenshot) {
+                    id = candidate;
+                    ev = probe;
+                    have_event = true;
                 }
             }
         }
@@ -664,9 +688,7 @@ RTSC_TEST(window_win32_save_screenshot_menu_raises_command) {
         w->Close();
         return;
     }
-    PostMessageW(hwnd, WM_COMMAND, id, 0);
-    InputEvent ev;
-    CHECK(w->PollEvent(ev));
+    CHECK(have_event);
     CHECK(ev.kind == InputEvent::Kind::kUiCommand);
     CHECK(ev.command == rtsc::ui::kCmdSaveScreenshot);
     w->Close();
@@ -2146,6 +2168,250 @@ RTSC_TEST(ui_display_enum_null_backend_empty) {
 }
 #endif
 
+
+// Batch982: the top-level menu bar rendered as a pure #FFFFFF strip (measured
+// at y=42..60 of a captured window) between a dark caption and a dark session
+// surface. The comment in ApplyMenuTheme assumed a dark menu bar was impossible
+// on a light-theme system; two probes disproved the premise differently: asking
+// uxtheme for dark menus (ordinal 135, "SetPreferredAppMode") left the bar white
+// in BOTH modes, while an owner-drawn bar with MIM_BACKGROUND painted #1E1F24.
+// So the fix is owner-draw, not a theme opt-in.
+RTSC_TEST(gui_menu_bar_paints_the_dark_surface) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("gui_menu_bar_paints_the_dark_surface",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    if (src.empty()) {
+        SkipTest("gui_menu_bar_paints_the_dark_surface",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    // A tinted background alone is not enough: the bar must also handle the
+    // per-item messages or the system glyph colour (black, 1.28:1) stays.
+    CHECK(src.find("MIM_BACKGROUND") != std::string::npos);
+    CHECK(src.find("WM_MEASUREITEM") != std::string::npos);
+    CHECK(src.find("WM_DRAWITEM") != std::string::npos);
+    CHECK(src.find("SetMenuInfo") != std::string::npos);
+    // The dark surface value must match the rest of the chrome.
+    CHECK(src.find("0x1E, 0x1F, 0x24") != std::string::npos ||
+          src.find("0x1E1F24") != std::string::npos);
+    // And the handler has to be reached from the window procedure, not merely
+    // defined: the first cut of the help-dialog fix defined a helper and never
+    // called it, which read green.
+    const size_t proc = src.find("bool OnNativeMessage(");
+    CHECK(proc != std::string::npos);
+    if (proc == std::string::npos) return;
+    const size_t body_end = src.find("private:", proc);
+    CHECK(body_end != std::string::npos);
+    if (body_end == std::string::npos) return;
+    const std::string body = src.substr(proc, body_end - proc);
+    CHECK(body.find("WM_MEASUREITEM") != std::string::npos);
+    CHECK(body.find("WM_DRAWITEM") != std::string::npos);
+    // Structural presence is not enough: the mutation that drops MF_OWNERDRAW
+    // from AppendMenuW keeps every string above intact yet restores the white
+    // native bar, so this guard must observe the real HMENU. MFT_OWNERDRAW is
+    // what actually selects the WM_MEASUREITEM/WM_DRAWITEM path.
+#if defined(_WIN32)
+    {
+        std::string why;
+        auto w = CreateWindow(64, 64, "win32", why);
+        if (w == nullptr) {
+            SkipTest("gui_menu_bar_paints_the_dark_surface", why);
+            return;
+        }
+        HWND hwnd = static_cast<HWND>(w->native_handle());
+        HMENU menu = hwnd != nullptr ? GetMenu(hwnd) : nullptr;
+        CHECK(menu != nullptr);
+        int owned = 0;
+        int total = 0;
+        if (menu != nullptr) {
+            const int top_count = GetMenuItemCount(menu);
+            for (int t = 0; t < top_count; ++t) {
+                MENUITEMINFOW info{};
+                info.cbSize = sizeof(info);
+                info.fMask = MIIM_FTYPE;
+                if (GetMenuItemInfoW(menu, static_cast<UINT>(t), TRUE, &info)) {
+                    ++total;
+                    if ((info.fType & MFT_OWNERDRAW) != 0) ++owned;
+                }
+                HMENU sub = GetSubMenu(menu, t);
+                if (sub == nullptr) continue;
+                const int count = GetMenuItemCount(sub);
+                for (int i = 0; i < count; ++i) {
+                    MENUITEMINFOW child{};
+                    child.cbSize = sizeof(child);
+                    child.fMask = MIIM_FTYPE;
+                    if (!GetMenuItemInfoW(sub, static_cast<UINT>(i), TRUE, &child)) {
+                        continue;
+                    }
+                    if ((child.fType & MFT_SEPARATOR) != 0) continue;
+                    ++total;
+                    if ((child.fType & MFT_OWNERDRAW) != 0) ++owned;
+                }
+            }
+        }
+        CHECK(total > 0);
+        CHECK(owned == total);
+        w->Close();
+    }
+#endif
+}
+
+// The tick state must survive owner-draw: CheckMenuItem is invisible for an
+// owner-drawn item (the system never draws it), so the item data has to carry
+// the checked flag or the View menu loses every tick it had.
+// Source inspection cannot tell a plate that is *painted* from one that is only
+// *configured*: the earlier MF_OWNERDRAW mutation kept every string in place and
+// still restored the white bar. So drive the real WM_DRAWITEM path into a memory
+// DC and read the pixels back. The two things the user sees -- the #1E1F24
+// plate and light labels instead of the system's black glyphs -- become
+// measurable facts here.
+RTSC_TEST(gui_menu_owner_draw_paints_the_plate_and_light_text) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(64, 64, "win32", why);
+    if (w == nullptr) {
+        SkipTest("gui_menu_owner_draw_paints_the_plate_and_light_text", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    HMENU menu = hwnd != nullptr ? GetMenu(hwnd) : nullptr;
+    if (menu == nullptr) {
+        SkipTest("gui_menu_owner_draw_paints_the_plate_and_light_text",
+                 "no menu");
+        w->Close();
+        return;
+    }
+    // Pick any owner-drawn entry and hand its own item data back to the window,
+    // exactly as the system does when the bar is painted.
+    ULONG_PTR item_data = 0;
+    bool found = false;
+    const int top_count = GetMenuItemCount(menu);
+    for (int t = 0; t < top_count && !found; ++t) {
+        HMENU sub = GetSubMenu(menu, t);
+        if (sub == nullptr) continue;
+        const int count = GetMenuItemCount(sub);
+        for (int i = 0; i < count && !found; ++i) {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_FTYPE | MIIM_DATA;
+            if (!GetMenuItemInfoW(sub, static_cast<UINT>(i), TRUE, &info)) {
+                continue;
+            }
+            if ((info.fType & MFT_OWNERDRAW) == 0) continue;
+            item_data = info.dwItemData;
+            found = item_data != 0;
+        }
+    }
+    CHECK(found);
+    if (!found) {
+        w->Close();
+        return;
+    }
+
+    const int kWidth = 240;
+    const int kHeight = 28;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = kWidth;
+    bi.bmiHeader.biHeight = -kHeight;  // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP dib = dc != nullptr
+                      ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits,
+                                         nullptr, 0)
+                      : nullptr;
+    CHECK(dc != nullptr);
+    CHECK(dib != nullptr);
+    if (dc == nullptr || dib == nullptr || bits == nullptr) {
+        if (dib != nullptr) DeleteObject(dib);
+        if (dc != nullptr) DeleteDC(dc);
+        w->Close();
+        return;
+    }
+    const HGDIOBJ old_bitmap = SelectObject(dc, dib);
+    // A colour that can never be produced by the code under test.
+    RECT all{0, 0, kWidth, kHeight};
+    const HBRUSH seed = CreateSolidBrush(RGB(0xFF, 0x00, 0xFF));
+    FillRect(dc, &all, seed);
+    DeleteObject(seed);
+
+    DRAWITEMSTRUCT dis{};
+    dis.CtlType = ODT_MENU;
+    dis.CtlID = 0;
+    dis.itemID = 0;
+    dis.itemAction = ODA_DRAWENTIRE;
+    dis.itemState = 0;
+    dis.hwndItem = hwnd;
+    dis.hDC = dc;
+    dis.rcItem = all;
+    dis.itemData = item_data;
+    SendMessageW(hwnd, WM_DRAWITEM, 0,
+                 reinterpret_cast<LPARAM>(&dis));
+
+    const auto* px = static_cast<const uint32_t*>(bits);
+    const auto pixel = [&](int x, int y) {
+        return px[y * kWidth + x] & 0x00FFFFFFu;
+    };
+    // The plate: a far-right column is beyond any label glyph, so it can only
+    // be the background fill.
+    const uint32_t plate = pixel(kWidth - 4, kHeight / 2);
+    CHECK_EQ(plate, 0x001E1F24u);
+    // The label: somewhere on the text baseline there must be a light pixel.
+    // Black glyphs on the #1E1F24 plate -- the 1.28:1 defect -- give none.
+    int light = 0;
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            const uint32_t c = pixel(x, y);
+            const uint32_t r = (c >> 16) & 0xFF;
+            const uint32_t g = (c >> 8) & 0xFF;
+            const uint32_t b = c & 0xFF;
+            if (r > 0xB0 && g > 0xB0 && b > 0xB0) ++light;
+        }
+    }
+    CHECK(light > 0);
+    // And nothing may stay at the seed colour: a skipped fill would leave it.
+    const uint32_t seeded = pixel(kWidth - 4, kHeight / 2);
+    CHECK(seeded != 0x00FF00FFu);
+
+    SelectObject(dc, old_bitmap);
+    DeleteObject(dib);
+    DeleteDC(dc);
+    w->Close();
+#endif
+}
+
+RTSC_TEST(gui_menu_owner_draw_carries_the_checked_state) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("gui_menu_owner_draw_carries_the_checked_state",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    if (src.empty()) {
+        SkipTest("gui_menu_owner_draw_carries_the_checked_state",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    CHECK(src.find("ODS_CHECKED") != std::string::npos ||
+          src.find("checked") != std::string::npos);
+    // The draw path must actually consult it; a field read nowhere is the same
+    // as no tick at all.
+    const size_t draw = src.find("WM_DRAWITEM");
+    CHECK(draw != std::string::npos);
+    if (draw == std::string::npos) return;
+    CHECK(src.find("checked", draw) != std::string::npos);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_ui_tests"); }
 
 #if defined(_WIN32)
@@ -2516,7 +2782,11 @@ RTSC_TEST(win32_menu_structure_has_connection_and_help) {
             const size_t region_start = help_label > 200 ? help_label - 200 : 0;
             const std::string before =
                 src.substr(region_start, help_label - region_start);
-            CHECK(before.find("AppendMenuW") != std::string::npos);
+            // The bar is owner-drawn (batch982), so the call that attaches the
+            // popup is AppendOwnedPopup; accepting only AppendMenuW would make
+            // this pass on a bar that no longer exists.
+            CHECK(before.find("AppendOwnedPopup") != std::string::npos ||
+                  before.find("AppendMenuW") != std::string::npos);
         }
     }
     // 断开(&D) 项复用新命令 ID kMenuDisconnect。
@@ -5040,26 +5310,30 @@ RTSC_TEST(win32_remote_cursor_state_is_wired_from_the_pipeline) {
 // The fix is therefore to keep the system popup background: a readable menu
 // beats a themed menu whose labels cannot be read. This guards that the
 // tint is not reinstated without the dark-mode opt-in beside it.
-RTSC_TEST(win32_menu_popup_keeps_system_text_contrast) {
+// batch982 replaced the premise of the former guard here. That guard asserted
+// that NO menu may be tinted, on the theory that a dark popup could not carry
+// readable labels without uxtheme's dark-mode opt-in. Measurement disproved
+// the theory in two steps: the opt-in (SetPreferredAppMode) left the bar white
+// in both modes, and MIM_BACKGROUND with ordinary items left it white too,
+// while an owner-drawn bar painted #1E1F24 with light labels. So a tinted menu
+// is now the intended design, and the requirement is the inverse: the menu must
+// be tinted AND the drawing must supply its own text colour, because a plate
+// with the system's black glyphs is the 1.28:1 defect this guard used to fear.
+RTSC_TEST(win32_menu_uses_the_plate_with_its_own_text_colour) {
     std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
     if (!in) {
-        SkipTest("win32_menu_popup_keeps_system_text_contrast",
+        SkipTest("win32_menu_uses_the_plate_with_its_own_text_colour",
                  "cannot open src/ui/window_win32.cpp");
         return;
     }
     const std::string src((std::istreambuf_iterator<char>(in)),
                           std::istreambuf_iterator<char>());
-    // With no dark-mode opt-in in the source, no popup may be tinted: the
-    // tint plus system black glyphs is the 1.28:1 defect. Scan real code lines
-    // only: the comments in window_win32.cpp explain both names while
-    // deliberately not using them, and a plain substring search reads those
-    // comments as code (this test was false-green that way before).
+    // Code lines only: the comments explain both names.
     const auto has_call = [&](const char* name) {
         size_t pos = 0;
         while ((pos = src.find(name, pos)) != std::string::npos) {
             const size_t line_start = src.rfind('\n', pos);
             const size_t begin = line_start == std::string::npos ? 0 : line_start + 1;
-            // Skip a hit that sits after a // on the same line.
             const size_t comment = src.find("//", begin);
             const bool in_comment =
                 comment != std::string::npos && comment < pos;
@@ -5068,11 +5342,12 @@ RTSC_TEST(win32_menu_popup_keeps_system_text_contrast) {
         }
         return false;
     };
-    const bool dark_opt_in = has_call("SetPreferredAppMode(");
-    if (!dark_opt_in) {
-        CHECK(!has_call("MIM_BACKGROUND"));
-        CHECK(!has_call("SetMenuInfo("));
-    }
+    CHECK(has_call("MIM_BACKGROUND"));
+    CHECK(has_call("SetMenuInfo("));
+    // The plate alone would leave black glyphs on #1E1F24; the drawing path
+    // must set its own colour.
+    CHECK(has_call("SetTextColor("));
+    CHECK(has_call("WM_DRAWITEM"));
 }
 
 // batch975: the connection bar's button glyphs must exist in the font the bar

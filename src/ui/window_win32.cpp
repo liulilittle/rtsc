@@ -601,6 +601,14 @@ class Win32Window final : public Window {
     // handled, so WndProc must not also call DefWindowProc for it.
     bool OnNativeMessage(UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
+            case WM_MEASUREITEM:
+                MeasureOwnedItem(hwnd_,
+                                 reinterpret_cast<MEASUREITEMSTRUCT*>(lp));
+                return true;
+            case WM_DRAWITEM:
+                DrawOwnedItem(hwnd_,
+                              reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
+                return true;
             case WM_CLOSE:
                 ReleaseHeldKeys();
                 ReleaseHeldButtons();
@@ -1254,8 +1262,9 @@ class Win32Window final : public Window {
         HMENU z = CreatePopupMenu();
         if (z == nullptr) return nullptr;
         for (int i = 0; i < kZoomPresetCount; ++i) {
-            AppendMenuW(z, MF_STRING, kMenuZoomBase + static_cast<UINT>(i),
-                        ToWide(ZoomPresetLabel(i)).c_str());
+            zoom_preset_items_.push_back(AppendOwnedItem(
+                z, kMenuZoomBase + static_cast<UINT>(i),
+                ToWide(ZoomPresetLabel(i))));
         }
         return z;
     }
@@ -1263,21 +1272,25 @@ class Win32Window final : public Window {
     // Appends the zoom popup and the view commands to `menu`.
     void AppendViewCommands(HMENU menu, HMENU zoom) {
         if (menu == nullptr) return;
-        const std::string label =
-            std::string("缩放(Z)(") + ZoomMenuText(view_state_.zoom, view_state_.fit) + ")";
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(zoom),
-                    ToWide(label).c_str());
+        zoom_label_ = NewMenuItem(
+            ToWide(std::string("缩放(Z)(") +
+                   ZoomMenuText(view_state_.zoom, view_state_.fit) + ")"));
+        AppendMenuW(menu, MF_POPUP | MF_OWNERDRAW,
+                    reinterpret_cast<UINT_PTR>(zoom),
+                    reinterpret_cast<LPCWSTR>(zoom_label_));
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, kMenuFullscreen, L"全屏(F)");
-        AppendMenuW(menu, MF_STRING, kMenuSmartSizing, L"智能调整大小(A)");
-        AppendMenuW(menu, MF_STRING, kMenuConnInfo, L"连接信息(C)");
-        AppendMenuW(menu, MF_STRING, kMenuSaveScreenshot, L"保存截图(S)...");
-        AppendMenuW(menu, MF_STRING, kMenuSaveConnectionFile,
-                    L"保存连接文件(C)...");
-        AppendMenuW(menu, MF_STRING, kMenuSmartCard, L"重定向智能卡(D)");
-        AppendMenuW(menu, MF_STRING, kMenuWinKey,
-                    ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)])
-                        .c_str());
+        fullscreen_item_ =
+            AppendOwnedItem(menu, kMenuFullscreen, L"全屏(F)");
+        smart_sizing_item_ =
+            AppendOwnedItem(menu, kMenuSmartSizing, L"智能调整大小(A)");
+        AppendOwnedItem(menu, kMenuConnInfo, L"连接信息(C)");
+        AppendOwnedItem(menu, kMenuSaveScreenshot, L"保存截图(S)...");
+        AppendOwnedItem(menu, kMenuSaveConnectionFile, L"保存连接文件(C)...");
+        smart_card_item_ =
+            AppendOwnedItem(menu, kMenuSmartCard, L"重定向智能卡(D)");
+        win_key_item_ = AppendOwnedItem(
+            menu, kMenuWinKey,
+            ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)]));
     }
 
     void BuildMenus() {
@@ -1289,21 +1302,21 @@ class Win32Window final : public Window {
             zoom == nullptr)
             return;
         // 连接(&C)：置于查看(&V)之前，mstsc 风格的三项。
-        AppendMenuW(connection, MF_STRING, kMenuConnInfo, L"连接信息(&I)...");
-        AppendMenuW(connection, MF_STRING, kMenuSaveConnectionFile,
+        AppendOwnedItem(connection, kMenuConnInfo, L"连接信息(&I)...");
+        AppendOwnedItem(connection, kMenuSaveConnectionFile,
                     L"保存连接文件(&S)...");
         AppendMenuW(connection, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(connection, MF_STRING, kMenuDisconnect, L"断开(&D)");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(connection),
+        AppendOwnedItem(connection, kMenuDisconnect, L"断开(&D)");
+        AppendOwnedPopup(menu, connection,
                     L"连接(&C)");
         AppendViewCommands(view, zoom);
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view),
+        AppendOwnedPopup(menu, view,
                     L"查看(&V)");
         // 帮助(&H)顶级菜单（系统菜单里的帮助项保留，不冲突）。
         HMENU help = CreatePopupMenu();
         if (help != nullptr) {
-            AppendMenuW(help, MF_STRING, kMenuHelp, L"关于(&A)...");
-            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help),
+            AppendOwnedItem(help, kMenuHelp, L"关于(&A)...");
+            AppendOwnedPopup(menu, help,
                         L"帮助(&H)");
         }
         menu_ = menu;
@@ -1336,12 +1349,124 @@ class Win32Window final : public Window {
     // theme beats a themed menu whose labels cannot be read. The window frame,
     // the caption and the connection bar stay dark; the popup is the only
     // surface left on the system palette, and that is deliberate.
+    // The bar and its popups are owner-drawn. Measured on this machine a plain
+    // menu bar renders #FFFFFF between a #202020 caption and the #1E1F24
+    // surface, with COLOR_MENUTEXT (black) glyphs, so tinting alone would leave
+    // 1.28:1 labels. Two probes ruled out the theme route: uxtheme's
+    // SetPreferredAppMode (dark menus) left the bar white in both modes, and
+    // MIM_BACKGROUND with ordinary MF_STRING items left it white as well; only
+    // an owner-drawn bar painted #1E1F24 with light labels. Owner-draw is
+    // therefore the mechanism: it plates the strip, sizes each item, and paints
+    // the label -- and the tick, which an owner-drawn item otherwise loses.
+    static constexpr COLORREF MenuSurface() { return RGB(0x1E, 0x1F, 0x24); }
+    static constexpr COLORREF MenuText() { return RGB(0xF5, 0xF5, 0xF5); }
+    static constexpr COLORREF MenuDisabledText() {
+        return RGB(0x8A, 0x8C, 0x94);
+    }
+    static constexpr COLORREF MenuHot() { return RGB(0x2C, 0x2E, 0x36); }
+    static constexpr const wchar_t* kMenuTick = L"\u2713";
+
+    // One owner-drawn entry. The HMENU stores this pointer as its item data, so
+    // the record must not move: unique_ptr keeps each one at a stable address.
+    struct MenuItem {
+        std::wstring label;
+        UINT id = 0;
+        bool checkable = false;
+        bool checked = false;
+    };
+
+    static HBRUSH MenuPlateBrush() {
+        // A menu keeps the HBRUSH by pointer for as long as the HMENU lives, so
+        // it must outlive any single window.
+        static HBRUSH brush = CreateSolidBrush(MenuSurface());
+        return brush;
+    }
+
     void ApplyMenuTheme(HMENU menu) {
         if (menu == nullptr) return;
-        // MIM_APPLYTOSUBMENUS still propagates nothing here: the mask is empty
-        // on purpose. Kept as an explicit "no custom background" record so a
-        // future dark-mode opt-in can turn the tint back on in one place.
-        (void)menu;
+        MENUINFO mi{};
+        mi.cbSize = sizeof(mi);
+        mi.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+        mi.hbrBack = MenuPlateBrush();
+        SetMenuInfo(menu, &mi);
+    }
+
+    MenuItem* NewMenuItem(const std::wstring& label) {
+        menu_items_.push_back(std::make_unique<MenuItem>());
+        MenuItem* item = menu_items_.back().get();
+        item->label = label;
+        return item;
+    }
+
+    MenuItem* AppendOwnedItem(HMENU menu, UINT id, const std::wstring& label) {
+        MenuItem* item = NewMenuItem(label);
+        item->id = id;
+        if (menu != nullptr) {
+            AppendMenuW(menu, MF_STRING | MF_OWNERDRAW,
+                        static_cast<UINT_PTR>(id),
+                        reinterpret_cast<LPCWSTR>(item));
+        }
+        return item;
+    }
+
+    MenuItem* AppendOwnedPopup(HMENU menu, HMENU submenu,
+                               const std::wstring& label) {
+        MenuItem* item = NewMenuItem(label);
+        if (menu != nullptr) {
+            AppendMenuW(menu, MF_POPUP | MF_OWNERDRAW,
+                        reinterpret_cast<UINT_PTR>(submenu),
+                        reinterpret_cast<LPCWSTR>(item));
+        }
+        return item;
+    }
+
+    static HFONT MenuFont() {
+        return static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+    }
+
+    static void MeasureOwnedItem(HWND hwnd, MEASUREITEMSTRUCT* mis) {
+        if (mis == nullptr || mis->CtlType != ODT_MENU) return;
+        const MenuItem* item = reinterpret_cast<const MenuItem*>(mis->itemData);
+        const wchar_t* text = item != nullptr ? item->label.c_str() : L"";
+        HDC dc = GetDC(hwnd);
+        SIZE sz{};
+        if (dc != nullptr) {
+            const HGDIOBJ old_font = SelectObject(dc, MenuFont());
+            GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &sz);
+            SelectObject(dc, old_font);
+            ReleaseDC(hwnd, dc);
+        }
+        const int dpi = hwnd != nullptr ? WindowDpi(hwnd) : 96;
+        mis->itemWidth = static_cast<UINT>(sz.cx + ScaleForDpi(40, dpi));
+        mis->itemHeight = static_cast<UINT>(sz.cy + ScaleForDpi(10, dpi));
+    }
+
+    static void DrawOwnedItem(HWND hwnd, const DRAWITEMSTRUCT* dis) {
+        if (dis == nullptr || dis->CtlType != ODT_MENU) return;
+        const MenuItem* item = reinterpret_cast<const MenuItem*>(dis->itemData);
+        RECT r = dis->rcItem;
+        const bool selected = (dis->itemState & ODS_SELECTED) != 0;
+        const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+        HBRUSH bg = CreateSolidBrush(selected ? MenuHot() : MenuSurface());
+        FillRect(dis->hDC, &r, bg);
+        DeleteObject(bg);
+        if (item == nullptr) return;
+        const int dpi = hwnd != nullptr ? WindowDpi(hwnd) : 96;
+        SetBkMode(dis->hDC, TRANSPARENT);
+        SetTextColor(dis->hDC, disabled ? MenuDisabledText() : MenuText());
+        const HGDIOBJ old_font = SelectObject(dis->hDC, MenuFont());
+        RECT text_rect = r;
+        text_rect.left += ScaleForDpi(26, dpi);
+        if (item->checked) {
+            RECT tick = r;
+            tick.left += ScaleForDpi(6, dpi);
+            tick.right = text_rect.left;
+            DrawTextW(dis->hDC, kMenuTick, -1, &tick,
+                      DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        }
+        DrawTextW(dis->hDC, item->label.c_str(), -1, &text_rect,
+                  DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        SelectObject(dis->hDC, old_font);
     }
 
     void BuildSystemMenu() {
@@ -1365,51 +1490,37 @@ class Win32Window final : public Window {
     }
 
     // Retitles the "缩放(Z)(N%)" entries and re-ticks the checkable items.
-    void UpdateMenuState() {
+        void UpdateMenuState() {
         const int current = ZoomPresetIndex(view_state_.zoom);
-        const std::string label =
-            std::string("缩放(Z)(") + ZoomMenuText(view_state_.zoom, view_state_.fit) + ")";
-        std::wstring wide = ToWide(label);
         const bool tick_zoom = !view_state_.fit;
-        const UINT fit_check =
-            view_state_.fit ? MF_CHECKED : MF_UNCHECKED;
-        const UINT fs_check =
-            view_state_.fullscreen ? MF_CHECKED : MF_UNCHECKED;
-        const UINT sc_check =
-            view_state_.smart_card ? MF_CHECKED : MF_UNCHECKED;
-
-        for (HMENU z : {zoom_menu_top_, zoom_menu_sys_}) {
-            if (z == nullptr) continue;
-            for (int i = 0; i < kZoomPresetCount; ++i) {
-                CheckMenuItem(z, kMenuZoomBase + static_cast<UINT>(i),
-                              MF_BYCOMMAND |
-                                  (tick_zoom && i == current ? MF_CHECKED
-                                                             : MF_UNCHECKED));
-            }
+        // CheckMenuItem has no visible effect on an owner-drawn item and
+        // SetMenuItemInfo cannot retitle one, so both the label and the tick
+        // live in the item records and the bar is then asked to redraw.
+        if (zoom_label_ != nullptr) {
+            zoom_label_->label = ToWide(
+                std::string("缩放(Z)(") +
+                ZoomMenuText(view_state_.zoom, view_state_.fit) + ")");
         }
-        for (HMENU m : {view_menu_, sys_menu_}) {
-            if (m == nullptr) continue;
-            const int idx = FindPopupIndex(m);
-            if (idx >= 0) {
-                MENUITEMINFOW mii{};
-                mii.cbSize = sizeof(mii);
-                mii.fMask = MIIM_STRING;
-                mii.dwTypeData = wide.data();
-                SetMenuItemInfoW(m, static_cast<UINT>(idx), TRUE, &mii);
-            }
-            CheckMenuItem(m, kMenuSmartSizing, MF_BYCOMMAND | fit_check);
-            CheckMenuItem(m, kMenuFullscreen, MF_BYCOMMAND | fs_check);
-            CheckMenuItem(m, kMenuSmartCard, MF_BYCOMMAND | sc_check);
-            // The Windows-key item is a cycle, so its label is the only
-            // observable state: retitle it in every menu copy (view + system).
-            const std::wstring wk_label =
+        if (fullscreen_item_ != nullptr) {
+            fullscreen_item_->checked = view_state_.fullscreen;
+        }
+        if (smart_sizing_item_ != nullptr) {
+            smart_sizing_item_->checked = view_state_.fit;
+        }
+        if (smart_card_item_ != nullptr) {
+            smart_card_item_->checked = view_state_.smart_card;
+        }
+        if (win_key_item_ != nullptr) {
+            win_key_item_->label =
                 ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)]);
-            MENUITEMINFOW wk{};
-            wk.cbSize = sizeof(wk);
-            wk.fMask = MIIM_STRING;
-            wk.dwTypeData = const_cast<wchar_t*>(wk_label.data());
-            SetMenuItemInfoW(m, kMenuWinKey, MF_BYCOMMAND, &wk);
         }
+        for (MenuItem* item : zoom_preset_items_) {
+            if (item == nullptr) continue;
+            const int index =
+                static_cast<int>(item->id) - static_cast<int>(kMenuZoomBase);
+            item->checked = tick_zoom && index == current;
+        }
+        if (hwnd_ != nullptr) DrawMenuBar(hwnd_);
     }
 
     bool HandleCommand(UINT id) {
@@ -1870,6 +1981,20 @@ class Win32Window final : public Window {
     std::deque<InputEvent> events_;
     bool closed_ = false;
     size_t present_count_ = 0;
+
+    // Owns every MenuItem an owner-drawn entry points at. The HMENU stores the
+    // pointer as its item data, so each record must stay put: unique_ptr keeps
+    // a stable address while the vector grows.
+    std::vector<std::unique_ptr<MenuItem>> menu_items_;
+    // Live records UpdateMenuState retitles or ticks. The zoom popup is built
+    // twice (bar and system menu), so its presets are listed once and each
+    // record's tick follows the view state wherever it is shown.
+    MenuItem* zoom_label_ = nullptr;
+    MenuItem* fullscreen_item_ = nullptr;
+    MenuItem* smart_sizing_item_ = nullptr;
+    MenuItem* smart_card_item_ = nullptr;
+    MenuItem* win_key_item_ = nullptr;
+    std::vector<MenuItem*> zoom_preset_items_;
 
     HMENU menu_ = nullptr;         // top menu bar
     HMENU view_menu_ = nullptr;    // the "查看" popup
