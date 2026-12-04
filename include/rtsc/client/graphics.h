@@ -412,10 +412,18 @@ class GraphicsPipeline {
         return surface_command_reject_count_;
     }
 
-    // True when the remote pointer must be composited over the desktop
-    // (kPtrDefault received and not revoked by kPtrNull). mstsc always shows
-    // the pointer; a client that draws none looks like a static screenshot.
-    bool cursor_visible() const noexcept { return cursor_style_ == kArrow; }
+    // True when the pointer is actually composited over the desktop: a visible
+    // style (kPtrDefault received and not revoked by kPtrNull) AND a position
+    // to draw it at. Both halves are required because the answer is consumed by
+    // the window backend as "the session is drawing a cursor, so the system
+    // arrow may be hidden" (SetCursor(NULL) removes it outright).
+    //
+    // Report the style alone and a server that sends the shape before the first
+    // position leaves the client area with no cursor at all: the local arrow is
+    // gone and DrawCursor, which needs a position, has painted nothing.
+    bool cursor_visible() const noexcept {
+        return cursor_style_ == kArrow && has_pointer_;
+    }
 
     // The 8-bit palette (768 bytes) used by palette-indexed bitmaps.
     const std::vector<uint8_t>& palette() const noexcept { return palette_; }

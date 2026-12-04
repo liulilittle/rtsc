@@ -427,7 +427,9 @@ RTSC_TEST(graphics_color_pointer_cache_index_is_not_xor_bpp) {
     pdu.updates.push_back(upd);
     CHECK_EQ(g.ApplyFastPathOutput(pdu), 1);
     CHECK_EQ(g.pointer_decode_fail_count(), static_cast<uint64_t>(0));
-    CHECK(g.cursor_visible());
+    // The shape alone is cached, not drawn: cursor_visible() also needs a
+    // position, which is what the backend turns into "hide the system arrow".
+    CHECK(!g.cursor_visible());
 
     // Same body in the new-pointer form: xorBpp=24 is now a real field.
     GraphicsPipeline g2(8, 8);
@@ -474,7 +476,9 @@ RTSC_TEST(graphics_default_pointer_draws_arrow_cursor) {
     const auto def = FastPathPointerStylePdu(0x06);
     CHECK(FastPathOutputPdu::parse(def.data(), def.size(), parsed) == Status::Ok);
     CHECK_EQ(g.ApplyFastPathOutput(parsed), 1);
-    CHECK(g.cursor_visible());
+    // The style is recorded but nothing is on screen yet; the position below is
+    // what turns the style into a composited pointer.
+    CHECK(!g.cursor_visible());
 
     ByteWriter w;
     w.u8(0x00);
@@ -486,6 +490,7 @@ RTSC_TEST(graphics_default_pointer_draws_arrow_cursor) {
     const auto pos = w.take();
     CHECK(FastPathOutputPdu::parse(pos.data(), pos.size(), parsed) == Status::Ok);
     g.ApplyFastPathOutput(parsed);
+    CHECK(g.cursor_visible());
 
     rtsc::ui::Surface dst(64, 64);
     g.RenderTo(dst);
@@ -2080,6 +2085,21 @@ RTSC_TEST(graphics_color_pointer_update_preserves_pointer_state) {
     CHECK(FastPathOutputPdu::parse(show_pdu.data(), show_pdu.size(),
                                    show_parsed) == Status::Ok);
     CHECK_EQ(g.ApplyFastPathOutput(show_parsed), 1);
+    // A style alone is not a drawn pointer; the position below makes it one.
+    CHECK(!g.cursor_visible());
+
+    ByteWriter place;
+    place.u8(0x00);
+    place.u8(0x09);
+    place.u8(0x08);  // kPtrPosition
+    place.u16le(4);
+    place.u16le(4);
+    place.u16le(4);
+    const auto place_pdu = place.take();
+    FastPathOutputPdu place_parsed;
+    CHECK(FastPathOutputPdu::parse(place_pdu.data(), place_pdu.size(),
+                                   place_parsed) == Status::Ok);
+    CHECK_EQ(g.ApplyFastPathOutput(place_parsed), 1);
     CHECK(g.cursor_visible());
 
     // A color-pointer update (code 9) with a payload the pipeline ignores:
@@ -6246,7 +6266,9 @@ RTSC_TEST(graphics_new_pointer_accepts_32bpp_bgra) {
     pdu.updates.push_back(upd);
     CHECK_EQ(g.ApplyFastPathOutput(pdu), 1);
     CHECK_EQ(g.pointer_decode_fail_count(), static_cast<uint64_t>(0));
-    CHECK(g.cursor_visible());
+    // Decoding the shape is what this test pins; the pointer is not on screen
+    // until a position update says where.
+    CHECK(!g.cursor_visible());
 }
 
 // batch464: FreeRDP requires each declared mask length to equal its own stride
@@ -6472,7 +6494,9 @@ RTSC_TEST(graphics_reset_pointer_state_clears_cache) {
     pdu.flags = 0;
     pdu.updates.push_back(upd);
     CHECK_EQ(g.ApplyFastPathOutput(pdu), 1);
-    CHECK(g.cursor_visible());
+    // A cached shape is not on screen until a position places it; this test is
+    // about the cache surviving a reset, not about the sprite being drawn.
+    CHECK(!g.cursor_visible());
 
     // A cached-pointer PDU referencing slot 3 resolves in the old session.
     FastPathUpdate cached;
@@ -7608,6 +7632,116 @@ RTSC_TEST(graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band) {
     SkipTest("graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band",
              "requires NDEBUG");
 #endif  // NDEBUG
+}
+
+// `cursor_visible()` is what the window backend turns into SetCursor(NULL): a
+// true answer removes the system arrow because the session is supposed to be
+// painting its own. DrawCursor refuses to paint anything until a position has
+// arrived, so a style update alone must not report a visible pointer -- the
+// backend would then hide the only cursor on screen. The three inputs are
+// ordered the way a server may legally send them: style first, position later.
+RTSC_TEST(graphics_pointer_is_not_visible_before_a_position_arrives) {
+    GraphicsPipeline g(64, 64);
+    const auto fill = FastPathFillPdu(64, 64, 0x11);
+    FastPathOutputPdu parsed;
+    CHECK(FastPathOutputPdu::parse(fill.data(), fill.size(), parsed) ==
+          Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+
+    // No style, no position: nothing to composite.
+    CHECK(!g.cursor_visible());
+
+    // A style update says "the arrow is the current shape", not "the arrow is
+    // on screen": without a position DrawCursor paints no pixel.
+    const auto def = FastPathPointerStylePdu(0x06);
+    CHECK(FastPathOutputPdu::parse(def.data(), def.size(), parsed) == Status::Ok);
+    CHECK_EQ(g.ApplyFastPathOutput(parsed), 1);
+    CHECK(!g.has_pointer());
+    CHECK(!g.cursor_visible());
+
+    // A full render must agree with the report: no arrow is composited.
+    rtsc::ui::Surface dst(64, 64);
+    dst.Fill(0x11, 0x11, 0x11, 0xFF);
+    g.RenderTo(dst);
+    for (int y = 0; y < 24; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            uint8_t r = 0, gg = 0, b = 0, a = 0;
+            CHECK(dst.GetPixel(x, y, r, gg, b, a));
+            CHECK((r == 0x11) && (gg == 0x11) && (b == 0x11));
+        }
+    }
+
+    // Once a position arrives the pointer really is composited and the report
+    // flips to true.
+    ByteWriter w;
+    w.u8(0x00);
+    w.u8(0x09);
+    w.u8(0x08);
+    w.u16le(4);
+    w.u16le(10);
+    w.u16le(10);
+    const auto pos = w.take();
+    CHECK(FastPathOutputPdu::parse(pos.data(), pos.size(), parsed) == Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+    CHECK(g.has_pointer());
+    CHECK(g.cursor_visible());
+}
+
+// The pointer position starts at (0,0), which is a legal place for the remote
+// pointer to be. Comparing the first update against that default made a first
+// position of exactly (0,0) look redundant: no dirty rectangle, no applied
+// operation, so the GUI's render gate never fired and the arrow was never
+// composited -- while the local cursor was hidden because the style update had
+// already reported a visible pointer.
+RTSC_TEST(graphics_first_pointer_position_at_the_origin_dirties_the_sprite) {
+    GraphicsPipeline g(64, 64);
+    const auto fill = FastPathFillPdu(64, 64, 0x11);
+    FastPathOutputPdu parsed;
+    CHECK(FastPathOutputPdu::parse(fill.data(), fill.size(), parsed) ==
+          Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+    const auto def = FastPathPointerStylePdu(0x06);
+    CHECK(FastPathOutputPdu::parse(def.data(), def.size(), parsed) == Status::Ok);
+    g.ApplyFastPathOutput(parsed);
+    g.clear_dirty();
+
+    ByteWriter w;
+    w.u8(0x00);
+    w.u8(0x09);
+    w.u8(0x08);
+    w.u16le(4);
+    w.u16le(0);  // x
+    w.u16le(0);  // y
+    const auto pos = w.take();
+    CHECK(FastPathOutputPdu::parse(pos.data(), pos.size(), parsed) == Status::Ok);
+    CHECK_EQ(g.ApplyFastPathOutput(parsed), 1);
+    CHECK(g.has_pointer());
+    CHECK(g.dirty());
+
+    // The dirty rectangle must cover the sprite at the pointer, so the first
+    // frame that presents it includes the arrow's pixels.
+    bool covers = false;
+    for (const Rect& r : g.dirty_regions()) {
+        if (r.left <= 0 && r.top <= 0 && r.right >= 12 && r.bottom >= 19) {
+            covers = true;
+            break;
+        }
+    }
+    CHECK(covers);
+
+    rtsc::ui::Surface dst(64, 64);
+    dst.Fill(0x11, 0x11, 0x11, 0xFF);
+    Rect presented;
+    g.RenderTo(dst, g.dirty_region(), &presented);
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(dst.GetPixel(0, 0, r, gg, b, a));
+    CHECK((r != 0x11) || (gg != 0x11) || (b != 0x11));
+
+    // A genuinely redundant repeat of the same position stays a no-op, so the
+    // fix does not turn every position PDU into a repaint.
+    g.clear_dirty();
+    CHECK_EQ(g.ApplyFastPathOutput(parsed), 0);
+    CHECK(!g.dirty());
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_graphics_tests"); }

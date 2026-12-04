@@ -425,3 +425,14 @@
 - 验证：view 88 tests / 8089 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 117/117。
 - 排除：`probe3.cpp` 实测渲染耗时 0.59–1.12 ms（1:1 / 缩小 1px / 1% / 10% / 25% / 50% / 放大 50%），全部远低于 16.7 ms 预算，**重采样不是性能瓶颈**，该方向已用证据排除（探针已删）。
 - 未验证：真机手势观感（需 Windows RDP 主机）。
+## batch977（2026-11-08）远端指针"报了却没画"—— 本地箭头被移除、远端箭头不存在
+
+- 缺陷 1：`cursor_visible()` 只判 `cursor_style_ == kArrow` [READ: include/rtsc/client/graphics.h:418 修复前]，而 `DrawCursor` 的前置是"样式可见**且**已有位置" [READ: src/client/graphics.cpp:3136]。后端拿这个答案执行 `SetCursor(nullptr)` [READ: src/ui/window_win32.cpp:693-696]，Microsoft Learn 明确 NULL 会把光标从屏幕移除。服务器先发形状、后发位置（新会话的正常顺序）时，本地箭头被移除而远端箭头一个像素都没画 → 客户区完全没有光标。这是 batch970 同一症状的另一条入口。
+- 缺陷 2（镜像）：`pointer_x_/pointer_y_` 初值 `(0,0)` 同时是**合法位置**，位置处理器用 `nx != pointer_x_ || ny != pointer_y_` 判"是否真变化" [READ: src/client/graphics.cpp:384 修复前]，于是首个位置恰为 `(0,0)` 时判为冗余：不标脏、不计数、GUI 渲染门不触发，箭头永不上屏。
+- 修复：① `cursor_visible()` 改为 `cursor_style_ == kArrow && has_pointer_`，注释写明"后端把它当作隐藏系统箭头的许可"；② 位置判定改为 `if (!has_pointer_ || nx != pointer_x_ || ny != pointer_y_)`，首个位置必定重绘，真正冗余的重复位置仍为 no-op。
+- 红证：`graphics_pointer_is_not_visible_before_a_position_arrives`（修复前 FAIL at `!g.cursor_visible()` 于 7636）与 `graphics_first_pointer_position_at_the_origin_dirties_the_sprite`（修复前 FAIL at 7693 `ApplyFastPathOutput == 1 (got 0)`、7695 `g.dirty()`、7706 `covers`）。
+- 变异 A：`cursor_visible()` 退回只看样式 → **6 个测试**变红（含新红证与 5 处同步过的既有断言），说明收紧确实被锁住。
+- 变异 B：删掉位置判定里的 `!has_pointer_` → 精确复现缺陷 2（applied 计数、脏区、精灵覆盖三条断言同时红）。首次变异写成 `has_pointer_ == 0xFFFFFFFFu * 0 + false`，那是**等价改写**（`has_pointer_ == 0` 即 `!has_pointer_`），未击穿，已换写法重做并如实记录。
+- 同步 6 处既有断言（逐条判定，非批量替换）：`graphics_color_pointer_cache_index_is_not_xor_bpp`、`graphics_default_pointer_draws_arrow_cursor`、`graphics_color_pointer_update_preserves_pointer_state`、`graphics_new_pointer_accepts_32bpp_bgra`、`graphics_reset_pointer_state_clears_cache` 五处改为"只有形状时不可见"并（需要绘制的地方）补位置步骤；`graphics_pointer_mask_rows_are_not_padded` 本就有位置 PDU，语义不变，未改。
+- 验证：graphics 181 tests / 8034 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 117/117（28.48s）。
+- 未验证：真实会话中指针握手的时序（需可达 Windows RDP 主机，凭据仍受阻于 docs/real-server-investigation.md）。

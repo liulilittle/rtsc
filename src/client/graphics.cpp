@@ -380,8 +380,14 @@ int GraphicsPipeline::ApplyFastPathOutput(const proto::FastPathOutputPdu& pdu) {
                         update.data[2] | (update.data[3] << 8));
                     // Only an actual change repaints: a redundant position PDU
                     // (the server can resend the current location after a
-                    // surface command) must not force a frame.
-                    if (nx != pointer_x_ || ny != pointer_y_) {
+                    // surface command) must not force a frame. The FIRST
+                    // position always repaints, though: pointer_x_/y_ start at
+                    // (0,0), which is a legal place for the remote pointer to
+                    // be, so comparing against that default made a first
+                    // position of exactly (0,0) look redundant -- no dirty
+                    // rectangle, no applied operation, so the GUI's render gate
+                    // never fired and the arrow was never composited.
+                    if (!has_pointer_ || nx != pointer_x_ || ny != pointer_y_) {
                         const int cw = cached_pointer_.valid_shape
                                            ? cached_pointer_.width
                                            : kArrowWidth;

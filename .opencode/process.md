@@ -785,3 +785,25 @@ Checks run against the whole batch, not only this turn:
 - 测试修正：初版 pan_x != pan_before 失败（pan_x 从 0 起被 clamp），改预置 pan_x=-60。
 - 绿证：view 88 tests / 8089 checks / 0 fail；C0 全量 0/0；ctest 117/117。
 - 排除：probe3 实测渲染 0.59–1.12 ms（各缩放比），远低于 16.7ms，重采样非瓶颈；探针已删。
+batch977（2026-11-08）远端指针"报了却没画"
+
+计划：
+1. [x] 定位：cursor_visible() 不判 has_pointer_；DrawCursor 需要位置。红证先行。
+2. [x] 定位：首位置 (0,0) 被当冗余（初值即合法值）。红证先行。
+3. [x] 修复两处产品代码；同步 6 处既有断言（逐条判定）。
+4. [x] 变异 2 组（A: 退回只看样式 → 6 测试红；B: 删 !has_pointer_ → 精确复现缺陷 2）。
+5. [x] 验证：graphics 181/8034/0 fail；C0 0 error 0 warning；ctest 117/117。
+6. [x] W8：四记忆文件已追加；待提交。
+
+验证方式：
+- 红证 = 修复前两条新用例各自 FAIL（记录行号与消息）。
+- 绿证 = 修复后全绿。
+- 变异 = 改坏关键判定后对应断言必红，恢复后全绿。
+
+下一步：
+- 继续查可证实缺陷，不重复已证伪方向（DISP 循环、Gfx 路径差异、16ms 帧间隔、截图编码、分带等价性、TILE_UPGRADE 部分更新、render_band_count_for_test_ 并发、标题前缀冗余、重采样耗时）。
+- 候选：Client::Pump 单轮单读吞吐上限；view.cpp 其余状态配平点；剩余 coarse_dirty 路径；ALPHACODEC alphas.insert 逐段扩容。
+
+阻塞（未验证，需用户）：
+- 真机撕裂/拖动观感（需可达 Windows RDP 主机）。
+- "功能不完善"具体项（需用户指名）。
