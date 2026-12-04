@@ -3313,6 +3313,23 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                                 input_drop_count);
                         } else {
                             for (const auto& ev : ui_events) {
+                                // A UI command is a window/mode control, not
+                                // remote input: it must reach the dispatcher
+                                // that owns menus, zoom and the window toggles.
+                                // Queueing it with the pointer and key events
+                                // sent it to SendInput instead, where
+                                // EncodeInput turns a kUiCommand into nothing --
+                                // the command was accepted by the channel
+                                // ("injected") and then silently vanished, so no
+                                // automation could ever prove a menu item
+                                // worked.
+                                if (ev.kind ==
+                                    rtsc::ui::InputEvent::Kind::kUiCommand) {
+                                    for (auto& w : windows) {
+                                        w->PushEventForTest(ev);
+                                    }
+                                    continue;
+                                }
                                 pending_input.push_back(ev);
                             }
                         }

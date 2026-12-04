@@ -583,6 +583,19 @@ bool ParseInputEvents(const std::string& json_body, int desktop_width,
                 return false;
             }
             BoolField(element, "horizontal", spec.horizontal);
+        } else if (kind == "uicommand") {
+            // A client-side UI command: the same id the window backend raises
+            // for a menu item. Zero is not a command (the ids start at 1) and
+            // the field is one byte wide, so a value past 255 would be narrowed
+            // into a different command than the operator asked for.
+            spec.kind = InputEventSpec::Kind::kUiCommand;
+            int command = 0;
+            if (!IntField(element, "command", command) || command <= 0 ||
+                command > 0xFF) {
+                error = "uicommand event with invalid command";
+                return false;
+            }
+            spec.command = static_cast<uint8_t>(command);
         } else if (kind == "unicode") {
             spec.kind = InputEventSpec::Kind::kUnicode;
             int code = 0;
@@ -685,6 +698,10 @@ bool ToUiInputEvent(const InputEventSpec& spec, rtsc::ui::InputEvent& out) {
             out.kind = rtsc::ui::InputEvent::Kind::kUnicode;
             out.unicode_code = spec.unicode_code;
             out.key_release = spec.release;
+            return true;
+        case InputEventSpec::Kind::kUiCommand:
+            out.kind = rtsc::ui::InputEvent::Kind::kUiCommand;
+            out.command = spec.command;
             return true;
     }
     return false;

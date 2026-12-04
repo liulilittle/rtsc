@@ -109,6 +109,10 @@ struct InputEventSpec {
         kUnicode,
         // Signed pointer deltas; the front-end turns it into InputEvent::kRelative.
         kMouseRelative,
+        // A client-side UI command (menu item, mode toggle). This is what the
+        // window backend raises when the operator clicks a menu entry, so an
+        // automation client can exercise every control over the debug channel.
+        kUiCommand,
     };
     Kind kind = Kind::kKey;
     uint8_t scancode = 0;
@@ -124,6 +128,8 @@ struct InputEventSpec {
     int wheel_delta = 0;
     bool horizontal = false;
     uint16_t unicode_code = 0;
+    // kUiCommand: the rtsc::ui::kCmd* id the backend would raise.
+    uint8_t command = 0;
 };
 
 // Executes one command and returns a JSON object body (no enclosing braces),

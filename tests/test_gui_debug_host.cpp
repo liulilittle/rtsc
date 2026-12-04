@@ -313,6 +313,49 @@ RTSC_TEST(gui_debug_input_rejects_mouse_outside_desktop) {
     CHECK(error.find("outside") != std::string::npos);
 }
 
+// Every menu/mode control is reachable only as a kUiCommand, and the debug
+// channel could not produce one: nothing outside a real menu click could
+// exercise a control, so "does this menu item do anything" was unverifiable
+// end to end. A uicommand event closes that gap -- it carries the command id
+// the window backend would raise.
+RTSC_TEST(gui_debug_input_parses_a_ui_command) {
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"uicommand\",\"command\":14}]}",
+        1280, 1024, events, error));
+    CHECK(error.empty());
+    CHECK(events.size() == 1u);
+    CHECK(events[0].kind == rtsc::debug::InputEventSpec::Kind::kUiCommand);
+    CHECK(events[0].command == 14);
+
+    rtsc::ui::InputEvent ev;
+    CHECK(rtsc::debug::ToUiInputEvent(events[0], ev));
+    CHECK(ev.kind == rtsc::ui::InputEvent::Kind::kUiCommand);
+    CHECK(ev.command == 14);
+}
+
+RTSC_TEST(gui_debug_input_rejects_an_out_of_range_ui_command) {
+    // The field is one byte on the wire, so 0 and 256+ are not commands. A
+    // channel that truncated 256 to 0 would silently raise a different command
+    // than the operator asked for.
+    std::vector<rtsc::debug::InputEventSpec> events;
+    std::string error;
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"uicommand\",\"command\":0}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"uicommand\",\"command\":256}]}",
+        1280, 1024, events, error));
+    CHECK(!error.empty());
+    // A missing field is a typo, not a default.
+    CHECK(!rtsc::debug::ParseInputEvents(
+        "{\"op\":\"input\",\"events\":[{\"kind\":\"uicommand\"}]}", 1280, 1024,
+        events, error));
+    CHECK(!error.empty());
+}
+
 RTSC_TEST(gui_debug_input_rejects_unknown_kind) {
     std::vector<rtsc::debug::InputEventSpec> events;
     std::string error;

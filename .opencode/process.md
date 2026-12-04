@@ -842,3 +842,24 @@ batch977（2026-11-08）远端指针"报了却没画"
 1. 继续审计其余控件（连接栏 4 按钮、系统菜单）的可见效果。
 2. UI 视觉质量（需实机截图）。
 3. 性能继续查剩余瓶颈。
+## batch980 进度（2026-11-08）UI 控件端到端可验证性 + 注入命令被静默丢弃
+
+- 用户新要求："所有的 UI 上面的模式控件都要有效果"。此前只能靠读源码结构判断，因为调试通道根本无法表达 UI 命令。
+- 缺陷 1（能力缺口）：`InputEventSpec::Kind` 只有 kKey/kMouseClick/kMouseMove/kMouseWheel/kUnicode/kMouseRelative，**没有 kUiCommand** [READ: include/rtsc/debug/gui_debug_host.h:103-112 修复前]。菜单/模式控件唯一表达形式是 kUiCommand，因此全部不可自动化验证。
+- 缺陷 2（更严重）：即使能表达，`pending_input` 队列的消费者只调 `client.SendInput` [READ: tools/rtsc_gui/main.cpp:3343+]，绕过 UI 命令分发；`EncodeInput` 对 kUiCommand 故意返回空 → 命令被静默丢弃，而通道仍回 `injected:1`。
+- 实测证据（修复前）：`BEFORE zoom=1 fit=true` → 注入 command=7（200%）→ `AFTER zoom=1 fit=true`（**无变化**），注入回执 `{"ok":true,"injected":1}`。
+- 修复：
+  1. 新增 `InputEventSpec::Kind::kUiCommand` + `uint8_t command` 字段；解析器接受 `{"kind":"uicommand","command":N}`，拒绝 0 与 >0xFF（字段一字节，截断会变成另一个命令）。
+  2. `ToUiInputEvent` 增对应分支。
+  3. main.cpp 的注入循环把 kUiCommand 直接 `PushEventForTest` 投给所有窗口（走真实分发器），其余事件仍入 `pending_input`（保留 batch451 的溢出上限）。
+- 红证：`gui_debug_input_parses_a_ui_command`、`gui_debug_input_rejects_an_out_of_range_ui_command`。
+- 变异 2 组，各命中不同断言：① `command > 0xFF` → `0xFFFF` → 256 被接受（2 断言红）；② `command <= 0` → `< 0` → 0 被接受（2 断言红）。
+- **端到端绿证**（修复后）：`BEFORE zoom=1 fit=true` → 注入 command=7 → `AFTER zoom=2 fit=false`；再注入 command=14（fit）→ `zoom=2 fit=true`。
+- 编辑事故（已纠正）：第一次整段替换 30 行破坏作用域，`rdpgfx` 等 100+ 处未定义；用备份恢复后改为最小锚点（只改内层 for）成功。
+- 验证：gui_debug 74 tests/310 checks/0 fail；view_size_tracker 5/37/0；C0 全量 0 error 0 warning；ctest 117/117。
+- 未验证：连接栏 4 按钮（pin/restore/minimize/close）的端到端注入——它们由 Win32 消息路径驱动，headless 无连接栏；真机观感仍需可达主机。
+
+下一步（用户新要求剩余项）：
+1. 用新通道批量验证其余菜单命令（全屏/智能卡/Win 键三态/断开/截图）。
+2. UI 视觉质量（需实机窗口级截图）。
+3. 性能继续查剩余瓶颈。

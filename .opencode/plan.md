@@ -481,3 +481,26 @@ batch979（2026-11-08）所有 UI 命令必须在每个窗口模式下都有效�
 阻塞（未验证，需用户）：
 - `/multimon` 真机效果（合成服务端只支持单显示器）。
 - 真机 RDP 观感与视觉截图（需可达主机 + 凭据）。
+batch980（2026-11-08）UI 控件端到端可验证性
+
+计划：
+1. [x] 审计发现调试通道无法表达 kUiCommand（能力缺口）。
+2. [x] 更严重：注入的 kUiCommand 被送进 pending_input → SendInput → 静默丢弃，通道仍回 injected:1。
+3. [x] 修复：新增 InputEventSpec::Kind::kUiCommand(含 command 字段)；解析校验 0/越界；ToUiInputEvent 接线；main.cpp 把 kUiCommand 走 PushEventForTest 投给真实分发器（保留 batch451 溢出上限）。
+4. [x] 红证两条 + 变异 2 组（各命中不同断言）。
+5. [x] 端到端绿证：zoom=1 fit=true → 注入 cmd7 → zoom=2 fit=false；再注 cmd14 → fit=true。
+6. [x] C0 0/0；gui_debug 74/310/0；view_size_tracker 5/37/0；ctest 117/117。
+
+验证方式：
+- 红证 = 解析器拒绝 0 / 溢出 / 缺字段，且接受合法命令并正确转换。
+- 端到端 = 读 state → 注入 uicommand → 再读 state，两次读数必须不同。
+- 变异 = 放宽上界 / 放宽下界，各自击穿对应断言。
+
+下一步（用户新要求剩余项）：
+1. 用新通道批量验证其余菜单命令（全屏/智能卡/Win 键三态/断开/截图）。
+2. UI 视觉质量（需实机窗口级截图）。
+3. 性能继续查剩余瓶颈。
+
+阻塞（未验证，需用户）：
+- 连接栏 4 按钮由 Win32 消息路径驱动，headless 无连接栏，无法端到端注入。
+- 真机 RDP 观感与视觉截图（需可达主机 + 凭据）。
