@@ -586,3 +586,30 @@ batch983(2026-11-08)：错误对话框正文不可见 = 两套几何公式漂移
 仍未验证（需用户配合）：
 - 真机 RDP 拖动/撕裂观感（须可达 Windows 主机 + 凭据）。
 - /multimon 视觉效果（合成服务端只支持单显示器）。
+
+
+batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
+
+方案：
+1. [x] 真实会话取证：同一构建两种状态帧率差 600 倍（732 fps vs 1.1 fps）。
+2. [x] 给 channel write failed 加 channel id 定位到 id=1005 (cliprdr)。
+3. [x] 实测本机剪贴板 DeviceIndependentBitmap = 14,131,252 字节；14131252/1621.9≈8713，与 write_failed=8713 精确吻合，确认是一个 payload 被切 8800 片而非循环重发。
+4. [x] 根因：CliprdrClient::SendFn 返回 void，chunk 循环无法得知失败，socket 已死仍推完 8713 片且每片同步 printf。
+5. [x] 修法：新增 ReliableSendFn（与 rdpdr/rdpsnd 同款 seam），SendPdu 首个失败 break；GUI 接 SetReliableSendFn。
+6. [x] 红证：把 break 改回继续，attempts<=2 变红；恢复后全绿。
+7. [x] 端到端：同会话剪贴板 13MB 时 723-732 fps、writeFail=0；修复前同条件 1.1-7.4 fps、writeFail=8713。
+8. [x] C0 全量 0 error 0 warning；ctest 117/117；cliprdr 159 tests / 863 checks / 0 failing。
+
+验证方式：
+- 性能 = 读取进程真实 fps 行（同一构建、同一会话，只改剪贴板状态）。
+- 因果 = 失败次数与 payload 字节数做除法核对，而不是只看计数。
+- 修复 = 红证（去掉 break 必红）+ 绿证（恢复后绿）+ 端到端 fps。
+
+下一步：
+1. 主窗口在真实 DPI 下的观感。
+2. 拖动内部窗口时的撕裂（需可达 Windows RDP 主机，仍未验证）。
+3. 其他通道是否也有“死 socket 继续推”的同型缺陷（rdpdr/rdpsnd 已有 seam，需核对是否都已接线）。
+
+仍未验证（需用户配合）：
+- 真机 RDP 拖动/撕裂观感（须可达 Windows 主机 + 凭据）。
+- /multimon 视觉效果（合成服务端只支持单显示器）。

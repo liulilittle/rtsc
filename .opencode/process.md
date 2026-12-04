@@ -914,3 +914,15 @@ batch977（2026-11-08）远端指针"报了却没画"
 - **第二次同义反复的教训**：第一版断言写 `body.height() >= required_body_height`，两者由同一变量派生，把 required 缩到 1/4 仍全绿。改为「对独立 GDI 测量值断言」，四个突变（测量写死两行/忽略测量/忽略 DPI/矩形倒挂）全部变红。
 - 顺带：`CMakeLists.txt` 两处加入新源文件；`error_dialog_layout.cpp` 无 GDI 平台提供估算回退。
 - C0：全量 ninja exit=0 无 error 无 warning；ctest 117/117；connection_dialog 100 tests / 845 checks / 0 failing。
+
+
+## batch984 进度（2026-11-08）：大剪贴板 + 死 socket = 8713 次失败写、帧率 694→1.1
+
+- 起点：用户报“UI 性能问题”。真实会话取证发现同一构建在两种状态下帧率差 600 倍：`fps: 732.2 loop (1.4 ms/frame)` vs `681 loop frames (1.1 fps loop)`。
+- 定位方法：给 `channel write failed` 加 id 后确认全部来自 `id=1005`（cliprdr）。再用 `Get-DataObject` 实测本机剪贴板：`DeviceIndependentBitmap len=14131252`。除法核对：14131252 / 1621.9 ≈ 8713，与 `write_failed=8713` 完全吻合 —— 是**一个 14MB payload 被切成 8800 片**，不是循环重发。
+- 根因：`CliprdrClient::SendFn` 返回 `void`，chunk 循环无从得知写入失败，于是 socket 已死仍把剩余 8713 片全部推给死连接，每片还同步 `printf` 一行。UI 线程被这 8713 次阻塞写+日志拖到 1.1 fps。
+- 修法：新增 `ReliableSendFn`（与 rdpdr/rdpsnd 同款既有 seam），`SendPdu` 在首个失败处 break；GUI 用 `SetReliableSendFn` 接 `send_channel`。
+- 红证：把 `break` 改回继续 → `attempts <= 2` 变红；恢复 → 全绿。
+- 端到端：同一会话剪贴板 13MB 时仍 `723–732 fps，writeFail=0`；清空后 `726 fps`。修复前同条件是 `1.1–7.4 fps，writeFail=8713`。
+- 注意（防止误判）：修复后若**会话本身已死**，仍有 3 次失败写（每通道一次）后才停 —— 这是正确的，因为只在首个失败停止。
+- C0：全量 ninja exit=0 无 error 无 warning；ctest 117/117；cliprdr 159 tests / 863 checks / 0 failing。

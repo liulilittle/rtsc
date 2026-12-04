@@ -542,7 +542,18 @@ void CliprdrClient::SendPdu(rtsc::proto::CliprdrMsgType type, uint16_t flags,
         rtsc::proto::BuildCliprdrPdu(type, flags, body);
     const std::vector<std::vector<uint8_t>> chunks = rtsc::proto::
         FragmentChannelMessage(pdu, rtsc::proto::kDefaultChannelChunkSize);
-    for (const auto& chunk : chunks) send_(chunk);
+    for (const auto& chunk : chunks) {
+        if (reliable_send_) {
+            // The session can die mid-payload: a 14 MB clipboard was still
+            // being written chunk by chunk after the socket was gone, and
+            // every failed write printed a line (8713 of them), which
+            // stalled the render loop. Stop at the first write that does
+            // not land.
+            if (!reliable_send_(chunk)) break;
+            continue;
+        }
+        send_(chunk);
+    }
 }
 
 void CliprdrClient::SendClipCaps() {

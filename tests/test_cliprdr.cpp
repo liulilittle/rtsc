@@ -4352,3 +4352,78 @@ RTSC_TEST(cliprdr_client_format_request_times_out) {
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_cliprdr_tests"); }
+
+// batch984: a clipboard payload the peer never receives must stop at the first
+// failed write instead of being pushed chunk by chunk.
+//
+// Measured on a real session (14 MB bitmap on this machine's clipboard, port
+// 3402): the client fragmented the response into ~8800 channel chunks and kept
+// calling the send function for every one after the socket had already died.
+// Each failure printed a line, so the run produced 8713 identical
+// "channel write failed: id=1005" lines, and the render loop fell from 694 fps
+// to 1.1 fps -- the UI froze while nothing on screen had changed. Clearing the
+// clipboard restored 694 fps with zero failed writes.
+//
+// The client's SendFn returns void, so the chunk loop could not learn that a
+// write failed and had no reason to stop. The failure-aware sender closes that
+// hole, matching the ReliableSendFn seam rdpdr and rdpsnd already use.
+
+#include "rtsc/channel/cliprdr_client.h"
+#include "rtsc/clipboard/clipboard.h"
+#include "rtsc/proto/cliprdr.h"
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "test_framework.h"
+#include "test_main.h"
+
+namespace {
+
+class BulkClipboard final : public rtsc::clipboard::Clipboard {
+ public:
+    std::vector<uint32_t> formats() override { return {rtsc::proto::kCfDib}; }
+    bool read(uint32_t format, std::vector<uint8_t>& out) override {
+        if (format != rtsc::proto::kCfDib) return false;
+        out = payload_;
+        return true;
+    }
+    bool write(uint32_t, const std::vector<uint8_t>&) override { return true; }
+
+    // 14 MB: the size that produced the ~8800 chunks on the real clipboard.
+    std::vector<uint8_t> payload_ =
+        std::vector<uint8_t>(14u * 1024u * 1024u, 0x5A);
+};
+
+}  // namespace
+
+RTSC_TEST(cliprdr_large_payload_stops_at_the_first_failed_write) {
+    BulkClipboard clip;
+    unsigned attempts = 0;
+    rtsc::channel::CliprdrClient client(
+        &clip, [](const std::vector<uint8_t>&) {});
+    // The GUI installs this; the client learns from it that the transport is
+    // gone.
+    client.SetReliableSendFn([&attempts](const std::vector<uint8_t>&) {
+        ++attempts;
+        return false;  // the socket is dead, every write fails
+    });
+    client.Start();
+
+    // A server CB_FORMAT_DATA_REQUEST asking for the local DIB. A 14 MB payload
+    // is one channel message of ~8800 chunks in the unfixed code.
+    rtsc::proto::ByteWriter w;
+    w.u32le(rtsc::proto::kCfDib);
+    const auto pdu = rtsc::proto::BuildCliprdrPdu(
+        rtsc::proto::CliprdrMsgType::kFormatDataRequest, 0, w.take());
+    for (const auto& chunk : rtsc::proto::FragmentChannelMessage(pdu)) {
+        client.OnChannelData(chunk.data(), chunk.size());
+    }
+
+    // The whole point: the first failed write ends the message. Without the
+    // stop the count is the chunk total (~8800), which is what stalled the UI.
+    CHECK(attempts >= 1);
+    CHECK(attempts <= 2);
+}
