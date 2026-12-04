@@ -565,6 +565,7 @@ target_include_directories(rtsc_mstsc_args_tests PRIVATE tests tools/rtsc_gui)
 add_executable(rtsc_connection_dialog_tests
                tests/test_connection_dialog.cpp
                tools/rtsc_gui/connect_dialog_model.cpp
+               tools/rtsc_gui/error_dialog_layout.cpp
                tools/rtsc_gui/mstsc_args.cpp)
 target_link_libraries(rtsc_connection_dialog_tests PRIVATE rtsc_util rtsc_ui)
 target_include_directories(rtsc_connection_dialog_tests PRIVATE tests tools/rtsc_gui)
@@ -947,6 +948,7 @@ add_executable(rtsc_gui tools/rtsc_gui/main.cpp
                tools/rtsc_gui/connect_dialog_model.cpp
                tools/rtsc_gui/connect_dialog_win32.cpp
                 tools/rtsc_gui/help_dialog_win32.cpp
+                tools/rtsc_gui/error_dialog_layout.cpp
                 tools/rtsc_gui/error_dialog_win32.cpp)
 target_link_libraries(rtsc_gui PRIVATE rtsc_client rtsc_ui rtsc_security rtsc_net rtsc_gateway rtsc_relay rtsc_proto rtsc_util rtsc_debug rtsc_config)
 target_link_libraries(rtsc_gui PRIVATE rtsc_rdpsnd rtsc_cliprdr rtsc_rdpdr rtsc_urbrdc rtsc_smartcard)

@@ -10,7 +10,16 @@
 #include <regex>
 #include <string>
 
+#if defined(_WIN32)
+// The independent wrap measurement asks the real GDI font, so the suite needs
+// the Win32 text API rather than a second estimate.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 #include "connect_dialog_model.h"
+#include "error_dialog_layout.h"
 #include "test_framework.h"
 #include "test_main.h"
 
@@ -2670,4 +2679,232 @@ RTSC_TEST(agent_memory_files_stay_valid_utf8) {
         // makes the next append concatenate onto it and merge two facts.
         CHECK(text.back() == '\n');
     }
+}
+
+// batch983: the themed failure dialog painted no body text at all.
+//
+// error_dialog_win32.cpp computed two geometries from two different formulas:
+// the window height from a line estimate over `detail`, and the card's bottom
+// edge from `client.bottom - pad - button - pad`. Those are independent, so they
+// drifted; measured on a real window at 120 DPI with the one-line message
+// "connect to 127.0.0.1:3399 failed" the body rectangle came out top 91,
+// bottom 44 -- inverted -- and DrawTextW draws nothing into an inverted RECT.
+// The dialog showed its title, an empty card, and no reason for the failure.
+//
+// The geometry now lives in error_dialog_layout.cpp where these invariants can
+// be asserted without a desktop, and the window code draws exactly that layout.
+
+#include <string>
+
+#include "error_dialog_layout.h"
+
+namespace {
+using rtsc::gui::ComputeErrorDialogLayout;
+using rtsc::gui::ErrorDialogLayout;
+using rtsc::gui::MeasureErrorBodyHeight;
+using rtsc::gui::ScaleErrorMetric;
+}  // namespace
+
+// Measures the wrapped height independently of the layout code: its own DC, its
+// own font, its own DrawTextW call. If the layout's own measurement is a
+// character-advance estimate (the version that clipped a three-line message),
+// these two numbers disagree and the regression shows up here.
+#if defined(_WIN32)
+namespace {
+
+int IndependentWrappedHeight(const char* detail, int text_width, int dpi) {
+    HFONT font = CreateFontW(-ScaleErrorMetric(14, dpi), 0, 0, 0, FW_NORMAL,
+                             FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                             L"Microsoft YaHei UI");
+    if (font == nullptr) return 0;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (dc == nullptr) {
+        DeleteObject(font);
+        return 0;
+    }
+    const HGDIOBJ old = SelectObject(dc, font);
+    const int n = MultiByteToWideChar(CP_UTF8, 0, detail, -1, nullptr, 0);
+    std::wstring wide(n > 0 ? static_cast<size_t>(n) - 1 : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, detail, -1, wide.data(), n);
+    RECT r{0, 0, text_width, 0};
+    DrawTextW(dc, wide.c_str(), static_cast<int>(wide.size()), &r,
+              DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_CALCRECT);
+    SelectObject(dc, old);
+    DeleteObject(font);
+    DeleteDC(dc);
+    return r.bottom - r.top;
+}
+
+}  // namespace
+#endif
+
+RTSC_TEST(error_dialog_body_rectangle_is_never_inverted) {
+    // The exact message that shipped blank, plus the shapes that stress the
+    // wrap: an empty detail, a long single word, and embedded newlines.
+    const char* details[] = {
+        "connect to 127.0.0.1:3399 failed",
+        "",
+        "x",
+        "The connection file has no usable 'full address' value. Add full "
+        "address:s:host or pass a host on the command line.",
+        "C:/Users/operator/AppData/Roaming/Microsoft/Windows/SomeVeryLongPath"
+        "WithNoSpacesAtAll/connection.rdp",
+        "line one\nline two\nline three",
+        "\n\n\n",
+    };
+    const int dpi_values[] = {96, 120, 144, 192};
+    for (int dpi : dpi_values) {
+        for (const char* detail : details) {
+            const ErrorDialogLayout layout =
+                ComputeErrorDialogLayout(detail, dpi);
+            // DrawTextW silently draws nothing into an inverted rectangle, so
+            // this is the defect itself, not a cosmetic preference.
+            CHECK(layout.body.bottom > layout.body.top);
+            CHECK(layout.body.right > layout.body.left);
+            CHECK(layout.card.bottom > layout.card.top);
+            CHECK(layout.title.bottom > layout.title.top);
+            // The body must be tall enough for the text as it actually wraps.
+            // The single-line floor keeps an empty detail from collapsing.
+            const int floor_height = ScaleErrorMetric(18, dpi);
+            CHECK(layout.required_body_height >= floor_height);
+            CHECK(layout.body.height() >= layout.required_body_height);
+#if defined(_WIN32)
+            // Independent measurement: the layout must have used the same width
+            // and a real metric, not an estimate that disagrees with the font.
+            const int independent =
+                IndependentWrappedHeight(detail, layout.text_width, dpi);
+            if (independent > 0) {
+                // One pixel of slack absorbs GDI's rounding of the client rect.
+                CHECK(layout.body.height() + 1 >= independent);
+                CHECK(layout.required_body_height + 1 >= independent);
+            }
+#endif
+        }
+    }
+}
+
+// The regression that shipped: a three-line detail was laid out for two, and
+// ".invalid" was cut off. This is asserted against an independent GDI
+// measurement at the real column width, so an estimate cannot satisfy it.
+RTSC_TEST(error_dialog_fits_a_three_line_detail) {
+#if defined(_WIN32)
+    const char* detail =
+        "getaddrinfo failed for "
+        "averylonghostnamethatwilldefinitelywrapintotwolines.";
+    for (int dpi : {96, 120, 144}) {
+        const ErrorDialogLayout layout = ComputeErrorDialogLayout(detail, dpi);
+        const int independent =
+            IndependentWrappedHeight(detail, layout.text_width, dpi);
+        CHECK(independent > 0);
+        const int line_height = ScaleErrorMetric(18, dpi);
+        // Three lines is the measured truth on this machine; assert the shape
+        // rather than a magic number: the body must hold at least as many lines
+        // as the independent measurement says the text occupies.
+        const int lines = (independent + line_height - 1) / line_height;
+        CHECK(lines >= 2);
+        CHECK(layout.body.height() + 1 >= independent);
+        CHECK(layout.body.height() >= lines * ScaleErrorMetric(14, dpi));
+    }
+#else
+    SkipTest("error_dialog_fits_a_three_line_detail", "no GDI outside Windows");
+#endif
+}
+
+RTSC_TEST(error_dialog_layout_holds_together_at_every_dpi) {
+    const char* detail =
+        "The connection file has no usable 'full address' value. Add full "
+        "address:s:host or pass a host on the command line.";
+    for (int dpi : {96, 120, 144, 192}) {
+        const ErrorDialogLayout layout = ComputeErrorDialogLayout(detail, dpi);
+        // The card is inside the client area and the button is below it, so no
+        // part of the layout overlaps a neighbour.
+        CHECK(layout.card.left >= 0);
+        CHECK(layout.card.right <= layout.client_width);
+        CHECK(layout.card.top >= 0);
+        CHECK(layout.card.bottom < layout.button.top);
+        CHECK(layout.button.bottom <= layout.client_height);
+        CHECK(layout.button.left > layout.card.left);
+        CHECK(layout.button.right <= layout.client_width);
+        // The accent bar spans the card exactly, which is what makes it read as
+        // an accent rather than a stray mark.
+        CHECK(layout.accent.top == layout.card.top);
+        CHECK(layout.accent.bottom == layout.card.bottom);
+        CHECK(layout.accent.left == layout.card.left);
+        // The title and body share the same text column.
+        CHECK(layout.title.left == layout.body.left);
+        CHECK(layout.title.right == layout.body.right);
+        CHECK(layout.body.top > layout.title.bottom);
+    }
+}
+
+RTSC_TEST(error_dialog_scales_with_dpi) {
+    const char* detail = "connect failed";
+    const ErrorDialogLayout at_96 = ComputeErrorDialogLayout(detail, 96);
+    const ErrorDialogLayout at_192 = ComputeErrorDialogLayout(detail, 192);
+    CHECK(at_192.client_width > at_96.client_width);
+    CHECK(at_192.client_height > at_96.client_height);
+    // A layout that ignores DPI would leave these equal; the dialog would then
+    // be visibly small on a high-DPI monitor, like the help dialog was.
+    CHECK(ScaleErrorMetric(100, 192) == 200);
+    CHECK(ScaleErrorMetric(100, 96) == 100);
+    CHECK(ScaleErrorMetric(100, 0) == 100);  // unknown DPI must not divide by 0
+}
+
+RTSC_TEST(error_dialog_measured_height_grows_with_text) {
+    const int width = 344;  // design text column at 96 DPI
+    const int short_h = MeasureErrorBodyHeight("short", width, 96);
+    CHECK(short_h > 0);
+    const int long_h = MeasureErrorBodyHeight(
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty",
+        width, 96);
+    CHECK(long_h > short_h);
+    // Newlines are hard breaks, so this is taller than the same words in a row.
+    CHECK(MeasureErrorBodyHeight("a\nb\nc\nd", width, 96) >= long_h);
+    // Empty text still occupies one line: a zero-height body is the inverted
+    // rectangle again.
+    CHECK(MeasureErrorBodyHeight("", width, 96) > 0);
+    // A wider column cannot need more height for the same text.
+    CHECK(MeasureErrorBodyHeight(
+              "one two three four five six seven eight nine ten eleven twelve",
+              1200, 96) <=
+          MeasureErrorBodyHeight(
+              "one two three four five six seven eight nine ten eleven twelve",
+              width, 96));
+}
+
+
+// The window code must consume the model. batch981 taught this the hard way:
+// a ResizeToContent() that was defined and never called kept the dialog clipped
+// while its guard read green.
+RTSC_TEST(error_dialog_window_draws_the_model_layout) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/error_dialog_win32.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("error_dialog_window_draws_the_model_layout",
+                 "cannot open tools/rtsc_gui/error_dialog_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("ComputeErrorDialogLayout") != std::string::npos);
+    // The old two-formula arithmetic must be gone: keeping it beside the model
+    // would reintroduce the drift the moment someone edits one of them.
+    CHECK(src.find("detail.size() / 52") == std::string::npos);
+    CHECK(src.find("kErrorLineHeight") == std::string::npos ||
+          src.find("ComputeErrorDialogLayout") != std::string::npos);
+    // The paint path must take its rectangles from the model, not recompute.
+    const size_t paint = src.find("void PaintDialog(");
+    CHECK(paint != std::string::npos);
+    if (paint == std::string::npos) return;
+    const size_t paint_end = src.find("\nLRESULT ", paint);
+    CHECK(paint_end != std::string::npos);
+    if (paint_end == std::string::npos) return;
+    const std::string body = src.substr(paint, paint_end - paint);
+    CHECK(body.find("layout.body") != std::string::npos);
+    CHECK(body.find("layout.title") != std::string::npos);
+    CHECK(body.find("layout.button") != std::string::npos);
+    CHECK(body.find("layout.card") != std::string::npos);
 }

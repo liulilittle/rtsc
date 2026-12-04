@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <string>
 
+#include "error_dialog_layout.h"
+
 #pragma comment(lib, "dwmapi.lib")
 
 namespace rtsc::gui {
@@ -39,11 +41,6 @@ COLORREF PackRgb(uint32_t rgb) {
     return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 }
 
-int ScaleMetric(int value, int dpi) {
-    if (dpi <= 0) dpi = 96;
-    return static_cast<int>((static_cast<int64_t>(value) * dpi + 48) / 96);
-}
-
 std::wstring ToWide(const char* utf8) {
     if (utf8 == nullptr || *utf8 == '\0') return std::wstring();
     const int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
@@ -64,6 +61,16 @@ HFONT CreateUiFont(int height, int weight) {
                        L"Microsoft YaHei UI");
 }
 
+// Converts a model rectangle to a Win32 RECT for FillRect/DrawTextW.
+RECT ToRect(const ErrorDialogRect& r) {
+    RECT out{};
+    out.left = r.left;
+    out.top = r.top;
+    out.right = r.right;
+    out.bottom = r.bottom;
+    return out;
+}
+
 // State shared with the window procedure. The dialog is modal, so one
 // instance per call is enough; the pointer travels through GWLP_USERDATA.
 struct DialogState {
@@ -76,20 +83,6 @@ struct DialogState {
     HFONT button_font = nullptr;
     bool done = false;
 };
-
-constexpr int kClientWidth = 460;
-constexpr int kPad = 24;
-constexpr int kButtonHeight = 34;
-constexpr int kButtonWidth = 96;
-
-RECT ButtonRect(const DialogState& st, int client_w, int client_h) {
-    RECT r{};
-    r.right = client_w - kPad;
-    r.left = r.right - ScaleMetric(kButtonWidth, st.dpi);
-    r.bottom = client_h - kPad;
-    r.top = r.bottom - ScaleMetric(kButtonHeight, st.dpi);
-    return r;
-}
 
 void ApplyDarkFrame(HWND hwnd) {
     const BOOL dark = TRUE;
@@ -104,16 +97,19 @@ void ApplyDarkFrame(HWND hwnd) {
 void PaintDialog(HWND hwnd, HDC dc, DialogState& st) {
     RECT client{};
     GetClientRect(hwnd, &client);
-    const int w = client.right;
+
+    // One geometry for the whole dialog: the same call that sized the window
+    // also drives every rectangle painted here, so the card and the text that
+    // must live inside it cannot disagree.
+    const ErrorDialogLayout layout =
+        ComputeErrorDialogLayout(st.detail.c_str(), st.dpi);
 
     HBRUSH background = CreateSolidBrush(PackRgb(kRgbBackground));
     FillRect(dc, &client, background);
     DeleteObject(background);
 
     // A card holds the text so the panel does not read as one flat slab.
-    RECT card{ScaleMetric(kPad, st.dpi), ScaleMetric(kPad, st.dpi),
-              w - ScaleMetric(kPad, st.dpi),
-              client.bottom - ScaleMetric(kPad + kButtonHeight + kPad, st.dpi)};
+    RECT card = ToRect(layout.card);
     HBRUSH card_brush = CreateSolidBrush(PackRgb(kRgbCard));
     FillRect(dc, &card, card_brush);
     DeleteObject(card_brush);
@@ -121,18 +117,13 @@ void PaintDialog(HWND hwnd, HDC dc, DialogState& st) {
     SetBkMode(dc, TRANSPARENT);
 
     // Accent mark: a small rounded bar in the failure colour.
-    RECT accent{card.left, card.top, card.left + ScaleMetric(4, st.dpi),
-                card.bottom};
+    RECT accent = ToRect(layout.accent);
     HBRUSH accent_brush =
         CreateSolidBrush(PackRgb(st.warning ? kRgbWarning : kRgbError));
     FillRect(dc, &accent, accent_brush);
     DeleteObject(accent_brush);
 
-    const int text_left = card.left + ScaleMetric(20, st.dpi);
-    const int text_right = card.right - ScaleMetric(16, st.dpi);
-
-    RECT title_rect{text_left, card.top + ScaleMetric(14, st.dpi), text_right,
-                    card.top + ScaleMetric(42, st.dpi)};
+    RECT title_rect = ToRect(layout.title);
     if (st.title_font != nullptr) {
         HGDIOBJ previous = SelectObject(dc, st.title_font);
         SetTextColor(dc, PackRgb(kRgbTextPrimary));
@@ -141,8 +132,7 @@ void PaintDialog(HWND hwnd, HDC dc, DialogState& st) {
         SelectObject(dc, previous);
     }
 
-    RECT body_rect{text_left, title_rect.bottom + ScaleMetric(6, st.dpi),
-                   text_right, card.bottom - ScaleMetric(12, st.dpi)};
+    RECT body_rect = ToRect(layout.body);
     if (st.body_font != nullptr) {
         HGDIOBJ previous = SelectObject(dc, st.body_font);
         SetTextColor(dc, PackRgb(kRgbTextSecondary));
@@ -152,7 +142,7 @@ void PaintDialog(HWND hwnd, HDC dc, DialogState& st) {
     }
 
     // The OK button matches the connection dialog's primary action.
-    RECT button = ButtonRect(st, w, client.bottom);
+    RECT button = ToRect(layout.button);
     HBRUSH button_brush = CreateSolidBrush(PackRgb(kRgbPrimary));
     FillRect(dc, &button, button_brush);
     DeleteObject(button_brush);
@@ -195,10 +185,10 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_LBUTTONUP: {
             if (st == nullptr) break;
-            RECT client{};
-            GetClientRect(hwnd, &client);
-            RECT button = ButtonRect(*st, client.right, client.bottom);
+            const ErrorDialogLayout layout =
+                ComputeErrorDialogLayout(st->detail.c_str(), st->dpi);
             POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            RECT button = ToRect(layout.button);
             if (PtInRect(&button, pt)) {
                 st->done = true;
                 DestroyWindow(hwnd);
@@ -263,23 +253,16 @@ void ShowThemedMessage(const char* title, const std::string& detail,
         return;
     }
 
-    // Height follows the text: a wrapped detail line is worth ~20 px, and the
-    // card must grow rather than clip. The estimate is deliberately generous.
-    const int line = ScaleMetric(18, st.dpi);
-    int lines = 1;
-    for (char c : detail) {
-        if (c == '\n') ++lines;
-    }
-    lines += static_cast<int>(detail.size() / 52);
-    const int card_height = ScaleMetric(28, st.dpi) + line * (lines + 1);
-    const int client_w = ScaleMetric(kClientWidth, st.dpi);
-    const int client_h = ScaleMetric(kPad, st.dpi) * 2 + card_height +
-                         ScaleMetric(kButtonHeight, st.dpi) +
-                         ScaleMetric(16, st.dpi);
+    // The client size comes from the model, which derived it from the card and
+    // the wrapped text. Nothing here re-estimates the text height.
+    const ErrorDialogLayout layout = ComputeErrorDialogLayout(detail.c_str(),
+                                                              st.dpi);
+    const int client_w = layout.client_width;
+    const int client_h = layout.client_height;
 
-    st.title_font = CreateUiFont(-ScaleMetric(17, st.dpi), FW_SEMIBOLD);
-    st.body_font = CreateUiFont(-ScaleMetric(14, st.dpi), FW_NORMAL);
-    st.button_font = CreateUiFont(-ScaleMetric(14, st.dpi), FW_NORMAL);
+    st.title_font = CreateUiFont(-ScaleErrorMetric(17, st.dpi), FW_SEMIBOLD);
+    st.body_font = CreateUiFont(-ScaleErrorMetric(14, st.dpi), FW_NORMAL);
+    st.button_font = CreateUiFont(-ScaleErrorMetric(14, st.dpi), FW_NORMAL);
 
     RECT wr{0, 0, client_w, client_h};
     AdjustWindowRectEx(&wr, WS_CAPTION | WS_SYSMENU | WS_POPUP, FALSE,
@@ -351,4 +334,3 @@ void ReportFailure(const char* title, const std::string& detail,
 }  // namespace rtsc::gui
 
 #endif  // _WIN32
-

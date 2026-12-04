@@ -902,3 +902,15 @@ batch977（2026-11-08）远端指针"报了却没画"
 - 顺带修掉一个 HEAD 就存在的偶发失败：window_win32_connection_bar_restore_exits_fullscreen 注释自述 1/6 失败，本轮实测 4/8。原因是断言取"第一个事件"，而揭示动作可能先入队一个 motion。改为排空到命令事件，8 连跑 0 失败。
 - 教训（PowerShell）：无 BOM 的 .ps1 按 ANSI(936) 解码，脚本里的中文字面量全部损坏，锚点 MISS 四次。改用行号区间 / 纯 ASCII 标记定位后一次成功。
 - C0：全量 ninja exit=0，无 error 无 warning；ctest 117/117；rtsc_ui_tests 159 tests / 970 checks / 0 failing。
+
+
+## batch983 进度（2026-11-08）：错误对话框视觉与正文不可见
+
+- 起点：真实 GUI 连接失败时，错误对话框只显示标题「RTSC: connection failed」，卡片内**正文完全空白**——用户看不到失败原因。截图取证（577x243，卡片内只有标题）。
+- 根因（用实测参数算出来，不是猜）：窗口高度按 `detail.size()/52` 行估算，卡片底边却按 `client.bottom - pad - button - pad` 另算一套。dpi=120、单行消息时，body 矩形算成 top 91 / bottom 44 —— **倒挂 47px**，`DrawTextW` 遇到倒挂矩形直接不画。
+- 修法：把几何抽成纯模型 `error_dialog_layout.{h,cpp}`（与 connect_dialog_model 同架构），**只有一套公式**：卡片高度由内容推出，卡片底边由该高度推出，body 由卡片推出。窗口代码只消费 `ComputeErrorDialogLayout()` 的矩形。
+- **我自己引入又修掉的第二个缺陷**：第一版模型用字符宽度估算换行，真实窗口上三行文本被算成两行，`.invalid` 被裁掉（截图可证）。改为 GDI `DT_CALCRECT | DT_WORDBREAK` 实测，并保留 `text_width` 供测试用同一宽度独立复测。
+- 验证：真实窗口截图（正文可见、三行完整、窗口 256→277px 随行数增长）；100 个 connection_dialog 测试全绿。
+- **第二次同义反复的教训**：第一版断言写 `body.height() >= required_body_height`，两者由同一变量派生，把 required 缩到 1/4 仍全绿。改为「对独立 GDI 测量值断言」，四个突变（测量写死两行/忽略测量/忽略 DPI/矩形倒挂）全部变红。
+- 顺带：`CMakeLists.txt` 两处加入新源文件；`error_dialog_layout.cpp` 无 GDI 平台提供估算回退。
+- C0：全量 ninja exit=0 无 error 无 warning；ctest 117/117；connection_dialog 100 tests / 845 checks / 0 failing。
