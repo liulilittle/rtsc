@@ -50,6 +50,15 @@ struct DebugSnapshot {
     // handler writes a BMP of the current view and reports "\"path\":<path>".
     std::string screenshot_path;
     bool session_active = false;
+    // The window-owner mode controls. They are kUiCommand items whose only
+    // observable effect is the state they flip, so without these fields an
+    // injected command answers "injected":1 and nothing can tell a working
+    // control from one that dropped the command.
+    bool fullscreen = false;
+    // 0 = local, 1 = remote, 2 = fullscreen-only (rtsc::ui::WinKeyMode).
+    int win_key_mode = 1;
+    bool smart_card = true;
+
     std::string host;
     std::string backend;
     // Pixel statistics for the "surface" command (filled on demand).
@@ -207,5 +216,13 @@ bool ToUiInputEvent(const InputEventSpec& spec, rtsc::ui::InputEvent& out);
 // untranslatable, so the caller never sends a silently truncated sequence.
 bool ToUiInputEvents(const std::vector<InputEventSpec>& specs,
                      std::vector<rtsc::ui::InputEvent>& out);
+
+// True when this event is a client-side UI command (a menu item or mode
+// toggle) rather than remote input. The two travel different paths: a command
+// goes to the window that owns the menus, remote input goes to the encoder.
+// Telling them apart at one place keeps the two paths from silently swapping --
+// a command routed to the encoder encodes to nothing and vanishes.
+bool IsUiCommandEvent(const rtsc::ui::InputEvent& event);
+
 
 }  // namespace rtsc::debug

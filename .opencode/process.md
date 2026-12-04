@@ -863,3 +863,31 @@ batch977（2026-11-08）远端指针"报了却没画"
 1. 用新通道批量验证其余菜单命令（全屏/智能卡/Win 键三态/断开/截图）。
 2. UI 视觉质量（需实机窗口级截图）。
 3. 性能继续查剩余瓶颈。
+## batch981 进度（2026-11-08）真实窗口端到端 + 帮助对话框视觉修复
+
+- 突破：本机**有可用桌面**（rtsc_ui_tests 的 win32 用例全部 OK，非 SKIP），因此此前的"必须真实主机才能验证"结论**只对撕裂观感成立**，窗口/对话框可本地验证并截图。
+- 缺陷 A（能力缺口，已修）：`DebugSnapshot` 不含 fullscreen/win_key_mode/smart_card，三个模式控件的唯一可观测效果无法读出 → 注入后恒看 `injected:1` 却无法判断是否生效 [READ: 修复前 src/debug/gui_debug_host.cpp `state` 分支无这三个字段]。
+- 缺陷 B（说谎的计数，已修）：`snap.input_injected` 只报 `pending_input.size()`，UI 命令不进该队列 → 明明生效仍回 `injected:0`。修复：按目的地先分流，命令计数 + 入队计数分别统计。
+- 缺陷 C（配额错算，已修）：UI 命令原本被算进 `kMaxPendingInputEvents` 上限，而它根本不进该队列 → 可能报"被丢弃"却已投递。修复：先分流再判上限。
+- 红证：`gui_debug_state_reports_the_mode_controls`、`gui_debug_state_mode_controls_default_to_off_and_remote`、`gui_debug_is_ui_command_event_separates_commands_from_input`。
+- 变异：删掉 3 条 state 输出 → 5 断言红（2 测试）。
+- **真实 win32 端到端绿证**（合成服务端 + `--ui-debug-port`）：
+  - cmd25 三连：winkey 1→2→0→1（remote→fullscreen-only→local→remote）
+  - cmd18 两次：smartcard False→True→False
+  - cmd16 两次：fullscreen False→True→False
+  - cmd19/22：input_events_sent 0→1→2（SAS/Pause 真的发了 PDU）
+  - cmd26：进程退出（断开生效）
+  - cmd21：出现 `RtscHelpDialog | 关于 RTSC` 窗口；cmd17：出现 `RtscConnInfoDialog | 连接信息`
+- 缺陷 D（帮助对话框，已修，有截图证据）：
+  - D1 确定按钮是 stock BUTTON，实测面 `#EDECEA` 落在 `#1E1F24` 面板上（13.9:1 的亮块）→ 改为 `BS_OWNERDRAW` + `WM_DRAWITEM` 自绘（深底 + 圆角边框 + 浅字 + 焦点框），实测变 `#292C33`。
+  - D2 正文 STATIC 固定 20px 高，而说明句在 388px 列内换行实测需 **42px** → 被裁一半 → 改为 `DrawTextW(DT_CALCRECT|DT_WORDBREAK)` 实测每段高度 + `ResizeToContent()` 按内容改窗口高度。
+  - D3 标题字号与正文相同（16px）→ 标题改 22px semibold。
+- **自查抓到的假绿**：我第一版 `ResizeToContent()` 只定义未调用，窗口高度仍是 259（布局需 317）→ 自己写的结构断言只查"符号存在"所以绿。已把断言改为**必须出现在 `Create()` 体内**，红证确认后修复。修复后实测窗口 259→317。
+- **撤回的错误论断**：我曾断言标题栏文字对比度不足 1.28:1；实测 `#878787` on `#202020` = **4.54:1**（达标）。已删除该测试与相关断言，未按假缺陷改代码。
+- 验证：C0 全量 0 error 0 warning；ctest 117/117（28.35s）；gui_debug 77 tests/319 checks/0 fail；connection_dialog 94/546/0。
+- 未验证：真机 RDP 拖动撕裂观感（需可达主机+凭据）。
+
+下一步：
+1. 用同一套真实窗口手法继续核对其余对话框（连接对话框、错误对话框）视觉一致性。
+2. 主窗口标题栏/菜单在真实 DPI 下的观感。
+3. 性能剩余瓶颈。

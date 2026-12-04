@@ -45,6 +45,32 @@ DebugSnapshot MakeSnapshot() {
 
 }  // namespace
 
+RTSC_TEST(gui_debug_state_reports_the_mode_controls) {
+    // The mode controls (fullscreen, Windows-key routing, smart card) are
+    // kUiCommand items: their only observable effect is the state they flip. A
+    // "state" reply that omits them makes those menu items unverifiable -- an
+    // operator can inject the command, see "injected":1, and still have no way
+    // to tell a working control from one that silently dropped the command.
+    DebugSnapshot s = MakeSnapshot();
+    s.fullscreen = true;
+    s.win_key_mode = 2;  // kFullscreenOnly
+    s.smart_card = false;
+    const std::string out = rtsc::debug::ExecuteGuiCommand(s, "\"op\":\"state\"");
+    CHECK(out.find("\"fullscreen\":true") != std::string::npos);
+    CHECK(out.find("\"win_key_mode\":2") != std::string::npos);
+    CHECK(out.find("\"smart_card\":false") != std::string::npos);
+}
+
+RTSC_TEST(gui_debug_state_mode_controls_default_to_off_and_remote) {
+    // Defaults must be the real initial state (1:1, not fullscreen, Windows keys
+    // to the remote session, smart card on), so a report taken before any
+    // command is not mistaken for a successful toggle.
+    const std::string out =
+        rtsc::debug::ExecuteGuiCommand(MakeSnapshot(), "\"op\":\"state\"");
+    CHECK(out.find("\"fullscreen\":false") != std::string::npos);
+    CHECK(out.find("\"win_key_mode\":1") != std::string::npos);
+}
+
 RTSC_TEST(gui_debug_state_reports_every_field) {
     const std::string out = rtsc::debug::ExecuteGuiCommand(MakeSnapshot(),
                                                            "\"op\":\"state\"");
@@ -1030,6 +1056,32 @@ RTSC_TEST(gui_debug_input_rejects_out_of_range_button) {
         "{\"op\":\"input\",\"events\":[{\"kind\":\"mouseclick\",\"x\":10,"
         "\"y\":20,\"button\":5}]}",
         1280, 1024, events, error));
+}
+
+RTSC_TEST(gui_debug_is_ui_command_event_separates_commands_from_input) {
+    // The two kinds take different paths: a UI command goes to the window that
+    // owns the menus, remote input goes to the encoder. A misclassification in
+    // either direction is silent -- a command sent to the encoder encodes to
+    // nothing, and a key sent to the menu dispatcher is never forwarded -- so
+    // the split itself has to be pinned.
+    rtsc::ui::InputEvent command;
+    command.kind = rtsc::ui::InputEvent::Kind::kUiCommand;
+    command.command = 14;
+    CHECK(rtsc::debug::IsUiCommandEvent(command));
+
+    rtsc::ui::InputEvent key;
+    key.kind = rtsc::ui::InputEvent::Kind::kKey;
+    key.scancode = 30;
+    CHECK(!rtsc::debug::IsUiCommandEvent(key));
+
+    rtsc::ui::InputEvent click;
+    click.kind = rtsc::ui::InputEvent::Kind::kMouseButton;
+    CHECK(!rtsc::debug::IsUiCommandEvent(click));
+
+    rtsc::ui::InputEvent wheel;
+    wheel.kind = rtsc::ui::InputEvent::Kind::kMouseWheel;
+    wheel.wheel_delta = 120;
+    CHECK(!rtsc::debug::IsUiCommandEvent(wheel));
 }
 
 // The desktop-bounds check in ParseInputEvents already rejects negative or

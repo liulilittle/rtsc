@@ -194,6 +194,11 @@ std::string ExecuteGuiCommand(const DebugSnapshot& s, const std::string& json_bo
         r += ",\"input_dropped_wheel_units\":" +
              std::to_string(s.input_dropped_wheel_units);
         r += ",\"session_active\":" + Bool(s.session_active);
+        // The window-owner mode controls. Reported so an injected kUiCommand
+        // can be proven to have taken effect: read state, inject, read again.
+        r += ",\"fullscreen\":" + Bool(s.fullscreen);
+        r += ",\"win_key_mode\":" + std::to_string(s.win_key_mode);
+        r += ",\"smart_card\":" + Bool(s.smart_card);
         r += ",\"host\":\"" + JsonEscape(s.host) + "\"";
         r += ",\"backend\":\"" + JsonEscape(s.backend) + "\"";
         return r;
@@ -717,6 +722,10 @@ bool ToUiInputEvents(const std::vector<InputEventSpec>& specs,
         out.push_back(ev);
     }
     return true;
+}
+
+bool IsUiCommandEvent(const rtsc::ui::InputEvent& event) {
+    return event.kind == rtsc::ui::InputEvent::Kind::kUiCommand;
 }
 
 std::string FormatFrameSamples(const std::vector<unsigned>& samples) {

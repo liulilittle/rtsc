@@ -2177,6 +2177,87 @@ RTSC_TEST(connection_dialog_enter_confirms_escape_cancels) {
     CHECK(child != std::string::npos);
 }
 
+
+// Batch981: the help dialog's OK button is a stock BUTTON, which paints the
+// system light button face (#EDECEA measured) in the middle of the #1E1F24
+// surface. WM_CTLCOLORBTN cannot restyle a themed push button: the control
+// draws its own face. Every sibling dialog (connection, connection-info)
+// therefore draws its own controls, and Help must too.
+RTSC_TEST(gui_help_dialog_draws_its_own_button) {
+    const std::string src = ReadSource("tools/rtsc_gui/help_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("gui_help_dialog_draws_its_own_button",
+                 "cannot open tools/rtsc_gui/help_dialog_win32.cpp");
+        return;
+    }
+    std::string code;
+    code.reserve(src.size());
+    size_t pos = 0;
+    while (pos <= src.size()) {
+        const size_t end = src.find('\n', pos);
+        const std::string line =
+            src.substr(pos, end == std::string::npos ? std::string::npos
+                                                     : end - pos);
+        const size_t comment = line.find("//");
+        code += (comment == std::string::npos ? line : line.substr(0, comment));
+        code += '\n';
+        if (end == std::string::npos) break;
+        pos = end + 1;
+    }
+    // BS_OWNERDRAW plus a WM_DRAWITEM handler: without both, the control falls
+    // back to the system face and the dark plate gets a glaring light button.
+    CHECK(code.find("BS_OWNERDRAW") != std::string::npos);
+    CHECK(code.find("WM_DRAWITEM") != std::string::npos);
+    // Filling the control rect with our own brush is what makes the button
+    // belong to the plate; a handler that only draws text leaves the stock
+    // face underneath.
+    CHECK(code.find("FillRect") != std::string::npos);
+}
+
+// The help text is one STATIC per sentence, each sized for a single 20 px line,
+// while the purpose sentence measures 42 px when wrapped into its 388 px column
+// (measured with DrawText DT_WORDBREAK against Microsoft YaHei UI at 16 px). Two
+// lines in a one-line box are clipped: the operator reads half a sentence. The
+// fix measures the text instead of guessing a taller constant, which would clip
+// again at another DPI or font.
+RTSC_TEST(gui_help_dialog_sizes_each_text_box_to_its_wrapped_height) {
+    const std::string src = ReadSource("tools/rtsc_gui/help_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("gui_help_dialog_sizes_each_text_box_to_its_wrapped_height",
+                 "cannot open tools/rtsc_gui/help_dialog_win32.cpp");
+        return;
+    }
+    // DT_CALCRECT measures without drawing; DT_WORDBREAK makes the measurement
+    // match the control's own wrapping.
+    CHECK(src.find("DT_CALCRECT") != std::string::npos);
+    CHECK(src.find("DT_WORDBREAK") != std::string::npos);
+    // The measurement has to reach the control: a height that is computed and
+    // then discarded is the same clipping defect with extra code. The helper
+    // appears once as its definition and once per call site.
+    size_t uses = 0;
+    for (size_t at = src.find("MeasuredHeight("); at != std::string::npos;
+         at = src.find("MeasuredHeight(", at + 1)) {
+        ++uses;
+    }
+    CHECK(uses >= 2);
+    // And the window must grow to the measured layout, or the taller text is
+    // still clipped by the frame created from the base constant. A definition
+    // alone proves nothing: it has to be CALLED from Create, and the first cut
+    // of this fix defined it and never called it, so the dialog kept the
+    // clipped height while this guard read green.
+    CHECK(src.find("void ResizeToContent()") != std::string::npos);
+    const size_t create = src.find("bool Create(void* parent");
+    const size_t create_end =
+        create == std::string::npos ? std::string::npos
+                                    : src.find("void RunModal()", create);
+    CHECK(create != std::string::npos);
+    CHECK(create_end != std::string::npos);
+    if (create == std::string::npos || create_end == std::string::npos) return;
+    const std::string create_body = src.substr(create, create_end - create);
+    CHECK(create_body.find("ResizeToContent();") != std::string::npos);
+}
+
+
 int main() { return ::rtsc::test::run_all("rtsc_connection_dialog_tests"); }
 
 // Batch910: the connection dialog scales every metric through Sx() so it stays

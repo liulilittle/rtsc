@@ -3200,6 +3200,12 @@ if (std::strcmp(a, "--no-usb") == 0) {
              snap.dirty_right = dr.right;
              snap.dirty_bottom = dr.bottom;
             snap.session_active = true;
+            // The mode controls: their only observable effect is this state.
+            // Without it an injected kUiCommand answers "injected":1 and can
+            // never be proven to have done anything.
+            snap.fullscreen = windows[0]->fullscreen();
+            snap.win_key_mode = static_cast<int>(windows[0]->win_key_mode());
+            snap.smart_card = rdpdr.smartcard_enabled();
             snap.host = host;
             snap.backend = windows[0]->backend_name();
             // The connection dialog is gone once the session is up; report it
@@ -3302,38 +3308,46 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                         // independent automation unit (a key, a click) -- but
                         // silently discarding would desynchronise an operator's
                         // intent, so it is counted and logged, never quiet.
-                        if (pending_input.size() + ui_events.size() >
+                        // Split by destination BEFORE the backlog check:
+                        // a UI command never enters pending_input, so charging
+                        // it against that queue would report a drop for an
+                        // event that was in fact delivered to its dispatcher.
+                        std::vector<rtsc::ui::InputEvent> send_events;
+                        send_events.reserve(ui_events.size());
+                        int commands_routed = 0;
+                        for (const auto& ev : ui_events) {
+                            if (rtsc::debug::IsUiCommandEvent(ev)) {
+                                for (auto& w : windows) w->PushEventForTest(ev);
+                                ++commands_routed;
+                            } else {
+                                send_events.push_back(ev);
+                            }
+                        }
+                        if (pending_input.size() + send_events.size() >
                             kMaxPendingInputEvents) {
                             ++input_drop_count;
                             std::printf(
                                 "input: dropped %zu queued event(s): backlog "
                                 "exceeds %u (total dropped %u)\n",
-                                ui_events.size(),
+                                send_events.size(),
                                 static_cast<unsigned>(kMaxPendingInputEvents),
                                 input_drop_count);
                         } else {
-                            for (const auto& ev : ui_events) {
-                                // A UI command is a window/mode control, not
-                                // remote input: it must reach the dispatcher
-                                // that owns menus, zoom and the window toggles.
-                                // Queueing it with the pointer and key events
-                                // sent it to SendInput instead, where
-                                // EncodeInput turns a kUiCommand into nothing --
-                                // the command was accepted by the channel
-                                // ("injected") and then silently vanished, so no
-                                // automation could ever prove a menu item
-                                // worked.
-                                if (ev.kind ==
-                                    rtsc::ui::InputEvent::Kind::kUiCommand) {
-                                    for (auto& w : windows) {
-                                        w->PushEventForTest(ev);
-                                    }
-                                    continue;
-                                }
-                                pending_input.push_back(ev);
-                            }
+                            pending_input.insert(pending_input.end(),
+                                                  send_events.begin(),
+                                                  send_events.end());
                         }
-                        snap.input_injected = static_cast<int>(pending_input.size());
+                        // Report what this command delivered: the queued send
+                        // events plus the commands handed to the dispatcher. A
+                        // command that took effect must never answer
+                        // injected:0, or the reply contradicts the state.
+                        snap.input_injected = commands_routed;
+                        if (!send_events.empty() &&
+                            pending_input.size() + send_events.size() <=
+                                kMaxPendingInputEvents) {
+                            snap.input_injected +=
+                                static_cast<int>(send_events.size());
+                        }
              snap.input_events_sent = input_sends;
              snap.input_forwarded = input_forwarded;
              // batch526: capability-gated drops. These are the only way an
