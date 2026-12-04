@@ -807,3 +807,19 @@ batch977（2026-11-08）远端指针"报了却没画"
 阻塞（未验证，需用户）：
 - 真机撕裂/拖动观感（需可达 Windows RDP 主机）。
 - "功能不完善"具体项（需用户指名）。
+## batch978 进度（2026-11-08）
+
+- 缺陷：`viewport_w/viewport_h` 文档写 "force the window surface size"，连接前确实 Resize 并打印 `viewport forced to 1280x720` [READ: tools/rtsc_gui/main.cpp:1842-1848]，但连接成功后两处无条件下调 Resize(desktop) 覆盖：[READ: tools/rtsc_gui/main.cpp:2985-2992]（首次适配）与 [READ: 4305-4320]（渲染循环 desktop-size-changed 分支）。
+- 实测证据：强制 1280x720 对 3840x2160 桌面，修复前 `surface: 3840x2160 ... view: 3840x2160 -> 3840x2160`；修复后 `window 1280x720, 921592 non-black`（=1280x720）。
+- 修复：抽 `rtsc::gui::ShouldAdoptDesktopSize(forced_w, forced_h, desk_w, desk_h)`（inline，见 tools/rtsc_gui/view_size_tracker.h）；两处调用点都加守卫。
+- 红证：`forced_viewport_wins_over_the_granted_desktop_size`（7 条断言，含半指定视口 = 非请求、desktop 为 0 = 不采纳）。
+- 变异 2 组：① `if (forced) return false || true;` → 2 断言红；② `&&` 改 `||` → 另 2 断言红（不同断言）。
+- 顺带修正诊断误导：`view:` 行只打印源/缩放尺寸，缺窗口尺寸 → 强制视口生效后仍显示 `3840x2160 -> 3840x2160`，我据此误判"修复无效"。已补 `window WxH`。
+- 验证：view_size_tracker 4 tests/31 checks/0 fail；C0 全量 0 error 0 warning；ctest 117/117。
+- 能力突破：确认 `HeadlessWindow` 存在 [READ: src/ui/window.cpp:22,65]，GUI 可用 `headless` 后端跑完整渲染循环（此前"必须交互桌面"的结论只对 win32 成立）。实测 render 0.6–1.4 ms/call、空闲 CPU 单核 5%。
+- 未验证：真机 RDP 观感（需可达主机）；截图取证限于窗口级禁令。
+
+下一步（用户新要求）：
+1. 审计每个 UI 模式控件确有可见效果。
+2. UI 视觉质量（"最好看的原生 UI"）。
+3. 性能继续查剩余瓶颈。

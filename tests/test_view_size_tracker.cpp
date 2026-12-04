@@ -107,7 +107,25 @@ RTSC_TEST(gui_render_loop_tracks_view_size_per_window) {
     CHECK(src.find("int last_view_w") == std::string::npos);
     CHECK(src.find("int last_view_h") == std::string::npos);
 }
-
+// The documented contract for the viewport_w/viewport_h positional arguments is
+// "force the window surface size". A forced size was applied before the session
+// came up and then silently replaced by the negotiated desktop size, so the
+// documented behaviour never survived a real connection -- and nothing exercised
+// it end to end. A forced viewport must win over the granted desktop size; with
+// no forced viewport the window follows the desktop, as mstsc does.
+RTSC_TEST(forced_viewport_wins_over_the_granted_desktop_size) {
+    // Forced: the desktop size must not be adopted, whatever it is.
+    CHECK(!rtsc::gui::ShouldAdoptDesktopSize(1280, 720, 3840, 2160));
+    CHECK(!rtsc::gui::ShouldAdoptDesktopSize(1280, 720, 1280, 720));
+    // Not forced (the optional arguments were omitted): adopt the desktop.
+    CHECK(rtsc::gui::ShouldAdoptDesktopSize(0, 0, 3840, 2160));
+    // A half-specified viewport cannot describe a size, so it is not a request.
+    CHECK(rtsc::gui::ShouldAdoptDesktopSize(1280, 0, 3840, 2160));
+    CHECK(rtsc::gui::ShouldAdoptDesktopSize(0, 720, 3840, 2160));
+    // A desktop the server never granted is never adopted.
+    CHECK(!rtsc::gui::ShouldAdoptDesktopSize(0, 0, 0, 0));
+    CHECK(!rtsc::gui::ShouldAdoptDesktopSize(0, 0, 1280, 0));
+}
 
 int main() {
     return rtsc::test::run_all("rtsc_view_size_tracker_tests");

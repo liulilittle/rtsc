@@ -2982,7 +2982,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
                 static_cast<uint16_t>(client.graphics().virtual_width()),
                 static_cast<uint16_t>(client.graphics().virtual_height()));
         }
-    } else if (desk_w != 0 && desk_h != 0 &&
+    } else if (rtsc::gui::ShouldAdoptDesktopSize(viewport_w, viewport_h, desk_w,
+                                                 desk_h) &&
                (desk_w != windows[0]->surface().width() ||
                 desk_h != windows[0]->surface().height())) {
         windows[0]->Resize(desk_w, desk_h);
@@ -4308,8 +4309,16 @@ reconnecting = false;
              static_cast<int>(client.desktop_height()) != last_desktop_h)) {
             last_desktop_w = static_cast<int>(client.desktop_width());
             last_desktop_h = static_cast<int>(client.desktop_height());
-            windows[0]->Resize(static_cast<uint16_t>(last_desktop_w),
-                               static_cast<uint16_t>(last_desktop_h));
+            // A forced viewport presents into a surface of the requested size;
+            // the granted desktop size must not silently replace it. The
+            // graphics surface still follows the session (it is the source of
+            // the scaling), only the window keeps the forced size.
+            if (rtsc::gui::ShouldAdoptDesktopSize(viewport_w, viewport_h,
+                                                 last_desktop_w,
+                                                 last_desktop_h)) {
+                windows[0]->Resize(static_cast<uint16_t>(last_desktop_w),
+                                   static_cast<uint16_t>(last_desktop_h));
+            }
             client.graphics().Resize(static_cast<uint16_t>(last_desktop_w),
                                      static_cast<uint16_t>(last_desktop_h));
             last_disp_w = last_desktop_w;
@@ -4648,11 +4657,18 @@ reconnecting = false;
         const auto vt = client.graphics().view_transform(
             static_cast<int>(view.width()), static_cast<int>(view.height()));
         const auto scaled = count_non_black(view);
+        // The window size is printed alongside the source so a forced viewport
+        // (viewport_w/h) can be told apart from the negotiated desktop size.
+        // Only the source pair used to be shown, which made "the desktop was
+        // scaled to NxM" and "the window is NxM" read identically.
         std::printf(
-            "view: %ux%u -> %dx%d at (%d,%d), scale %.3f (%s), %zu non-black\n",
+            "view: %ux%u -> %dx%d at (%d,%d), scale %.3f (%s), window %ux%u, "
+            "%zu non-black\n",
             static_cast<unsigned>(s.width()), static_cast<unsigned>(s.height()),
             vt.width, vt.height, vt.x, vt.y, vt.scale,
-            zs.fit ? "fit" : "zoom", scaled.first);
+            zs.fit ? "fit" : "zoom",
+            static_cast<unsigned>(view.width()),
+            static_cast<unsigned>(view.height()), scaled.first);
 
         // batch455: PDU rejection triage. Without this line the three counters
         // exist but no operator can see them, so a malformed/desynchronised

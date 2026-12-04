@@ -436,3 +436,26 @@
 - 同步 6 处既有断言（逐条判定，非批量替换）：`graphics_color_pointer_cache_index_is_not_xor_bpp`、`graphics_default_pointer_draws_arrow_cursor`、`graphics_color_pointer_update_preserves_pointer_state`、`graphics_new_pointer_accepts_32bpp_bgra`、`graphics_reset_pointer_state_clears_cache` 五处改为"只有形状时不可见"并（需要绘制的地方）补位置步骤；`graphics_pointer_mask_rows_are_not_padded` 本就有位置 PDU，语义不变，未改。
 - 验证：graphics 181 tests / 8034 checks / 0 fail；C0 全量 0 error / 0 warning；ctest 117/117（28.48s）。
 - 未验证：真实会话中指针握手的时序（需可达 Windows RDP 主机，凭据仍受阻于 docs/real-server-investigation.md）。
+batch978（2026-11-08）强制视口被服务器桌面尺寸覆盖
+
+计划：
+1. [x] 定位：viewport_w/h 在连接后被两处 Resize(desktop) 覆盖。
+2. [x] 抽 ShouldAdoptDesktopSize 纯函数 + 两处调用点加守卫。
+3. [x] 红证 forced_viewport_wins_over_the_granted_desktop_size（7 断言）。
+4. [x] 变异 2 组（各自命中不同断言）。
+5. [x] 端到端：window 1280x720（修复前 3840x2160）。
+6. [x] 诊断补齐 window WxH 字段（原缺字段导致我误判"修复无效"）。
+7. [x] C0 0/0；view_size_tracker 4/31/0；ctest 117/117。
+
+验证方式：
+- 红证 = 修复前 ShouldAdoptDesktopSize 次要断言必红（变异即可证）。
+- 端到端 = 强制 1280x720 + 3840x2160 桌面，结束时 non-black 像素数 = 1280*720 = 921600（实测 921592，8 像素为黑）。
+- 变异 = 改坏 forced 判定后对应断言必红。
+
+下一步（用户新要求，三条并列）：
+1. **所有 UI 模式控件必须有效果** — 逐个控件核对：菜单项（缩放 13 档、fit、全屏、连接信息、保存截图、保存连接文件、智能卡、Win 键三态、帮助、断开、Ctrl+Alt+Del、Pause）、连接栏 4 按钮（pin/restore/minimize/close）、系统菜单。核对每个 kCmd* 都有真实处理器且产生可见状态变化。当前已确认 10/10 single kCmd 有处理器；需补 visible-effect 证据。
+2. **UI 要好看** — 需实机截图取证（当前只能用窗口级截图，且需可达桌面）。
+3. **性能最屌** — 已实测 render 0.6–1.4 ms/call、空闲 CPU 5%、dirty 局部重绘生效；继续找剩余热点。
+
+阻塞（未验证，需用户）：
+- 真机 RDP 观感与视觉截图（需可达 Windows RDP 主机 + 凭据）。

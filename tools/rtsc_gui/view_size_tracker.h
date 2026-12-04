@@ -21,6 +21,25 @@
 
 namespace rtsc::gui {
 
+// Whether the window should be resized to the desktop size the server granted.
+//
+// A forced viewport (the viewport_w/viewport_h positional arguments) is an
+// explicit request to present into a surface of that size, so the automatic
+// "adopt the server's desktop size" step must not overwrite it. Without this
+// rule the forced size was applied before the session started and then silently
+// replaced by the negotiated desktop once it came up: the documented "force the
+// window surface size" behaviour never survived a real connection, and nothing
+// ever exercised it end to end.
+inline bool ShouldAdoptDesktopSize(int forced_viewport_w, int forced_viewport_h,
+                            int desktop_w, int desktop_h) {
+    // Zero means "not forced" (the viewport arguments are optional).
+    const bool forced = forced_viewport_w > 0 && forced_viewport_h > 0;
+    if (forced) return false;
+    if (desktop_w <= 0 || desktop_h <= 0) return false;
+    return true;
+}
+
+
 class ViewSizeTracker {
  public:
     // Reports the current size of window `index` and returns true when it
