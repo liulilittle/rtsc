@@ -1131,3 +1131,18 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [尝试] 在 `build\ui-main` 下直接跑 `ninja` 快速重编目标。
 [错误] `fatal error C1083: 无法打开包括文件: "cstdint"` —— MSVC 环境变量（`INCLUDE`/`LIB`）只在 `ball.ps1` 里 `vcvars` 之后才存在，裸 `ninja` 没有。
 [下一步] 所有构建一律走 `b.ps1` / `ball.ps1`；`ninja` 只用来检查 "no work to do"。
+
+
+## batch989 失败与教训
+
+[尝试] batch986 修完 HelpDialog/ConnInfoDialog 的模态阻塞后，认为「模态对话框黑掉调试通道」已修完。
+[错误] 只修了**自有**对话框。同一语义还有另外四个承载者：`error_dialog_win32.cpp:296` 的 `GetMessageW`、`main.cpp:154/174` 的两个 `GetSaveFileNameW`。这轮实测系统「另存为」框把 `/debug` 打成 6963 ms 超时，与 UI 卡死不可区分。
+[下一步] 修「模态拥有消息循环」这类语义缺陷，必须 grep 全部模态入口（`GetMessageW`/`GetSaveFileNameW`/`GetOpenFileNameW`/`MessageBoxW`/`DialogBoxParam`），逐个确认有 drain 或不会被自动化触发。错误框因 `SetModalReportsAllowed(ui_debug_port == 0)` 已规避，不在其中。
+
+[尝试] 认为「自动化下不谈 UI 弹框」是调试通道自己的事。
+[错误] 闸门 `SetModalReportsAllowed()` 早就存在且语义完全一致（自动化不许弹模态），但保存命令没走它。**同一个闸门存在但新调用点不知道**，等于没有闸门。
+[下一步] 新增任何会弹模态/阻塞 UI 线程的调用点时，先搜「有没有既有的自动化闸门」，复用而不是各写一套。
+
+[尝试] 先跑 `b.ps1 rtsc_gui` 再杀进程。
+[错误] `LNK1104: 无法打开文件 rtsc_gui.exe` —— 老进程占着 exe。先 `Stop-Process rtsc_gui` → 删 exe → 再构建。
+[下一步] 所有 GUI 目标构建前统一先杀进程并删 exe（已知陷阱，本轮又踩一次）。

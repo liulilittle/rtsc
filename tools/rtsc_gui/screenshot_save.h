@@ -25,4 +25,19 @@ std::string DefaultScreenshotName(std::time_t now);
 bool SaveScreenshotBmp(const rtsc::ui::Surface& surface,
                        const std::string& path, std::string& error);
 
+// Joins `directory` and `file_name` into the path a save command writes when the
+// operator cannot be asked, i.e. when ModalReportsAllowed() is false: an
+// automated run (--ui-debug-port) or a .rdp that said "do not prompt".
+//
+// The system file dialog (GetSaveFileNameW) runs its OWN modal message loop.
+// The render loop is the only thing that drains the in-process debug queue, so
+// while such a dialog is up every /debug request answers "ui thread did not
+// answer" and is indistinguishable from a hung UI. An automated run therefore
+// must never reach it and resolves the path here instead.
+//
+// A directory that already ends with a separator is not doubled. Returns an
+// empty string when the directory or the file name is empty, which the caller
+// treats as "do not save".
+std::string DefaultSavePath(const std::string& directory,
+                            const std::string& file_name);
 }  // namespace rtsc::gui

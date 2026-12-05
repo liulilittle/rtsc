@@ -3127,6 +3127,26 @@ if (std::strcmp(a, "--no-usb") == 0) {
     // At most ~60 FPS. A remote desktop rarely updates faster than that, and the
     // cap keeps a fast server from driving the render loop (and a core) to 100%.
     constexpr auto kMinFrameInterval = std::chrono::milliseconds(16);
+    // Where a save command writes when the operator cannot be asked (an
+    // automated run: the system file dialog would own the message loop and stop
+    // the render loop from draining the debug queue). The executable's own
+    // directory keeps a shot next to the binary that produced it instead of
+    // wherever the process happened to be started from.
+    std::string save_directory;
+#if defined(_WIN32)
+    {
+        wchar_t exe_path[MAX_PATH] = {};
+        const DWORD n = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            std::string utf8 = WideToUtf8(std::wstring(exe_path, n));
+            const size_t slash = utf8.find_last_of("\\/");
+            if (slash != std::string::npos) {
+                save_directory = utf8.substr(0, slash + 1);
+            }
+        }
+    }
+#endif
+    if (save_directory.empty()) save_directory = ".\\";
     // True once every window is closed.
     const auto all_closed = [&windows]() {
         for (const auto& w : windows) {
@@ -4010,9 +4030,22 @@ reconnecting = false;
                     // before the next frame can overwrite it and it must never
                     // fall through to the send path.
 #if defined(_WIN32)
-                    const std::string path = ShowSaveScreenshotDialog(
-                        static_cast<HWND>(windows[wi]->native_handle()),
-                        rtsc::gui::DefaultScreenshotName(std::time(nullptr)));
+                    // An automated run must never reach the system file dialog:
+                    // it runs its own modal loop, so the render loop stops
+                    // draining the debug queue and every /debug request answers
+                    // "ui thread did not answer" until a human dismisses it.
+                    // ModalReportsAllowed() is the same gate the failure box
+                    // uses (--ui-debug-port disables it), so the path is derived
+                    // instead of prompted for.
+                    const std::string shot_name =
+                        rtsc::gui::DefaultScreenshotName(std::time(nullptr));
+                    const std::string path =
+                        rtsc::gui::ModalReportsAllowed()
+                            ? ShowSaveScreenshotDialog(
+                                  static_cast<HWND>(windows[wi]->native_handle()),
+                                  shot_name)
+                            : rtsc::gui::DefaultSavePath(save_directory,
+                                                         shot_name);
                     if (!path.empty()) {
                         std::string shot_error;
                         if (rtsc::gui::SaveScreenshotBmp(
@@ -4038,9 +4071,16 @@ reconnecting = false;
                     // Write the settings this session actually uses, so the
                     // file can reproduce it (mstsc's "Save As").
 #if defined(_WIN32)
-                    const std::string path = ShowSaveConnectionFileDialog(
-                        static_cast<HWND>(windows[wi]->native_handle()),
-                        "rtsc-connection.rdp");
+                    // Same rule as the screenshot command: the system dialog's
+                    // own modal loop blacks out the debug channel, so an
+                    // automated run derives the path instead of prompting.
+                    const std::string path =
+                        rtsc::gui::ModalReportsAllowed()
+                            ? ShowSaveConnectionFileDialog(
+                                  static_cast<HWND>(windows[wi]->native_handle()),
+                                  "rtsc-connection.rdp")
+                            : rtsc::gui::DefaultSavePath(
+                                  save_directory, "rtsc-connection.rdp");
                     if (!path.empty()) {
                         // Same drive-redirection resolution as the --save-rdp
                         // path: the saved file carries what the session used.

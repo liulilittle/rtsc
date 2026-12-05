@@ -2139,3 +2139,29 @@ A fix placed at one caller is not a fix on the path. Batch 987 made the fast-pat
 A container that is declared, cleared and iterated but never filled is dead code that reads as working logic. frame_regions_ had a clear() at frame start and a merge loop at frame end and no push_back anywhere, so it always merged nothing. It passed review because every line around it was plausible. Check the write side of a collection before trusting the read side.
 
 The MSVC environment lives in the build script, not in the shell. Running ninja directly in the build directory fails with a missing cstdint because INCLUDE is only set after vcvars inside the .ps1 wrapper. All builds go through the wrapper; a bare ninja run is only good for asking whether anything is out of date.
+
+
+## Batch989：系统“另存为”对话框把整条 /debug 通道黑掉
+
+Batch 986 fixed two modal dialogs and missed four more of the same shape. The
+help and connection-info dialogs own the message loop with GetMessageW, so the
+render loop stops draining the debug queue -- and the fix taught those two to
+drain. The two save commands (kCmdSaveScreenshot / kCmdSaveConnectionFile) reach
+GetSaveFileNameW, a SYSTEM dialog with its own modal loop, so the same blackout
+came back through a different entry point: measured 6963 ms and
+"ui thread did not answer" for every /debug request while it was up, which is
+indistinguishable from a hung UI.
+
+The gate already existed: SetModalReportsAllowed() is false whenever
+--ui-debug-port is set, precisely so an automated run never blocks on a dialog
+nobody will dismiss. The save commands were simply not using it. They now
+resolve the path with DefaultSavePath(directory, name) under that same gate and
+keep the interactive dialog otherwise, so one rule covers every modal.
+
+Add a unit test for the pure join (including the doubled-separator case and the
+empty-half cases), and the mutation that flips `||` to `&&` goes red on two
+assertions while the end-to-end gate mutation reproduces the blackout exactly.
+
+Verified end to end: before the fix a save command followed by a ping reported
+6963 ms / "ui thread did not answer"; after it, 2020 ms / pong, with both the
+BMP and the .rdp written to disk.

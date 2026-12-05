@@ -995,3 +995,20 @@ batch977（2026-11-08）远端指针"报了却没画"
 下一步：
 1. 真实 RDP 主机确认撕裂消失（需可达主机 + 凭据，未验证）。
 2. 渲染循环可显式遵守 `frame_open()`（当前脏区不发布已足够）。
+
+
+## Batch989：系统“另存为”对话框把整条 /debug 通道黑掉 [x]
+- [x] 缺陷（与 batch986 同型，入口不同）：`kCmdSaveScreenshot`（23）/`kCmdSaveConnectionFile`（24）弹的是 **Win32 系统**文件对话框（`GetSaveFileNameW`）。它自带模态消息循环，而渲染循环是唯一 drain 调试队列的东西 —— 对话框一开，`/debug` 全部 `ui thread did not answer`（实测 5003 ms 超时），与 UI 卡死无法区分。
+- [x] batch986 修了 HelpDialog/ConnInfoDialog 两个**自有**对话框，漏了这两个**系统**对话框。同一语义（模态拥有消息循环）必须枚举全部承载者。
+- [x] 修法：`SetModalReportsAllowed()` 已经是「自动化时不许弹模态」的既有闸门（`--ui-debug-port` 时为 false），保存命令复用同一闸门 —— 自动化时用 `DefaultSavePath(dir, name)` 推导路径而不弹框，交互式保持原对话框。
+- [x] 新增 `DefaultSavePath()`（`screenshot_save.{h,cpp}`，平台中立、可直接单测）；`main.cpp` 用 `GetModuleFileNameW` 推出 `save_directory`（可执行文件目录，回退 `.\`）。
+- [x] 红证（端到端，修复前/后对照）：修复前 `kCmdSaveConnectionFile` → 1500 ms 后 `/debug ping` 实测 `elapsed_ms=6963 / "ui thread did not answer"`；修复后同一序列 → `elapsed_ms=2020 / pong`，且 `rtsc-screenshot-*.bmp`（5242934 B）与 `rtsc-connection.rdp`（455 B）都落盘。
+- [x] 单元测试 `default_save_path_joins_dir_and_name`（含尾分隔符不翻倍、空参数返回空）。
+- [x] 变异两组全红：① `DefaultSavePath` 的 `||` 改 `&&` → 2 处断言红；② `main.cpp` 闸门恒真（强制弹系统框）→ 端到端重现 `ui thread did not answer`（6963 ms）。恢复后 C0 全绿。
+- [x] C0：`ball.ps1` exit=0 无 error/warning；`ctest -j 8` 117/117。
+
+教训：同一个「模态对话框拥有消息循环」的语义，在代码库里可能有多种承载者（自有窗口、系统通用对话框、MessageBox、错误框）。修一处时必须 grep 全部模态入口（`GetMessageW` / `GetSaveFileNameW` / `GetOpenFileNameW` / `MessageBoxW` / `DialogBoxParam`）。
+
+下一步：
+1. 缺陷 A：zoom 100% + 窗口小于桌面时右侧/底部区域无法到达（无滚动条，`can_pan` 要求 `zoom > 1.0`）。
+2. 真实 RDP 主机确认撕裂消失（需可达主机 + 凭据，未验证）。

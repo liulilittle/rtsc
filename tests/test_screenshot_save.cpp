@@ -149,4 +149,25 @@ RTSC_TEST(screenshot_empty_surface_is_rejected) {
     CHECK(!error.empty());
 }
 
+// A save command in an automated run must resolve its path instead of opening
+// the system file dialog: GetSaveFileNameW runs its own modal message loop, and
+// the render loop is the only thing that drains the in-process debug queue. A
+// dialog therefore blanks the whole /debug channel for as long as it is up.
+RTSC_TEST(default_save_path_joins_dir_and_name) {
+    CHECK(rtsc::gui::DefaultSavePath("C:\\shots", "a.bmp") ==
+          std::string("C:\\shots\\a.bmp"));
+    // A trailing separator must not be doubled.
+    CHECK(rtsc::gui::DefaultSavePath("C:\\shots\\", "a.bmp") ==
+          std::string("C:\\shots\\a.bmp"));
+    CHECK(rtsc::gui::DefaultSavePath("C:\\shots/", "a.bmp") ==
+          std::string("C:\\shots/a.bmp"));
+    // A relative directory is joined the same way.
+    CHECK(rtsc::gui::DefaultSavePath(".\\", "a.bmp") ==
+          std::string(".\\a.bmp"));
+    // Missing halves cannot form a path; the caller must then save nothing
+    // rather than write to an unrelated place.
+    CHECK(rtsc::gui::DefaultSavePath("", "a.bmp").empty());
+    CHECK(rtsc::gui::DefaultSavePath("C:\\shots", "").empty());
+    CHECK(rtsc::gui::DefaultSavePath("", "").empty());
+}
 int main() { return ::rtsc::test::run_all("rtsc_screenshot_tests"); }

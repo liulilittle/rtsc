@@ -52,4 +52,14 @@ bool SaveScreenshotBmp(const rtsc::ui::Surface& surface,
     return true;
 }
 
+std::string DefaultSavePath(const std::string& directory,
+                            const std::string& file_name) {
+    if (directory.empty() || file_name.empty()) return std::string();
+    std::string path = directory;
+    const char last = path.back();
+    if (last != '\\' && last != '/') path.push_back('\\');
+    path += file_name;
+    return path;
+}
+
 }  // namespace rtsc::gui
