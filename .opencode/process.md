@@ -953,3 +953,21 @@ batch977（2026-11-08）远端指针"报了却没画"
 - 端到端：`kCmdHelp`(21) 与 `kCmdConnectionInfo`(17) 现在都在 1 s 内返回明确的模态拒绝（此前每个请求都超时、整个通道在对话框期间不可用）。
 - 偏差纠正（重要）：中途我用 `Start-Process -WindowStyle Hidden` 启动 GUI，观察到主窗口 `visible:false`，一度判定“模态后主窗口永久消失”。改用不带 Hidden 的启动后主窗口始终 `visible:true` —— 那是我的实验污染，不是缺陷。教训：观察窗口可见性前必须先排除启动参数的影响。
 - C0：全量 ninja exit=0，无 error/warning；ctest 117/117。
+
+
+## batch987（2026-11-08）：帧边界——撕裂的真正结构性根因
+
+- 起点：用户描述"连接远程桌面后拖动里面的窗口，屏幕闪烁，像游戏没开垂直同步那种画面扭曲撕裂"。前几轮修的是性能（984）、卡死（985）、模态（986），都没触及"半帧"本身。
+- 定位（读协议 + 读代码）：客户端 `BuildDefaultClientCapabilities` **声明了** Surface Commands 能力（`kCmdFlagFrameMarker`，capabilities.cpp:1021）；协议层 `ParseSurfaceCommands` 能解析 `TS_FRAME_MARKER`（surface.cpp:78-84，frameAction+frameId）；但 `ApplySurfaceCommands` 用一句 `continue;  // Frame Marker and anything else: nothing to blit` 直接丢弃（原 graphics.cpp:969）。
+- 后果链：服务器把**一个逻辑帧**拆成多个 `SET_SURFACE_BITS`；每块落地就 `MarkSurfaceRectDirty`；渲染循环随时可能取到脏区并呈现 → 屏幕上出现"上半帧新/下半帧旧"的水平撕裂。这正是用户说的"没有垂直同步"。
+- 修法：帧内像素照常 blit（surface 是累积缓冲），但**脏区不发布**，累积到 END 一次性 `MarkDirtyRect`。BEGIN/FIRST 开帧，END/LAST 闭帧；BEGIN 时若已有开帧（说明上个 END 丢了）先把旧帧发布出去而不是丢弃；END 无 BEGIN 视为乱序、计数拒绝。新增 `frame_open()` / `frames_completed()` / `frame_marker_reject_count()` 三个可观察量。
+- 红证 `graphics_frame_marker_holds_the_dirty_region_until_end`：走公开入口 `ApplyFastPathOutput` 推真实 SURFCMDS（BEGIN → 一块 SET_SURFACE_BITS → END），断言像素已落地、帧内 `!dirty()`、END 后脏区**恰好等于**该块矩形。
+- 变异：把"帧内不发布"改回"立即发布" → 该测试在 `!g.dirty()` 处变红；恢复后绿。
+- 另覆盖：不发 Frame Marker 的服务器仍立即发布（不能把无帧标记的服务器变成不画面的）；END 无 BEGIN 被拒；丢失 END 时旧帧仍发布；FIRST/LAST 也算边界。
+- 自我纠正（重要，已删代码）：我最初在 `ApplyOneSurfaceCommand` 里写了 `if (cmd.data.size() < 6)` 的短帧防御。但解析器已经保证 Frame Marker 正好 6 字节，这是**内部函数里的防御代码**，违反 V6；对应测试也因此永远打不到该分支而失败。删掉守卫与那个测试，改为在解析边界处信任上游。
+- C0：全量 ninja exit=0 无 error/warning；ctest 117/117。
+- 仍未验证：真实 RDP 主机上的撕裂观感（需可达 Windows 主机 + 凭据）。
+
+下一步：
+1. 客户端在渲染循环里也应遵守 `frame_open()`（当前只靠脏区不发布已足够，但可加一层显式闸门）。
+2. 真实 RDP 主机上确认撕裂消失。

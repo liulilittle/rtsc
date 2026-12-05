@@ -38,6 +38,17 @@ struct SurfaceCommand {
     std::vector<uint8_t> data;
 };
 
+// TS_SURFCMD_FRAMEACTION ([MS-RDPBCGR] 2.2.9.2.1). A Frame Marker carries
+// frameAction(2) + frameId(4). BEGIN opens a logical frame and END closes it;
+// FIRST/LAST are the same boundary when a frame is also the first or last of a
+// sequence, so a consumer must treat FIRST as BEGIN and LAST as END.
+enum SurfaceFrameAction : uint16_t {
+    kFrameActionBegin = 0x0001,
+    kFrameActionEnd = 0x0002,
+    kFrameActionFirst = 0x0003,
+    kFrameActionLast = 0x0004,
+};
+
 // Parses a sequence of TS_SURFCMD structures ([MS-RDPBCGR] 2.2.9.2).
 //
 // Each command is `cmdType(2) + cmdData(variable)`; the length of cmdData is

@@ -7744,4 +7744,164 @@ RTSC_TEST(graphics_first_pointer_position_at_the_origin_dirties_the_sprite) {
     CHECK(!g.dirty());
 }
 
+
+// A Frame Marker must bound the picture. The server splits one logical frame
+// across several Set Surface Bits commands; publishing a rectangle from the
+// middle of it shows a half-updated desktop, which is exactly the horizontal
+// tear a game shows without vertical sync. Measured on the pre-fix code: two
+// surface-bit commands inside one frame each marked the surface dirty, so the
+// render loop could present the first half before the second half landed.
+namespace {
+
+// Pushes one SURFCMDS fast-path update carrying `cmds` (each already a full
+// TS_SURFCMD) through the public entry point the wire uses.
+int PushSurfaceCommands(GraphicsPipeline& g,
+                        const std::vector<std::vector<uint8_t>>& cmds) {
+    std::vector<uint8_t> body;
+    for (const auto& c : cmds) body.insert(body.end(), c.begin(), c.end());
+    rtsc::proto::FastPathOutputPdu pdu;
+    rtsc::proto::FastPathUpdate u;
+    u.code = rtsc::proto::FastPathUpdateCode::kSurfaceCommands;
+    u.data = body;
+    pdu.updates.push_back(std::move(u));
+    return g.ApplyFastPathOutput(pdu);
+}
+
+// TS_SURFCMD Frame Marker: cmdType + frameAction(2) + frameId(4).
+std::vector<uint8_t> FrameMarker(uint16_t action, uint32_t id = 1) {
+    std::vector<uint8_t> c;
+    c.push_back(static_cast<uint8_t>(kFrameMarker & 0xFF));
+    c.push_back(static_cast<uint8_t>(kFrameMarker >> 8));
+    c.push_back(static_cast<uint8_t>(action & 0xFF));
+    c.push_back(static_cast<uint8_t>(action >> 8));
+    for (int i = 0; i < 4; ++i) {
+        c.push_back(static_cast<uint8_t>((id >> (8 * i)) & 0xFF));
+    }
+    return c;
+}
+
+// TS_SURFCMD Set Surface Bits: cmdType + destRect(8) + TS_BITMAP_DATA_EX.
+std::vector<uint8_t> SurfaceBits(int16_t x, int16_t y, uint16_t w, uint16_t h,
+                                 uint8_t fill) {
+    std::vector<uint8_t> c;
+    c.push_back(static_cast<uint8_t>(kSetSurfaceBits & 0xFF));
+    c.push_back(static_cast<uint8_t>(kSetSurfaceBits >> 8));
+    c.push_back(static_cast<uint8_t>(x & 0xFF));
+    c.push_back(static_cast<uint8_t>((x >> 8) & 0xFF));
+    c.push_back(static_cast<uint8_t>(y & 0xFF));
+    c.push_back(static_cast<uint8_t>((y >> 8) & 0xFF));
+    const int16_t right = static_cast<int16_t>(x + w);
+    const int16_t bottom = static_cast<int16_t>(y + h);
+    c.push_back(static_cast<uint8_t>(right & 0xFF));
+    c.push_back(static_cast<uint8_t>((right >> 8) & 0xFF));
+    c.push_back(static_cast<uint8_t>(bottom & 0xFF));
+    c.push_back(static_cast<uint8_t>((bottom >> 8) & 0xFF));
+    // TS_BITMAP_DATA_EX: 32bpp raw, no compressed header.
+    c.push_back(32);
+    c.push_back(0);
+    c.push_back(0);
+    c.push_back(0);
+    c.push_back(static_cast<uint8_t>(w & 0xFF));
+    c.push_back(static_cast<uint8_t>(w >> 8));
+    c.push_back(static_cast<uint8_t>(h & 0xFF));
+    c.push_back(static_cast<uint8_t>(h >> 8));
+    const uint32_t len = static_cast<uint32_t>(w) * h * 4;
+    for (int i = 0; i < 4; ++i) {
+        c.push_back(static_cast<uint8_t>((len >> (8 * i)) & 0xFF));
+    }
+    for (uint32_t i = 0; i < static_cast<uint32_t>(w) * h; ++i) {
+        c.push_back(fill);
+        c.push_back(static_cast<uint8_t>(fill + 1));
+        c.push_back(static_cast<uint8_t>(fill + 2));
+        c.push_back(0xFF);
+    }
+    return c;
+}
+
+}  // namespace
+
+RTSC_TEST(graphics_frame_marker_holds_the_dirty_region_until_end) {
+    GraphicsPipeline g(64, 64);
+    g.clear_dirty();
+    CHECK(!g.dirty());
+
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionBegin)}), 0);
+    CHECK(g.frame_open());
+    CHECK(!g.dirty());  // opening a frame alone changes no pixels
+
+    CHECK_EQ(PushSurfaceCommands(g, {SurfaceBits(10, 20, 4, 4, 0x11)}), 1);
+    // The pixels DID land (the surface is the accumulation buffer) ...
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(g.surface().GetPixel(10, 20, r, gg, b, a));
+    CHECK_EQ(r, static_cast<uint8_t>(0x13));
+    // ... but nothing may be published while the frame is open.
+    CHECK(g.frame_open());
+    CHECK(!g.dirty());
+
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionEnd)}), 0);
+    CHECK(!g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
+    // The frame published exactly the rectangle its bits landed on.
+    CHECK(g.dirty());
+    const Rect d = g.dirty_region();
+    CHECK_EQ(d.left, 10);
+    CHECK_EQ(d.top, 20);
+    CHECK_EQ(d.right, 14);
+    CHECK_EQ(d.bottom, 24);
+}
+
+// Outside a frame every command publishes immediately: the fix must not turn
+// a server that does not send Frame Markers into one that paints nothing.
+RTSC_TEST(graphics_without_frame_markers_still_publishes_immediately) {
+    GraphicsPipeline g(32, 32);
+    g.clear_dirty();
+    CHECK_EQ(PushSurfaceCommands(g, {SurfaceBits(0, 0, 2, 2, 0x01)}), 1);
+    CHECK(!g.frame_open());
+    CHECK(g.dirty());
+}
+
+// An END without a BEGIN is out of order and must be refused, not honoured:
+// publishing here would flush whatever an unrelated earlier frame left behind.
+RTSC_TEST(graphics_frame_end_without_begin_is_rejected) {
+    GraphicsPipeline g(16, 16);
+    g.clear_dirty();
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionEnd, 7)}), 0);
+    CHECK(!g.frame_open());
+    CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(1));
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(0));
+    CHECK(!g.dirty());
+}
+
+// A new BEGIN while a frame is open means the previous END was lost. The pixels
+// already blitted must become visible rather than being dropped, and the new
+// frame must start with a clean accumulator.
+RTSC_TEST(graphics_frame_begin_after_a_lost_end_publishes_the_old_frame) {
+    GraphicsPipeline g(32, 32);
+    g.clear_dirty();
+    PushSurfaceCommands(g, {FrameMarker(kFrameActionBegin, 1)});
+    CHECK(g.frame_open());
+
+    PushSurfaceCommands(g, {SurfaceBits(4, 4, 2, 2, 0x09)});
+    CHECK(!g.dirty());  // still inside the frame
+
+    PushSurfaceCommands(g, {FrameMarker(kFrameActionBegin, 2)});
+    CHECK(g.dirty());  // the abandoned frame published what it had
+    CHECK(g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
+}
+
+// FIRST and LAST are frame boundaries too ([MS-RDPBCGR] 2.2.9.2.1: they mark a
+// frame that is also the first or last of a sequence). Treating them as
+// unknown would leave a sequence-opening frame permanently open.
+RTSC_TEST(graphics_frame_first_and_last_act_as_boundaries) {
+    GraphicsPipeline g(16, 16);
+    g.clear_dirty();
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionFirst)}), 0);
+    CHECK(g.frame_open());
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionLast)}), 0);
+    CHECK(!g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
+    CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(0));
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_graphics_tests"); }

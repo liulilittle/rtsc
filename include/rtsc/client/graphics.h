@@ -148,6 +148,23 @@ class GraphicsPipeline {
         dirty_region_ = Rect();
     }
 
+    // True while a server frame is open: a Frame Marker with
+    // SURFACECMD_FRAMEACTION_BEGIN arrived and its END has not. A frame is one
+    // logical picture split across several Set Surface Bits commands, and
+    // presenting a rectangle from the middle of it shows a half-updated
+    // desktop -- the horizontal tear you see in a game without vertical sync.
+    // A consumer that paints must wait while this is true; the pipeline also
+    // refuses to publish dirty rectangles until the frame closes, so a caller
+    // that only looks at dirty_region() is protected even if it never polls.
+    bool frame_open() const noexcept { return frame_open_; }
+    // Frames whose END marker closed them, and Frame Markers rejected as
+    // malformed or out of order. A server that never closes a frame would
+    // otherwise stall the picture forever with no diagnostic.
+    uint64_t frames_completed() const noexcept { return frames_completed_; }
+    uint64_t frame_marker_reject_count() const noexcept {
+        return frame_marker_reject_count_;
+    }
+
     // Marks the whole surface dirty (a fresh surface has unknown contents).
     void mark_all_dirty() noexcept {
         dirty_regions_.assign(
@@ -546,9 +563,27 @@ class GraphicsPipeline {
 
     // Applies the parsed Surface Commands of a fast-path SURFCMDS update:
     // Set Surface Bits / Stream Surface Bits blit their TS_BITMAP_DATA_EX
-    // bitmap, Frame Marker is a no-op. Returns the number of commands that
-    // landed pixels.
+    // bitmap; Frame Marker opens or closes a logical frame. Returns the number
+    // of commands that landed pixels.
+    //
+    // A Frame Marker bounds one logical picture that the server splits across
+    // several Set Surface Bits commands. The pixels are blitted as they arrive
+    // (the surface is the accumulation buffer), but the dirty rectangle is NOT
+    // published until the END marker lands: a presenter that repaints mid-frame
+    // shows a half-updated desktop, which is the horizontal tear of a game
+    // without vertical sync. Callers that poll frame_open() can additionally
+    // hold off presenting, but the pipeline already withholds the dirty region
+    // so a caller that only looks at dirty_region() is safe.
     int ApplySurfaceCommands(const std::vector<proto::SurfaceCommand>& cmds);
+
+    // Decodes and blits one Set/Stream Surface Bits command. Returns 1 when the
+    // bitmap landed, 0 when it was rejected.
+    int ApplyOneSurfaceCommand(const proto::SurfaceCommand& cmd);
+
+    // Publishes the dirty rectangles an open frame accumulated and clears the
+    // frame state. Called by the END marker (and by a new BEGIN when the
+    // previous END was lost).
+    void CloseFrame();
 
     // Decodes one RemoteFX encode-message stream (TS_RFX blocks) carried by a
     // WIRE_TO_SURFACE_1 PDU and blits every decoded tile onto `target` at its
@@ -758,6 +793,17 @@ class GraphicsPipeline {
     // The merged update rectangles the box bounds. Always a subset of the
     // surface and never more than kMaxDirtyRegions; empty when clean.
     std::vector<Rect> dirty_regions_;
+    // Frame Marker state ([MS-RDPBCGR] 2.2.9.2.1). One server frame may span
+    // several Set Surface Bits commands; publishing a rectangle from the middle
+    // of it shows a half-updated desktop (the horizontal tear of an unvsynced
+    // game). A frame is open between FRAMEACTION_BEGIN and FRAMEACTION_END;
+    // while it is open the rectangles are accumulated in frame_dirty_ and only
+    // merged into dirty_regions_ when the END marker lands.
+    bool frame_open_ = false;
+    Rect frame_dirty_;
+    std::vector<Rect> frame_regions_;
+    uint64_t frames_completed_ = 0;
+    uint64_t frame_marker_reject_count_ = 0;
     bool has_pointer_ = false;
     uint16_t pointer_x_ = 0;
     uint16_t pointer_y_ = 0;

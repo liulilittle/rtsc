@@ -633,3 +633,22 @@ batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
 下一步：
 1. 默认渲染路径是 GDI（无 RTSC_RENDER 时 kGdi），GDI 路径只有 InvalidateRect→WM_PAINT→BitBlt，没有任何 vsync；D2D 路径才有 D2D1_PRESENT_OPTIONS_NONE。用户描述的"没垂直同步的撕裂"需要在真实 RDP 主机上确认是哪条路径。
 2. 真实 RDP 拖动/撕裂观感仍需可达 Windows 主机 + 凭据（未验证）。
+
+$enc = [System.Text.UTF8Encoding]::new($false)
+$u8 = [System.Text.UTF8Encoding]::new($false, $true)
+$tmp = 'C:\Users\liulilte\AppData\Local\Temp\opencode\'
+
+$plan = @'
+
+## Batch987：帧边界（撕裂的结构性根因）[x]
+- [x] 定位：客户端声明了 kCmdFlagFrameMarker 能力、协议层能解析 TS_FRAME_MARKER，但 ApplySurfaceCommands 直接丢弃（原 graphics.cpp:969 "nothing to blit"）。
+- [x] 后果：一帧被拆成多块 SET_SURFACE_BITS，每块落地即标脏 → 渲染循环可能呈现半帧 = 用户说的"没垂直同步的撕裂"。
+- [x] 修复：BEGIN/FIRST 开帧、END/LAST 闭帧；帧内像素照常 blit 但脏区延迟到 END 一次性发布；BEGIN 遇已开帧（丢 END）先发布旧帧；END 无 BEGIN 计数拒绝。新增 frame_open()/frames_completed()/frame_marker_reject_count()。
+- [x] 红证 graphics_frame_marker_holds_the_dirty_region_until_end（走公开入口 ApplyFastPathOutput）；变异（帧内立即发布）红 → 恢复绿。
+- [x] 另覆盖：无帧标记仍立即发布、END 无 BEGIN 被拒、丢 END 仍发布、FIRST/LAST 为边界。
+- [x] 删掉自己在内部函数写的不可达短帧守卫（V6）。
+- [x] C0：全量 ninja exit=0 无 error/warning；ctest 117/117。
+
+下一步：
+1. 渲染循环可显式遵守 frame_open()（当前靠脏区不发布已足够，属加固）。
+2. 真实 RDP 主机确认撕裂消失（仍需可达主机 + 凭据，未验证）。

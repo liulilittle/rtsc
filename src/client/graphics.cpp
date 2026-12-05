@@ -964,73 +964,142 @@ int GraphicsPipeline::ApplySurfaceCommands(
     const std::vector<proto::SurfaceCommand>& cmds) {
     int landed = 0;
     for (const auto& cmd : cmds) {
+        if (cmd.cmd_type == proto::kFrameMarker) {
+            // Frame Marker carries frameAction(2) + frameId(4). One logical
+            // frame spans several Set Surface Bits commands, and publishing a
+            // rectangle from the middle of it shows a half-updated desktop --
+            // the horizontal tear of a game without vertical sync. The
+            // rectangles of an open frame are held back and merged at END.
+            const uint16_t action = static_cast<uint16_t>(cmd.data[0]) |
+                                    (static_cast<uint16_t>(cmd.data[1]) << 8);
+            const bool opens = action == proto::kFrameActionBegin ||
+                               action == proto::kFrameActionFirst;
+            const bool closes = action == proto::kFrameActionEnd ||
+                                action == proto::kFrameActionLast;
+            if (opens) {
+                // A BEGIN while a frame is already open means the previous END
+                // was lost. Publishing what accumulated keeps those pixels
+                // visible instead of discarding them; the new frame then starts
+                // with a clean accumulator.
+                if (frame_open_) CloseFrame();
+                frame_open_ = true;
+                frame_dirty_ = Rect();
+                frame_regions_.clear();
+            } else if (closes) {
+                if (!frame_open_) {
+                    // An END without a BEGIN is out of order: honouring it
+                    // would publish whatever an earlier frame left behind.
+                    ++frame_marker_reject_count_;
+                    continue;
+                }
+                CloseFrame();
+            } else {
+                ++frame_marker_reject_count_;
+            }
+            continue;
+        }
         if (cmd.cmd_type != proto::kSetSurfaceBits &&
             cmd.cmd_type != proto::kStreamSurfaceBits) {
-            continue;  // Frame Marker and anything else: nothing to blit
+            continue;  // an unassigned command type: nothing to blit
         }
-        // cmdData is a TS_BITMAP_DATA_EX: bpp(1) + flags(1) + reserved(1) +
-        // codecID(1) + width(2) + height(2) + bitmapDataLength(4), then the
-        // optional 24-byte TS_COMPRESSED_BITMAP_HEADER_EX, then bitmapData.
-        const auto& ex = cmd.data;
-        if (ex.size() < 12) {
-            ++surface_command_reject_count_;
-            continue;
-        }
-        const uint8_t bpp = ex[0];
-        const uint8_t flags = ex[1];
-        const uint8_t codec = ex[3];
-        const uint16_t w =
-            static_cast<uint16_t>(ex[4] | (static_cast<uint16_t>(ex[5]) << 8));
-        const uint16_t h =
-            static_cast<uint16_t>(ex[6] | (static_cast<uint16_t>(ex[7]) << 8));
-        const uint32_t data_len =
-            static_cast<uint32_t>(ex[8]) |
-            (static_cast<uint32_t>(ex[9]) << 8) |
-            (static_cast<uint32_t>(ex[10]) << 16) |
-            (static_cast<uint32_t>(ex[11]) << 24);
-        size_t off = 12;
-        if ((flags & 0x01) != 0) {
-            if (off + 24 > ex.size()) {
-                ++surface_command_reject_count_;
-                continue;
-            }
-            off += 24;
-        }
-        if (off + data_len > ex.size()) {
-            ++surface_command_reject_count_;
-            continue;
-        }
-        const int dst_x = cmd.dest_left - origin_x_;
-        const int dst_y = cmd.dest_top - origin_y_;
-        proto::DecodedBitmap decoded;
-        proto::Status st = proto::Status::InvalidField;
-        if (codec == 0x00) {
-            if (bpp == 32) {
-                st = proto::DecodeRawBitmap(ex.data() + off, data_len, w, h,
-                                            bpp, decoded);
-            } else {
-                st = proto::DecodeRleBitmap(ex.data() + off, data_len, w, h,
-                                            bpp, decoded, &palette_);
-            }
-        } else if (codec == 0x01) {
-            st = proto::NscDecodeBitmap(ex.data() + off, data_len, w, h,
-                                        decoded);
-        }
-        if (st != proto::Status::Ok) {
-            // An unknown codecID leaves `st` at InvalidField, so this single
-            // counter covers both "we do not know that codec" and "the decoder
-            // rejected the payload" -- the two cases where the picture silently
-            // stops updating.
-            ++surface_command_reject_count_;
-            continue;
-        }
-
-        surface_.Blit(decoded.pixels.data(), decoded.width, decoded.height,
-                      dst_x, dst_y);
-        MarkSurfaceRectDirty(dst_x, dst_y, decoded.width, decoded.height);
-        ++landed;
+        landed += ApplyOneSurfaceCommand(cmd);
     }
     return landed;
+}
+
+void GraphicsPipeline::CloseFrame() {
+    // Publish every rectangle the frame accumulated, then clear the state. The
+    // merge goes through MarkDirtyRect so a frame covering the surface collapses
+    // to one entry exactly like a normal update would.
+    if (!frame_dirty_.empty()) MarkDirtyRect(frame_dirty_);
+    for (const Rect& r : frame_regions_) MarkDirtyRect(r);
+    frame_regions_.clear();
+    frame_dirty_ = Rect();
+    frame_open_ = false;
+    ++frames_completed_;
+}
+
+int GraphicsPipeline::ApplyOneSurfaceCommand(
+    const proto::SurfaceCommand& cmd) {
+    // cmdData is a TS_BITMAP_DATA_EX: bpp(1) + flags(1) + reserved(1) +
+    // codecID(1) + width(2) + height(2) + bitmapDataLength(4), then the
+    // optional 24-byte TS_COMPRESSED_BITMAP_HEADER_EX, then bitmapData.
+    const auto& ex = cmd.data;
+    if (ex.size() < 12) {
+        ++surface_command_reject_count_;
+        return 0;
+    }
+    const uint8_t bpp = ex[0];
+    const uint8_t flags = ex[1];
+    const uint8_t codec = ex[3];
+    const uint16_t w =
+        static_cast<uint16_t>(ex[4] | (static_cast<uint16_t>(ex[5]) << 8));
+    const uint16_t h =
+        static_cast<uint16_t>(ex[6] | (static_cast<uint16_t>(ex[7]) << 8));
+    const uint32_t data_len =
+        static_cast<uint32_t>(ex[8]) |
+        (static_cast<uint32_t>(ex[9]) << 8) |
+        (static_cast<uint32_t>(ex[10]) << 16) |
+        (static_cast<uint32_t>(ex[11]) << 24);
+    size_t off = 12;
+    if ((flags & 0x01) != 0) {
+        if (off + 24 > ex.size()) {
+            ++surface_command_reject_count_;
+            return 0;
+        }
+        off += 24;
+    }
+    if (off + data_len > ex.size()) {
+        ++surface_command_reject_count_;
+        return 0;
+    }
+    const int dst_x = cmd.dest_left - origin_x_;
+    const int dst_y = cmd.dest_top - origin_y_;
+    proto::DecodedBitmap decoded;
+    proto::Status st = proto::Status::InvalidField;
+    if (codec == 0x00) {
+        if (bpp == 32) {
+            st = proto::DecodeRawBitmap(ex.data() + off, data_len, w, h,
+                                        bpp, decoded);
+        } else {
+            st = proto::DecodeRleBitmap(ex.data() + off, data_len, w, h,
+                                        bpp, decoded, &palette_);
+        }
+    } else if (codec == 0x01) {
+        st = proto::NscDecodeBitmap(ex.data() + off, data_len, w, h,
+                                    decoded);
+    }
+    if (st != proto::Status::Ok) {
+        // An unknown codecID leaves `st` at InvalidField, so this single
+        // counter covers both "we do not know that codec" and "the decoder
+        // rejected the payload" -- the two cases where the picture silently
+        // stops updating.
+        ++surface_command_reject_count_;
+        return 0;
+    }
+
+    surface_.Blit(decoded.pixels.data(), decoded.width, decoded.height,
+                  dst_x, dst_y);
+    if (frame_open_) {
+        // Inside an open frame the rectangle must not reach the presenter yet:
+        // the blit above already landed in the surface, but the dirty region
+        // is queued and published as one change when the END marker arrives.
+        const int x0 = dst_x > 0 ? dst_x : 0;
+        const int y0 = dst_y > 0 ? dst_y : 0;
+        const int x1 = dst_x + decoded.width < surface_.width()
+                           ? dst_x + decoded.width
+                           : surface_.width();
+        const int y1 = dst_y + decoded.height < surface_.height()
+                           ? dst_y + decoded.height
+                           : surface_.height();
+        if (x0 < x1 && y0 < y1) {
+            const Rect r{x0, y0, x1, y1};
+            frame_dirty_ = Rect::Union(frame_dirty_, r);
+        }
+    } else {
+        MarkSurfaceRectDirty(dst_x, dst_y, decoded.width, decoded.height);
+    }
+    return 1;
 }
 
 int GraphicsPipeline::ApplyRdpGfxWireToSurface(
