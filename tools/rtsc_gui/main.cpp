@@ -2664,7 +2664,14 @@ if (std::strcmp(a, "--no-usb") == 0) {
             [&](const rtsc::proto::RdpGfxResetGraphics& p) {
                 client.graphics().ApplyRdpGfxResetGraphics(p);
             },
-            [](const rtsc::proto::RdpGfxEndFrame&) {});
+            // [MS-RDPEGFX] 2.2.2.12: every command between START_FRAME and
+            // END_FRAME is one logical frame. Holding the dirty region until
+            // END_FRAME is what stops a presenter from showing the top half of
+            // the new picture over the bottom half of the old one -- the
+            // horizontal tear the fast-path Frame Marker path had too.
+            [&](const rtsc::proto::RdpGfxEndFrame&) {
+                client.graphics().CloseFrame();
+            });
         rdpgfx->set_surface_to_surface_callback(
             [&](const rtsc::proto::RdpGfxSurfaceToSurface& p) {
                 client.graphics().ApplyRdpGfxSurfaceToSurface(p);
@@ -2712,13 +2719,12 @@ if (std::strcmp(a, "--no-usb") == 0) {
         // accepted silently and the client cannot tell a refusal.
         rdpgfx->set_cache_import_reply_callback(
             [](const rtsc::proto::RdpGfxCacheImportReply&) {});
-        // batch667: START_FRAME ([MS-RDPEGFX] 2.2.2.11) was dispatched but unwired.
-        // RdpGfxClient tracks current_frame_id_ / frame_open_ internally, so
-        // the missing callback cost no behaviour; it is wired now because the
-        // frame id is otherwise invisible to the operator when a server groups
-        // frames by END_FRAME alone (batch666).
+        // START_FRAME ([MS-RDPEGFX] 2.2.2.11) opens the frame in the graphics
+        // pipeline: everything the server sends until END_FRAME is one picture.
         rdpgfx->set_start_frame_callback(
-            [](const rtsc::proto::RdpGfxStartFrame&) {});
+            [&](const rtsc::proto::RdpGfxStartFrame&) {
+                client.graphics().OpenFrame();
+            });
         if (rdpgfx->Start()) {
             std::printf("rdpgfx: waiting for the Graphics channel\n");
         } else {

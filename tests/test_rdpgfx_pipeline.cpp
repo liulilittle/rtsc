@@ -104,7 +104,7 @@ void WirePipeline(RdpGfxClient& client, GraphicsPipeline& g) {
         [&](const rtsc::proto::RdpGfxResetGraphics& p) {
             g.ApplyRdpGfxResetGraphics(p);
         },
-        [](const rtsc::proto::RdpGfxEndFrame&) {});
+        [&](const rtsc::proto::RdpGfxEndFrame&) { g.CloseFrame(); });
     client.set_surface_to_surface_callback(
         [&](const rtsc::proto::RdpGfxSurfaceToSurface& p) {
             g.ApplyRdpGfxSurfaceToSurface(p);
@@ -129,6 +129,8 @@ void WirePipeline(RdpGfxClient& client, GraphicsPipeline& g) {
         [&](const rtsc::proto::RdpGfxMapSurfaceToOutput& p) {
             g.ApplyRdpGfxMapSurfaceToOutput(p);
         });
+    client.set_start_frame_callback(
+        [&](const rtsc::proto::RdpGfxStartFrame&) { g.OpenFrame(); });
 }
 
 }  // namespace
@@ -245,4 +247,60 @@ RTSC_TEST(rdpgfx_pipeline_create_then_delete_surface) {
     CHECK(g.dirty());
 }
 
+// START_FRAME / END_FRAME group the commands between them into one picture
+// ([MS-RDPEGFX] 2.2.2.11/2.2.2.12), so the dirty region must stay unpublished
+// until END_FRAME. Without the hold a presenter repaints mid-frame and the
+// window shows the new top half over the old bottom half -- the horizontal tear
+// of a game without vertical sync. This drives the real PDUs through the channel
+// and the real callbacks a front-end installs.
+RTSC_TEST(rdpgfx_pipeline_start_frame_holds_the_dirty_region) {
+    CapturedSend cap;
+    DrdynvcClient transport(nullptr, [&](const std::vector<uint8_t>& c) {
+        cap.Add(c);
+    });
+    RdpGfxClient client(transport);
+    GraphicsPipeline g(32, 32);
+    WirePipeline(client, g);
+    MakeReady(transport, client);
+    g.clear_dirty();
+    CHECK(!g.dirty());
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           client.channel_id(),
+                           rtsc::proto::WriteRdpGfxStartFrame(0, 1)));
+    CHECK(g.frame_open());
+    CHECK(!g.dirty());  // opening a frame alone changes no pixels
+
+    // A 2x2 UNCOMPRESSED WIRE_TO_SURFACE_1 at (2,6) inside the frame.
+    std::vector<uint8_t> wire = {0x01, 0x00, 0x00, 0x00, 0x29, 0x00, 0x00, 0x00,
+                                 0x00, 0x00, 0x00, 0x00, 0x20, 0x02, 0x00, 0x06,
+                                 0x00, 0x04, 0x00, 0x08, 0x00, 0x10, 0x00, 0x00,
+                                 0x00, 0x11, 0x22, 0x33, 0x44, 0x11, 0x22, 0x33,
+                                 0x44, 0x11, 0x22, 0x33, 0x44, 0x11, 0x22, 0x33,
+                                 0x44};
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           client.channel_id(), wire));
+    // The pixels landed ...
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(g.surface().GetPixel(2, 6, r, gg, b, a));
+    CHECK_EQ(r, static_cast<uint8_t>(0x11));
+    // ... but the frame is still open, so nothing is published.
+    CHECK(g.frame_open());
+    CHECK(!g.dirty());
+
+    FeedDvc(transport, rtsc::proto::BuildDynvcPdu(
+                           rtsc::proto::DynvcCmd::kDataFirst, 0,
+                           client.channel_id(),
+                           rtsc::proto::WriteRdpGfxEndFrame(1)));
+    CHECK(!g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
+    CHECK(g.dirty());
+    const rtsc::client::Rect d = g.dirty_region();
+    CHECK_EQ(d.left, 2);
+    CHECK_EQ(d.top, 6);
+    CHECK_EQ(d.right, 4);
+    CHECK_EQ(d.bottom, 8);
+}
 int main() { return ::rtsc::test::run_all("rtsc_rdpgfx_pipeline_tests"); }

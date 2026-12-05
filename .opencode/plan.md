@@ -634,12 +634,6 @@ batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
 1. 默认渲染路径是 GDI（无 RTSC_RENDER 时 kGdi），GDI 路径只有 InvalidateRect→WM_PAINT→BitBlt，没有任何 vsync；D2D 路径才有 D2D1_PRESENT_OPTIONS_NONE。用户描述的"没垂直同步的撕裂"需要在真实 RDP 主机上确认是哪条路径。
 2. 真实 RDP 拖动/撕裂观感仍需可达 Windows 主机 + 凭据（未验证）。
 
-$enc = [System.Text.UTF8Encoding]::new($false)
-$u8 = [System.Text.UTF8Encoding]::new($false, $true)
-$tmp = 'C:\Users\liulilte\AppData\Local\Temp\opencode\'
-
-$plan = @'
-
 ## Batch987：帧边界（撕裂的结构性根因）[x]
 - [x] 定位：客户端声明了 kCmdFlagFrameMarker 能力、协议层能解析 TS_FRAME_MARKER，但 ApplySurfaceCommands 直接丢弃（原 graphics.cpp:969 "nothing to blit"）。
 - [x] 后果：一帧被拆成多块 SET_SURFACE_BITS，每块落地即标脏 → 渲染循环可能呈现半帧 = 用户说的"没垂直同步的撕裂"。
@@ -652,3 +646,22 @@ $plan = @'
 下一步：
 1. 渲染循环可显式遵守 frame_open()（当前靠脏区不发布已足够，属加固）。
 2. 真实 RDP 主机确认撕裂消失（仍需可达主机 + 凭据，未验证）。
+
+## Batch988：帧门控下沉到唯一发布点 + RDPGFX 接上帧边界 [x]
+- [x] W9 复核发现 batch987 留了死代码：`frame_regions_` 定义了、clear 了、for 循环遍历了，却**从没有一处 push_back** —— 空循环。V8「定义但产品代码零引用即未落地」，删除。
+- [x] 结构性缺陷：987 的帧门控只在 `ApplyOneSurfaceCommand` 里。`ApplyRdpGfxSolidFill`、orders、pointer 全部绕过它 —— 只要服务器改用 RDPGFX 或混合路径，撕裂立刻回来。
+- [x] 修法（下沉）：`MarkDirtyRect` 变成唯一咽喉点，帧内只累积 `frame_dirty_` 不发布；原合并算法整体搬到 `PublishDirtyRect`。所有脏区标记（`MarkSurfaceRectDirty` / `MarkOffscreenRectDirty` / `MarkTargetRectDirty` / `mark_all_dirty`）本来就都走它，现在自动受帧约束。
+- [x] 公开 `OpenFrame()` / `CloseFrame()`（返回 bool），fast-path Frame Marker 与 RDPGFX START/END_FRAME 共用同一状态机，两协议不可能各说各话。
+- [x] 接上 RDPGFX：`main.cpp` 的 `set_end_frame_callback` 从空 lambda `[](const RdpGfxEndFrame&){}` 改为 `CloseFrame()`；`set_start_frame_callback` 从空 lambda 改为 `OpenFrame()`。
+- [x] `CloseFrame` 无开帧时 `++frame_marker_reject_count_` 并返回 false（END 无 BEGIN 属乱序）。
+- [x] 红证：`graphics_frame_holds_a_solid_fill_too`（SOLIDFILL 在帧内不得发布）、`rdpgfx_pipeline_start_frame_holds_the_dirty_region`（真实 START_FRAME/WIRE_TO_SURFACE/END_FRAME 走完整 channel→callback→pipeline 链）。
+- [x] 变异三组全红：① 门控条件恒假 → 4 graphics 测试红；② `PublishDirtyRect` 加恒假前置 → 4 测试 16 处红；③ 删 `rdpgfx_client.cpp` 的 `start_frame_(p)` 派发 → 端到端测试 4 处红。全部恢复后 117/117。
+- [x] C0：`ball.ps1` exit=0，无 error/warning；`ctest -j 8` 117/117。
+
+教训（写入 discover/memory）：
+- 「修在一个函数里」不等于「修在一条路径上」。判决点必须放在所有写入者都必经的单一收口处，否则下一个调用者一出现缺陷就复活。
+- 变异被告绿要先查构建是否真的重跑：`Copy-Item` 恢复备份会带回**旧 mtime**，ninja 判定 up-to-date，跑的是变异体二进制。
+
+下一步：
+1. 真实 RDP 主机确认撕裂消失（需可达主机 + 凭据，未验证）。
+2. 渲染循环是否显式遵守 `frame_open()`（当前脏区不发布已足够）。

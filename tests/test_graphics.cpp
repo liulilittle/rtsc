@@ -7904,4 +7904,90 @@ RTSC_TEST(graphics_frame_first_and_last_act_as_boundaries) {
     CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(0));
 }
 
+// The frame hold lives in the single publishing choke point, so an update type
+// that never knew about frames is held too. RDPGFX_SOLIDFILL paints the primary
+// surface through MarkTargetRectDirty; with a frame open its rectangle must be
+// withheld exactly like surface bits are.
+RTSC_TEST(graphics_frame_holds_a_solid_fill_too) {
+    GraphicsPipeline g(32, 32);
+    g.clear_dirty();
+    g.OpenFrame();
+    CHECK(g.frame_open());
+
+    rtsc::proto::RdpGfxSolidFill fill;
+    fill.surface_id = 0;
+    // RdpGfxColor32 is {b, g, r, xa}: the wire order is BGRA.
+    fill.fill_pixel.b = 0x33;
+    fill.fill_pixel.g = 0x22;
+    fill.fill_pixel.r = 0x11;
+    fill.fill_pixel.xa = 0xFF;    rtsc::proto::RdpGfxRect16 rect;
+    rect.left = 4;
+    rect.top = 6;
+    rect.right = 12;
+    rect.bottom = 10;
+    fill.fill_rects.push_back(rect);
+    CHECK_EQ(g.ApplyRdpGfxSolidFill(fill), 1);
+
+    // The pixels landed (the surface accumulates) ...
+    uint8_t r = 0, gg = 0, b = 0, a = 0;
+    CHECK(g.surface().GetPixel(4, 6, r, gg, b, a));
+    CHECK_EQ(r, static_cast<uint8_t>(0x11));
+    // ... but nothing is published while the frame is open.
+    CHECK(!g.dirty());
+
+    CHECK(g.CloseFrame());
+    CHECK(g.dirty());
+    const Rect d = g.dirty_region();
+    CHECK_EQ(d.left, 4);
+    CHECK_EQ(d.top, 6);
+    CHECK_EQ(d.right, 12);
+    CHECK_EQ(d.bottom, 10);
+}
+
+// RDPGFX carries its own boundaries. START_FRAME and END_FRAME drive the same
+// hold as the fast-path Frame Marker, so the two protocols cannot disagree.
+RTSC_TEST(graphics_open_frame_holds_until_close_frame) {
+    GraphicsPipeline g(16, 16);
+    g.clear_dirty();
+    g.OpenFrame();
+    CHECK(g.frame_open());
+    CHECK(!g.dirty());  // opening a frame alone changes no pixels
+    CHECK(g.CloseFrame());
+    CHECK(!g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
+    CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(0));
+    CHECK(!g.dirty());  // nothing accumulated, nothing to publish
+}
+
+// CloseFrame without an open frame is out of order and must be refused rather
+// than counted as a completed frame.
+RTSC_TEST(graphics_close_frame_without_open_is_rejected) {
+    GraphicsPipeline g(16, 16);
+    g.clear_dirty();
+    CHECK(!g.CloseFrame());
+    CHECK(!g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(0));
+    CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(1));
+    CHECK(!g.dirty());
+}
+
+// A second OpenFrame while one is open means the previous END was lost. What
+// accumulated must be published, not discarded.
+RTSC_TEST(graphics_open_frame_twice_publishes_the_abandoned_frame) {
+    GraphicsPipeline g(32, 32);
+    g.clear_dirty();
+    g.OpenFrame();
+    PushSurfaceCommands(g, {SurfaceBits(2, 3, 2, 2, 0x05)});
+    CHECK(!g.dirty());
+
+    g.OpenFrame();
+    CHECK(g.dirty());
+    CHECK(g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
+    const Rect d = g.dirty_region();
+    CHECK_EQ(d.left, 2);
+    CHECK_EQ(d.top, 3);
+    CHECK_EQ(d.right, 4);
+    CHECK_EQ(d.bottom, 5);
+}
 int main() { return ::rtsc::test::run_all("rtsc_graphics_tests"); }

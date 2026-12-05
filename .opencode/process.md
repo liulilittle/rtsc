@@ -971,3 +971,27 @@ batch977（2026-11-08）远端指针"报了却没画"
 下一步：
 1. 客户端在渲染循环里也应遵守 `frame_open()`（当前只靠脏区不发布已足够，但可加一层显式闸门）。
 2. 真实 RDP 主机上确认撕裂消失。
+
+
+## batch988（2026-11-08）：帧门控下沉到唯一发布点 + RDPGFX 接上帧边界
+
+- 契机：W9 复核 batch987 的改动时发现 `frame_regions_` 是**纯死代码** —— 声明了、`clear()` 了、`for` 遍历了、`CloseFrame` 里还专门合并了它，但**全代码库没有一处 `push_back`**。8 条命令的环形合并实际只有 1 条路径在写。V8「定义但产品代码零引用即未落地」，删。
+- 顺着这条线发现 987 的真正局限：帧门控只写在 `ApplyOneSurfaceCommand`（surface bits）里。`ApplyRdpGfxSolidFill`、orders、pointer 更新、`mark_all_dirty` 全部绕过它。**换一个更新类型，撕裂就回来**。987 修的是"一个函数"，不是"一条路径"。
+- 定位（三处必须同时看）：① `ApplyRdpGfxSolidFill` → `MarkTargetRectDirty` → `MarkSurfaceRectDirty` → `MarkDirtyRect`；② `MarkDirtyRect` 是**所有**脏区标记的唯一汇合点（`MarkSurfaceRectDirty` / `MarkOffscreenRectDirty` / `MarkTargetRectDirty` / `mark_all_dirty` 全部最终调它）；③ RDPGFX 的 START_FRAME/END_FRAME 回调在 `main.cpp` 里是**空 lambda**（`[](…StartFrame&){}` / `[](…EndFrame&){}`），帧边界又一次"解析了但丢弃"——和 987 同型的缺陷，只是换了协议。
+- 修法（下沉，不是补丁）：`MarkDirtyRect` 变成唯一咽喉点 —— 帧内只 `frame_dirty_ = Rect::Union(frame_dirty_, r)` 并 `return`，不发布；原合并算法整体搬到新函数 `PublishDirtyRect`。所有脏区标记都走这条链，于是 surface bits / orders / pointer / RDPGFX fill 自动全部受帧约束，**不需要每个调用点各自知道帧**。
+- 公开 `OpenFrame()` / `CloseFrame()`（`bool` 返回），fast-path Frame Marker 与 RDPGFX START/END_FRAME 共用同一状态机。`CloseFrame` 无开帧时 `++frame_marker_reject_count_` 返回 false。`OpenFrame` 遇已开帧先 `CloseFrame()` 发布旧帧。
+- 接上 RDPGFX：`main.cpp:2672` 的 `set_end_frame_callback` 从 `[](const RdpGfxEndFrame&){}` 改为 `client.graphics().CloseFrame()`；`main.cpp:2724` 的 `set_start_frame_callback` 从空 lambda 改为 `OpenFrame()`。
+- 红证（单元 + 端到端）：
+  - `graphics_frame_holds_a_solid_fill_too`：帧内 SOLIDFILL 像素落地（`GetPixel` 取到）但 `!dirty()`；CloseFrame 后脏区恰好 (4,6)-(12,10)。
+  - `rdpgfx_pipeline_start_frame_holds_the_dirty_region`：真实 `WriteRdpGfxStartFrame` + WIRE_TO_SURFACE_1 + `WriteRdpGfxEndFrame` 经 `DrdynvcClient → RdpGfxClient → callbacks → GraphicsPipeline` 全链，帧内 `!dirty()`、END 后脏区恰好 (2,6)-(4,8)、`frames_completed()==1`。
+  - 另 3 个：`graphics_open_frame_holds_until_close_frame` / `graphics_close_frame_without_open_is_rejected` / `graphics_open_frame_twice_publishes_the_abandoned_frame`。
+- 变异（三组全红，全部恢复后 117/117）：
+  1. 门控条件恒假（`frame_open_ && frames_completed_ == UINT64_MAX`）→ 4 个 graphics 测试红（`!g.dirty()` 失败）。
+  2. `PublishDirtyRect(accumulated)` 加恒假前置 → 4 测试 16 处断言红（含所有 `d.left/top/right/bottom` 精确值）。
+  3. 删 `rdpgfx_client.cpp:474` 的 `if (start_frame_) start_frame_(p);` 派发 → 端到端测试 4 处红（`g.frame_open()`、`!g.dirty()`、`frames_completed()==1`）。
+- **变异被告绿时的真实原因（重要教训）**：第一轮恢复用 `Copy-Item` 从备份还原源码，`Copy-Item` 保留备份的**旧 mtime**，ninja 判定 up-to-date → 跑的是**变异体二进制** → rdpgfx_client / rdpgfx_pipeline 两个测试"失败"。看起来像我的修复坏了，实际是构建没重跑。必须先 `(Get-Item $p).LastWriteTime = Get-Date` 再构建，且用带环境初始化的 `ball.ps1`（直接 `ninja` 找不到 `cstdint`，因为 MSVC 环境变量只在 ps1 里设）。
+- C0：`ball.ps1` exit=0，零 error 零 warning；`ctest -j 8 → 117/117`。
+
+下一步：
+1. 真实 RDP 主机确认撕裂消失（需可达主机 + 凭据，未验证）。
+2. 渲染循环可显式遵守 `frame_open()`（当前脏区不发布已足够）。

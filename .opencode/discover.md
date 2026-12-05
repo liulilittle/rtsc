@@ -1112,3 +1112,22 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [下一步] 长度校验放在字节来源处（解析器）；消费端信任上游契约。写不出来的测试说明守卫放错了层。
 
 [发现] 窗口可见性观察必须排除自己的启动参数：`-WindowStyle Hidden` 会让主窗口首次 ShowWindow 被抑制，看起来像"窗口永久消失"。本轮再次踩到并纠正。
+
+
+## batch988 失败与教训
+
+[尝试] batch987 修好 fast-path 帧边界后，认为"撕裂已修"，只把帧内抑制写在 `ApplyOneSurfaceCommand`。
+[错误] 那只覆盖 surface bits 一条路径。`ApplyRdpGfxSolidFill`、orders、pointer、`mark_all_dirty` 全部绕过它；换一个更新类型缺陷立刻复活。而且我还留了 `frame_regions_` 这个**从没被 push_back 过**的死容器（V8）。
+[下一步] 判决点必须放在所有写入者都必经的**单一收口处**（`MarkDirtyRect`），而不是"修在那个函数里"。改完先 grep 死符号，再 grep 全部写者。
+
+[尝试] 把"帧边界"当成 fast-path 独有概念。
+[错误] RDPGFX 用 START_FRAME/END_FRAME 表达同一件事，而 `main.cpp` 里这两个回调是**空 lambda**（`[](const RdpGfxStartFrame&){}`）。和 987 一模一样的缺陷换了个协议名 —— "解析了、派发了、没人消费"。修复时必须扫全部协议路径。
+[下一步] 任何"边界/批次/事务"类语义，必须枚举所有承载它的协议原语，逐个确认有消费者。
+
+[尝试] 变异测试恢复源码用 `Copy-Item` 从 `.opencode/backups` 还原。
+[错误] `Copy-Item` 保留备份文件的**旧 mtime**，ninja 判定源比目标旧 → up-to-date → 实际跑的是**变异体二进制**。结果 rdpgfx_client / rdpgfx_pipeline "失败"，看起来像修复本身坏了，白排查一轮。
+[下一步] 恢复源码后必须 `(Get-Item $p).LastWriteTime = Get-Date` 强制刷新 mtime，并确认构建日志真的重编了该 .obj，才读测试结果。
+
+[尝试] 在 `build\ui-main` 下直接跑 `ninja` 快速重编目标。
+[错误] `fatal error C1083: 无法打开包括文件: "cstdint"` —— MSVC 环境变量（`INCLUDE`/`LIB`）只在 `ball.ps1` 里 `vcvars` 之后才存在，裸 `ninja` 没有。
+[下一步] 所有构建一律走 `b.ps1` / `ball.ps1`；`ninja` 只用来检查 "no work to do"。

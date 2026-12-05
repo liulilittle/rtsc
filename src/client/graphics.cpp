@@ -692,6 +692,21 @@ int GraphicsPipeline::ApplySlowPathUpdate(
 
 void GraphicsPipeline::MarkDirtyRect(const Rect& r) {
     if (r.empty()) return;
+    // The frame gate. One logical picture arrives as several updates, and
+    // publishing any of them before the picture is complete is what a presenter
+    // turns into a half-updated desktop -- the horizontal tear of a game without
+    // vertical sync. Every dirty marker routes through here, so holding the
+    // rectangle here covers surface bits, orders, pointer updates and RDPGFX
+    // fill commands alike.
+    if (frame_open_) {
+        frame_dirty_ = Rect::Union(frame_dirty_, r);
+        return;
+    }
+    PublishDirtyRect(r);
+}
+
+void GraphicsPipeline::PublishDirtyRect(const Rect& r) {
+    if (r.empty()) return;
     // A rectangle covering the whole surface makes every other entry
     // redundant: keeping them would only re-scale the same pixels.
     const Rect full{0, 0, surface_.width(), surface_.height()};
@@ -977,21 +992,8 @@ int GraphicsPipeline::ApplySurfaceCommands(
             const bool closes = action == proto::kFrameActionEnd ||
                                 action == proto::kFrameActionLast;
             if (opens) {
-                // A BEGIN while a frame is already open means the previous END
-                // was lost. Publishing what accumulated keeps those pixels
-                // visible instead of discarding them; the new frame then starts
-                // with a clean accumulator.
-                if (frame_open_) CloseFrame();
-                frame_open_ = true;
-                frame_dirty_ = Rect();
-                frame_regions_.clear();
+                OpenFrame();
             } else if (closes) {
-                if (!frame_open_) {
-                    // An END without a BEGIN is out of order: honouring it
-                    // would publish whatever an earlier frame left behind.
-                    ++frame_marker_reject_count_;
-                    continue;
-                }
                 CloseFrame();
             } else {
                 ++frame_marker_reject_count_;
@@ -1007,16 +1009,30 @@ int GraphicsPipeline::ApplySurfaceCommands(
     return landed;
 }
 
-void GraphicsPipeline::CloseFrame() {
-    // Publish every rectangle the frame accumulated, then clear the state. The
-    // merge goes through MarkDirtyRect so a frame covering the surface collapses
-    // to one entry exactly like a normal update would.
-    if (!frame_dirty_.empty()) MarkDirtyRect(frame_dirty_);
-    for (const Rect& r : frame_regions_) MarkDirtyRect(r);
-    frame_regions_.clear();
+void GraphicsPipeline::OpenFrame() {
+    // A BEGIN while a frame is already open means the previous END was lost.
+    // Publishing what accumulated keeps those pixels visible instead of
+    // discarding them; the new frame then starts with a clean accumulator.
+    if (frame_open_) CloseFrame();
+    frame_open_ = true;
     frame_dirty_ = Rect();
+}
+
+bool GraphicsPipeline::CloseFrame() {
+    if (!frame_open_) {
+        // An END without a BEGIN is out of order: honouring it would publish
+        // whatever an earlier, unrelated frame left behind.
+        ++frame_marker_reject_count_;
+        return false;
+    }
     frame_open_ = false;
     ++frames_completed_;
+    // Publish after clearing the flag so PublishDirtyRect really publishes; a
+    // frame covering the surface collapses to one entry like any other update.
+    const Rect accumulated = frame_dirty_;
+    frame_dirty_ = Rect();
+    PublishDirtyRect(accumulated);
+    return true;
 }
 
 int GraphicsPipeline::ApplyOneSurfaceCommand(
@@ -1080,25 +1096,9 @@ int GraphicsPipeline::ApplyOneSurfaceCommand(
 
     surface_.Blit(decoded.pixels.data(), decoded.width, decoded.height,
                   dst_x, dst_y);
-    if (frame_open_) {
-        // Inside an open frame the rectangle must not reach the presenter yet:
-        // the blit above already landed in the surface, but the dirty region
-        // is queued and published as one change when the END marker arrives.
-        const int x0 = dst_x > 0 ? dst_x : 0;
-        const int y0 = dst_y > 0 ? dst_y : 0;
-        const int x1 = dst_x + decoded.width < surface_.width()
-                           ? dst_x + decoded.width
-                           : surface_.width();
-        const int y1 = dst_y + decoded.height < surface_.height()
-                           ? dst_y + decoded.height
-                           : surface_.height();
-        if (x0 < x1 && y0 < y1) {
-            const Rect r{x0, y0, x1, y1};
-            frame_dirty_ = Rect::Union(frame_dirty_, r);
-        }
-    } else {
-        MarkSurfaceRectDirty(dst_x, dst_y, decoded.width, decoded.height);
-    }
+    // The blit already landed (the surface is the accumulation buffer); the
+    // dirty marker holds it while a frame is open.
+    MarkSurfaceRectDirty(dst_x, dst_y, decoded.width, decoded.height);
     return 1;
 }
 

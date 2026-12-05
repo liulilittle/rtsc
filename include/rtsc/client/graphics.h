@@ -157,19 +157,32 @@ class GraphicsPipeline {
     // refuses to publish dirty rectangles until the frame closes, so a caller
     // that only looks at dirty_region() is protected even if it never polls.
     bool frame_open() const noexcept { return frame_open_; }
-    // Frames whose END marker closed them, and Frame Markers rejected as
-    // malformed or out of order. A server that never closes a frame would
-    // otherwise stall the picture forever with no diagnostic.
+
+    // Opens a frame for a graphics pipeline that carries its own boundary
+    // PDUs. RDPGFX reports the same split picture through START_FRAME and
+    // END_FRAME ([MS-RDPEGFX] 2.2.2.11/2.2.2.12): every command between them
+    // is one logical frame, exactly like the fast-path Frame Marker's
+    // BEGIN/END. Both protocols drive the same hold, because a session runs
+    // one graphics pipeline at a time.
+    void OpenFrame();
+
+    // Closes an open frame and publishes the rectangle it accumulated.
+    // Returns false and counts a rejection when no frame was open: an END with
+    // no BEGIN is out of order, and honouring it would flush whatever an
+    // unrelated earlier frame left behind.
+    bool CloseFrame();
+    // Frames closed by their END boundary, and boundaries rejected as out of
+    // order. A server that never closes a frame would otherwise stall the
+    // picture forever with no diagnostic.
     uint64_t frames_completed() const noexcept { return frames_completed_; }
+
     uint64_t frame_marker_reject_count() const noexcept {
         return frame_marker_reject_count_;
     }
 
     // Marks the whole surface dirty (a fresh surface has unknown contents).
     void mark_all_dirty() noexcept {
-        dirty_regions_.assign(
-            1, Rect{0, 0, surface_.width(), surface_.height()});
-        dirty_region_ = dirty_regions_.front();
+        MarkDirtyRect(Rect{0, 0, surface_.width(), surface_.height()});
     }
 
     // Applies one parsed fast-path output PDU (bitmap / palette / synchronize /
@@ -520,12 +533,21 @@ class GraphicsPipeline {
     // repaints only that sprite; it is NOT a whole-surface change.
     void MarkPointerSpriteDirty();
 
-    // Adds one already-clipped, non-empty surface rectangle to the dirty set:
-    // merges it into an existing rectangle when they intersect or when the
-    // union grows the covered area by less than the merge threshold, appends
-    // it otherwise, and collapses the cheapest pair when the set is full. A
-    // rectangle covering the whole surface collapses the set to that one.
+    // The single publishing choke point for "these pixels changed".
+    //
+    // While a frame is open the rectangle is accumulated into frame_dirty_
+    // instead of published, so no update type -- surface bits, orders, pointer,
+    // RDPGFX solid fill -- can leak a half-finished picture to a presenter.
+    // Every other dirty marker routes through here, which is what makes the
+    // frame rule hold without each caller having to know about frames.
     void MarkDirtyRect(const Rect& r);
+
+    // Merges one clamped, non-empty rectangle into the published set: folds it
+    // into an existing entry when they intersect or when the union grows the
+    // covered area by less than the merge threshold, appends it otherwise, and
+    // collapses the cheapest pair when the set is full. A rectangle covering
+    // the whole surface collapses the set to that one.
+    void PublishDirtyRect(const Rect& r);
 
     // Same, for a write into an offscreen surface that the current Surface to
     // Output mapping displays. The rectangle is given in that surface's own
@@ -579,11 +601,6 @@ class GraphicsPipeline {
     // Decodes and blits one Set/Stream Surface Bits command. Returns 1 when the
     // bitmap landed, 0 when it was rejected.
     int ApplyOneSurfaceCommand(const proto::SurfaceCommand& cmd);
-
-    // Publishes the dirty rectangles an open frame accumulated and clears the
-    // frame state. Called by the END marker (and by a new BEGIN when the
-    // previous END was lost).
-    void CloseFrame();
 
     // Decodes one RemoteFX encode-message stream (TS_RFX blocks) carried by a
     // WIRE_TO_SURFACE_1 PDU and blits every decoded tile onto `target` at its
@@ -801,7 +818,6 @@ class GraphicsPipeline {
     // merged into dirty_regions_ when the END marker lands.
     bool frame_open_ = false;
     Rect frame_dirty_;
-    std::vector<Rect> frame_regions_;
     uint64_t frames_completed_ = 0;
     uint64_t frame_marker_reject_count_ = 0;
     bool has_pointer_ = false;
