@@ -620,3 +620,16 @@ batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
 - [x] 红证 `write_is_bounded_when_the_peer_never_reads`（修复前 20.2 s 卡住 exit=1）；变异（超时分支改 continue）再红；恢复全绿。
 - [x] 端到端回归：挂起服务端 + 注入 600 事件，GUI 保持 Responding=True，/debug 正常应答。
 - [x] C0：全量 ninja exit=0 无 error/warning；ctest 117/117。
+
+
+## Batch986：模态对话框让调试通道失联 [x]
+- [x] 用 /debug 逐个验证 UI 模式控件：13 个 zoom 预设、fit、fullscreen、smartcard、winkey、resize 全部有效（state 前后对比）。
+- [x] 定位：模态对话框用 GetMessageW 阻塞泵，无人 drain 命令队列 → /debug 全部超时。
+- [x] 修复：HelpDialog/ConnInfoDialog 改 PeekMessageW+DrainCommands+Sleep(10)，新增 PendingCommandQueue::AnswerAllWith() 显式拒绝。
+- [x] 红证 ui_debug_answer_all_wakes_every_waiter；变异（改空实现）红 → 恢复绿。
+- [x] 端到端：kCmdHelp/kCmdConnectionInfo 在 1 s 内返回明确模态拒绝。
+- [x] C0：全量 ninja exit=0 无 error/warning；ctest 117/117。
+
+下一步：
+1. 默认渲染路径是 GDI（无 RTSC_RENDER 时 kGdi），GDI 路径只有 InvalidateRect→WM_PAINT→BitBlt，没有任何 vsync；D2D 路径才有 D2D1_PRESENT_OPTIONS_NONE。用户描述的"没垂直同步的撕裂"需要在真实 RDP 主机上确认是哪条路径。
+2. 真实 RDP 拖动/撕裂观感仍需可达 Windows 主机 + 凭据（未验证）。

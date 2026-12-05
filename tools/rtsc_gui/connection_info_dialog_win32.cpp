@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "rtsc/debug/pending_command_queue.h"
+
 namespace rtsc::gui {
 namespace {
 
@@ -139,16 +141,39 @@ class ConnInfoDialog {
         ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
         MSG msg;
-        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (IsDialogMessageW(hwnd_, &msg)) continue;
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-            if (done_) break;
+        // PeekMessageW (not GetMessageW) so the loop keeps running when no
+        // window message is pending: the debug command queue is drained every
+        // iteration. With GetMessageW the whole in-process debug channel went
+        // dark for as long as this dialog was modal.
+        while (!done_) {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (IsDialogMessageW(hwnd_, &msg)) continue;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            DrainCommands();
+            // Yield between iterations. max(10 ms, the live-stats timer) keeps
+            // the loop from spinning the CPU while still waking often enough to
+            // answer a queued command promptly; the WM_TIMER that refreshes the
+            // numbers still fires on its own 1000 ms cadence.
+            if (!done_) ::Sleep(10);
         }
         if (parent_ != nullptr) {
             EnableWindow(parent_, TRUE);
             SetForegroundWindow(parent_);
         }
+    }
+
+    void SetCommands(rtsc::debug::PendingCommandQueue* commands) {
+        commands_ = commands;
+    }
+
+    // Answers queued debug commands while the dialog owns the message loop.
+    void DrainCommands() {
+        if (commands_ == nullptr) return;
+        commands_->AnswerAllWith(
+            "\"ok\":false,\"error\":\"a modal dialog is open; only dialog "
+            "commands are available\"");
     }
 
  private:
@@ -415,16 +440,19 @@ class ConnInfoDialog {
     std::vector<HWND> detail_controls_;
     bool expanded_ = true;
     bool done_ = false;
+    rtsc::debug::PendingCommandQueue* commands_ = nullptr;
 };
 
 }  // namespace
 
 void ShowConnectionInfoDialog(
-    void* parent, const std::function<rtsc::client::SessionInfo()>& collect) {
+    void* parent, const std::function<rtsc::client::SessionInfo()>& collect,
+    rtsc::debug::PendingCommandQueue* commands) {
     ConnInfoDialog dlg;
     if (!dlg.Create(parent, collect)) {
         return;
     }
+    dlg.SetCommands(commands);
     dlg.RunModal();
 }
 

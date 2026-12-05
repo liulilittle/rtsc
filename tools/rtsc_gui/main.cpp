@@ -3965,7 +3965,7 @@ reconnecting = false;
                 if (ev.kind == rtsc::ui::InputEvent::Kind::kUiCommand &&
                     ev.command == rtsc::ui::kCmdHelp) {
                     rtsc::gui::ShowHelpDialog(windows[0]->native_handle(),
-                                              kVersion);
+                                              kVersion, &dbg_queue);
                     continue;
                 }
                 // Windows-key routing is a window-owner command the view menu
@@ -4218,7 +4218,7 @@ reconnecting = false;
                     };
 #if defined(_WIN32)
                     rtsc::gui::ShowConnectionInfoDialog(
-                        windows[wi]->native_handle(), collect);
+                        windows[wi]->native_handle(), collect, &dbg_queue);
 #else
                     (void)collect;
                     std::printf("connection info: no dialog backend on this "

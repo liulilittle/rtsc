@@ -939,3 +939,17 @@ batch977（2026-11-08）远端指针"报了却没画"
 - 变异：把 `select` 超时分支改成 `continue`（永久重试）→ 同一用例再次变红（exit=1，20 s 仍卡住）；恢复后全绿。
 - 端到端回归证明：挂起服务端进程（停止 drain）后注入 600 个输入事件，修复后的 GUI `Responding=True` 且 `/debug` 正常应答（修复前该状态不可达，`ui thread did not answer`）。
 - C0：全量 ninja exit=0，无 error/warning；ctest 117/117。
+
+
+
+## batch986（2026-11-08）：模态对话框让整个调试通道失联
+
+- 起点：用用户要求的 CDP 式 `/debug` 逐个验 UI 模式控件效果。zoom 13 个预设、fit、fullscreen、smartcard、winkey、resize 全部实测有效（前后状态对比）。然后 fire `kCmdHelp`(21)，`/debug` 立刻开始返回 `ui thread did not answer`，持续到对话框关闭。
+- 取证：`/health` 仍 `{"ok":true}`（HTTP 线程活着），但只要走 UI 线程的命令全部超时。关掉帮助框后 `/debug` 立即 `ok=true`，`frames 403→421`、入站 +25MB/4s —— 说明会话一直在跑，只是渲染循环没在跑。
+- 根因：`HelpDialog::RunModal` 与 `ConnInfoDialog::RunModal` 都用 `GetMessageW` 阻塞循环。`GetMessageW` 只在有窗口消息时返回，而调试命令由 HTTP 线程投递、不产生窗口消息。于是对话框一打开就没有任何人 drain 队列，每个 `Run()` 都等满 5 s 预算。
+- 修法：两个对话框改成与连接对话框一致的泵法（`PeekMessageW` + `DrainCommands()` + `Sleep(10)` 让步），并用新增的 `PendingCommandQueue::AnswerAllWith()` 一次性拒绝队列里的命令。拒绝是**显式**的（`a modal dialog is open; only dialog commands are available`），不再伪装成超时——操作员能区分“UI 是模态的”和“UI 卡死了”。两个对话框都通过参数接收共享队列，`main.cpp` 在两处传入 `&dbg_queue`。
+- 红证：新测试 `ui_debug_answer_all_wakes_every_waiter` 起两个等待者 `RunWithTimeout(5000)`，要求 `AnswerAllWith` 返回 2、两者都在预算内返回、且没有残留 in-flight。
+- 变异：把 `AnswerAllWith` 改成只 notify 不写 reply/done → 红证 `answered == 2u (got 0, want 2)` 且耗满 5.2 s；恢复后全绿。
+- 端到端：`kCmdHelp`(21) 与 `kCmdConnectionInfo`(17) 现在都在 1 s 内返回明确的模态拒绝（此前每个请求都超时、整个通道在对话框期间不可用）。
+- 偏差纠正（重要）：中途我用 `Start-Process -WindowStyle Hidden` 启动 GUI，观察到主窗口 `visible:false`，一度判定“模态后主窗口永久消失”。改用不带 Hidden 的启动后主窗口始终 `visible:true` —— 那是我的实验污染，不是缺陷。教训：观察窗口可见性前必须先排除启动参数的影响。
+- C0：全量 ninja exit=0，无 error/warning；ctest 117/117。

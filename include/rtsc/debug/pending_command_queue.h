@@ -50,6 +50,15 @@ class PendingCommandQueue {
     // command. Required when a loop drains several commands before answering.
     void AnswerTo(const PendingCommand& command, const std::string& reply);
 
+    // Answers every queued command with the same reply and returns how many
+    // were answered. For a UI owner that cannot serve them -- a modal dialog
+    // owns the message loop while it is up, so the render loop is not running
+    // and nothing else will ever pop the queue. Without this the caller of
+    // Run() waits out its whole budget and reports "ui thread did not answer",
+    // which is indistinguishable from a hung UI. Answering with an explicit
+    // refusal turns that into a fact the operator can act on.
+    unsigned AnswerAllWith(const std::string& reply);
+
     // Number of commands ever enqueued. Diagnostic only.
     unsigned enqueued() const;
 

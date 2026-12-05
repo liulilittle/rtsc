@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <string>
 
+#include "rtsc/debug/pending_command_queue.h"
+
 namespace rtsc::gui {
 namespace {
 
@@ -129,16 +131,41 @@ class HelpDialog {
         ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
         MSG msg;
-        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (IsDialogMessageW(hwnd_, &msg)) continue;
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-            if (done_) break;
+        // PeekMessageW (not GetMessageW) so the loop keeps running when no
+        // window message is pending: the debug command queue is drained every
+        // iteration. With GetMessageW the whole in-process debug channel went
+        // dark while this dialog was open -- the HTTP thread queued a command
+        // and nothing drained it, so every request answered "ui thread did not
+        // answer" for as long as the dialog stayed up.
+        while (!done_) {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (IsDialogMessageW(hwnd_, &msg)) continue;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            DrainCommands();
+            if (!done_) ::Sleep(10);  // yield: the modal loop must not spin
         }
         if (parent_ != nullptr) {
             EnableWindow(parent_, TRUE);
             SetForegroundWindow(parent_);
         }
+    }
+
+    void SetCommands(rtsc::debug::PendingCommandQueue* commands) {
+        commands_ = commands;
+    }
+
+ private:
+    // Answers queued debug commands while the dialog owns the message loop.
+    // A command that reaches this handler is refused explicitly instead of
+    // silently timing out: the render loop is not running, so no state-changing
+    // op can be honoured from here.
+    void DrainCommands() {
+        if (commands_ == nullptr) return;
+        commands_->AnswerAllWith(
+            "\"ok\":false,\"error\":\"a modal dialog is open; only dialog "
+            "commands are available\"");
     }
 
  private:
@@ -395,13 +422,16 @@ class HelpDialog {
     int content_height_ = 0;
     std::string version_;
     bool done_ = false;
+    rtsc::debug::PendingCommandQueue* commands_ = nullptr;
 };
 
 }  // namespace
 
-void ShowHelpDialog(void* parent, const char* version) {
+void ShowHelpDialog(void* parent, const char* version,
+                    rtsc::debug::PendingCommandQueue* commands) {
     HelpDialog dlg;
     if (!dlg.Create(parent, version)) return;
+    dlg.SetCommands(commands);
     dlg.RunModal();
 }
 
@@ -410,7 +440,8 @@ void ShowHelpDialog(void* parent, const char* version) {
 #else  // !_WIN32
 
 namespace rtsc::gui {
-void ShowHelpDialog(void* /*parent*/, const char* /*version*/) {}
+void ShowHelpDialog(void* /*parent*/, const char* /*version*/,
+                    rtsc::debug::PendingCommandQueue* /*commands*/) {}
 }  // namespace rtsc::gui
 
 #endif  // _WIN32

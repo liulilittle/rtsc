@@ -311,4 +311,38 @@ RTSC_TEST(ui_debug_pending_queue_timeout_detaches_the_in_flight_command) {
     q.AnswerTo(hold, "too late too");
     CHECK_EQ(q.orphaned_answer_count(), 2u);
 }
+
+// A modal dialog owns the message loop, so the render loop is not running and
+// nothing will ever pop the queue. The dialog must answer the queue itself; if
+// it does not, every request waits out its whole budget and reports "ui thread
+// did not answer", which is indistinguishable from a hung UI. Measured before
+// the fix: opening the help dialog made /debug time out for the entire time the
+// dialog stayed up (12 s+), and only closing it restored the channel.
+//
+// This asserts the primitive the dialogs use: one call wakes every waiter with
+// the same refusal, and the waiters see it as a normal reply (not a timeout).
+RTSC_TEST(ui_debug_answer_all_wakes_every_waiter) {
+    rtsc::debug::PendingCommandQueue q;
+    std::thread a([&] { q.RunWithTimeout("\"cmd\":\"a\"", 5000); });
+    std::thread b([&] { q.RunWithTimeout("\"cmd\":\"b\"", 5000); });
+
+    for (int i = 0; i < 400 && q.enqueued() < 2; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    // Both callers are parked in RunWithTimeout; neither has been popped.
+    CHECK_EQ(q.enqueued(), 2u);
+
+    const std::string refusal =
+        "\"ok\":false,\"error\":\"a modal dialog is open\"";
+    const unsigned answered = q.AnswerAllWith(refusal);
+    CHECK_EQ(answered, 2u);
+
+    a.join();
+    b.join();
+    // Both callers returned before their 5 s budget (the join above cannot
+    // return otherwise), so the refusal reached them as a real reply.
+    CHECK(!q.has_in_flight());
+    CHECK_EQ(q.orphaned_answer_count(), 0u);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_ui_debug_tests"); }

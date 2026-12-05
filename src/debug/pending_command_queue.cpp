@@ -114,6 +114,27 @@ void PendingCommandQueue::AnswerTo(const PendingCommand& command,
     cv_.notify_all();
 }
 
+unsigned PendingCommandQueue::AnswerAllWith(const std::string& reply) {
+    unsigned answered = 0;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        // Every pointer in queue_ belongs to a Run() call that is still waiting
+        // on cv_ (a timed-out caller removes its own entry under this same
+        // lock), so writing reply/done here cannot touch a dead stack frame.
+        // Commands already handed out by Pop() live in in_flight_ instead and
+        // are answered by the pop loop, which still has their handles.
+        while (!queue_.empty()) {
+            PendingCommand* cmd = queue_.front();
+            queue_.pop_front();
+            cmd->reply = reply;
+            cmd->done = true;
+            ++answered;
+        }
+    }
+    cv_.notify_all();
+    return answered;
+}
+
 unsigned PendingCommandQueue::enqueued() const {
     std::lock_guard<std::mutex> lk(mutex_);
     return enqueued_;
