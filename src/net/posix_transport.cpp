@@ -54,6 +54,16 @@ class PosixTransport : public Transport {
         if (fd_ < 0) return false;
         size_t sent = 0;
         while (sent < size) {
+            // A blocking send() has no timeout: once the peer stops reading the
+            // send buffer fills and send() parks forever, taking the caller's
+            // thread (the UI thread owns the message pump) with it. poll() makes
+            // the wait one bounded slice at a time instead.
+            pollfd pfd{};
+            pfd.fd = fd_;
+            pfd.events = POLLOUT;
+            const int ready = ::poll(&pfd, 1, kWriteStallTimeoutMs);
+            if (ready == 0) return false;  // stalled peer: give up
+            if (ready < 0) return false;
             const ssize_t n =
                 ::send(fd_, data + sent, size - sent, MSG_NOSIGNAL);
             if (n <= 0) return false;

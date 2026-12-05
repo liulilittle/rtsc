@@ -926,3 +926,16 @@ batch977（2026-11-08）远端指针"报了却没画"
 - 端到端：同一会话剪贴板 13MB 时仍 `723–732 fps，writeFail=0`；清空后 `726 fps`。修复前同条件是 `1.1–7.4 fps，writeFail=8713`。
 - 注意（防止误判）：修复后若**会话本身已死**，仍有 3 次失败写（每通道一次）后才停 —— 这是正确的，因为只在首个失败停止。
 - C0：全量 ninja exit=0 无 error 无 warning；ctest 117/117；cliprdr 159 tests / 863 checks / 0 failing。
+
+
+
+## batch985（2026-11-08）：阻塞 send 冻死 UI 线程 —— 发送必须有界
+
+- 起点：用户第 N 次说 UI 有问题。这次不再靠截图猜，改用进程内 CDP 式 `/debug` 接口查状态：`frames_rendered=164` 而 `loop_iterations=30092`，且某次 `/debug` 直接返回 `ui thread did not answer`。
+- 定位（硬证据，不是推断）：用 cdb 附加进程 `~*k`，UI 线程栈为 `ntdll!NtWaitForSingleObject ← mswsock!WSPSend ← WS2_32!send ← rtsc_gui`，同时 `Responding=False`、进程 CPU 增量为 0（3 秒内 0.359375→0.359375）。所以不是渲染慢，是 UI 线程被阻塞 socket 写卡住。UI 线程同时拥有窗口消息泵，故整窗卡死——这正对应“拖动窗口时卡住/撕裂”。
+- 根因：`Transport::Write` 在阻塞 socket 上循环 `send()`，**无任何时间上限**。对比 `Read()` 早就有 `kReadTimeoutMs`；send 没有。对端一旦停止读取，内核发送缓冲 + 对端接收窗口都满后，`send()` 永久等待。
+- 修法（20 行）：`transport.h` 新增 `kWriteStallTimeoutMs = 5000`，`Write` 改为「`select`（POSIX 用 `poll`）等待可写，一片 5 s，超时即失败」。上限针对**停滞**而非整个传输：内核每接受一个字节计时重置，所以慢但对端仍在收的链路照常写，只有真正不读的对端被放弃。
+- 红证：新增 `write_is_bounded_when_the_peer_never_reads`（连接后对端永不读，4 MiB 一块连续写到缓冲填满）。修复前输出 `write() was still blocked after 20 s on a peer that never reads (wrote 0 bytes before parking)`，exit=1，耗时 20.2 s。修复后同一用例 5.2 s 结束：`wrote 4194304 bytes, failed=1`。
+- 变异：把 `select` 超时分支改成 `continue`（永久重试）→ 同一用例再次变红（exit=1，20 s 仍卡住）；恢复后全绿。
+- 端到端回归证明：挂起服务端进程（停止 drain）后注入 600 个输入事件，修复后的 GUI `Responding=True` 且 `/debug` 正常应答（修复前该状态不可达，`ui thread did not answer`）。
+- C0：全量 ninja exit=0，无 error/warning；ctest 117/117。

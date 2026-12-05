@@ -25,6 +25,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -446,6 +447,100 @@ RTSC_TEST(connect_tcp_rejects_port_zero) {
     auto transport = rtsc::net::ConnectTcp("127.0.0.1", 0, error);
     CHECK(transport == nullptr);
     CHECK(!error.empty());
+}
+
+// A peer that never reads must not be able to block Write() forever. The UI
+// thread is the caller: the render loop, the window message pump and every
+// diagnostic command share it, so an unbounded send means the window stops
+// responding (measured: a live session's UI thread parked in WS2_32!send with
+// CPU at zero, and the debug channel answered "ui thread did not answer").
+//
+// The peer here accepts the connection and then never reads. The client keeps
+// writing until the send buffer and the peer's receive window are both full,
+// after which a blocking send() waits for a peer that will never drain. The
+// total the kernel can absorb is finite (tens of MiB at most), so a 1 GiB
+// ceiling is certain to reach the blocking point.
+//
+// RED (pre-fix): the worker never finishes; the watchdog trips and the test
+// fails. GREEN: the blocked Write gives up inside the bounded send budget and
+// reports failure, so the caller drops the session instead of freezing the
+// window.
+RTSC_TEST(write_is_bounded_when_the_peer_never_reads) {
+    std::string error;
+    auto listener = BindLoopbackListener(error);
+    CHECK(listener != nullptr);
+    if (listener == nullptr) return;
+
+    auto client =
+        rtsc::net::ConnectTcp("127.0.0.1", listener->local_port(), error);
+    CHECK(client != nullptr);
+    if (client == nullptr) {
+        listener->Close();
+        return;
+    }
+    auto peer = listener->Accept();
+    CHECK(peer != nullptr);
+    listener->Close();
+    if (peer == nullptr) {
+        client->Close();
+        return;
+    }
+
+    constexpr size_t kChunk = 4u * 1024u * 1024u;
+    constexpr size_t kCeiling = 1024u * 1024u * 1024u;
+    std::vector<uint8_t> chunk(kChunk, 0x5A);
+
+    // Write runs on a worker so the main thread can time the WHOLE sequence:
+    // a bounded implementation lets every chunk either complete or fail inside
+    // the budget, while the pre-fix one parks inside one send() forever.
+    struct WriteResult {
+        std::atomic<bool> done{false};
+        size_t written = 0;
+        bool failed = false;
+    };
+    auto box = std::make_shared<WriteResult>();
+    std::thread worker([box, &chunk, &client]() {
+        size_t total = 0;
+        while (total < kCeiling) {
+            if (!client->Write(chunk.data(), chunk.size())) {
+                box->failed = true;
+                break;
+            }
+            total += chunk.size();
+        }
+        box->written = total;
+        box->done.store(true);
+    });
+
+    using namespace std::chrono;
+    const auto deadline = steady_clock::now() + seconds(20);
+    while (!box->done.load() && steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(milliseconds(20));
+    }
+
+    if (!box->done.load()) {
+        // Pre-fix defect: a send is still parked after 20 s on a peer that
+        // never drains. Nothing can stop a thread locked inside a blocking
+        // send, so report and end the process rather than racing it against
+        // CRT teardown.
+        std::printf("write() was still blocked after 20 s on a peer that never "
+                    "reads (wrote %zu bytes before parking)\n",
+                    box->written);
+        CHECK(box->done.load());
+        std::fflush(stdout);
+        std::_Exit(1);
+    }
+    worker.join();
+    // Honest report of which shape the run took: either the write failed on
+    // the bounded budget (expected on Windows) or the kernel absorbed the whole
+    // ceiling (a machine with very large buffers, still proof of boundedness
+    // because the call returned).
+    std::printf("write finished: wrote %zu bytes, failed=%d\n", box->written,
+                box->failed ? 1 : 0);
+    CHECK(box->done.load());
+
+    client->Close();
+    peer->Close();
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_net_tests"); }

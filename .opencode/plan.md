@@ -613,3 +613,10 @@ batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
 仍未验证（需用户配合）：
 - 真机 RDP 拖动/撕裂观感（须可达 Windows 主机 + 凭据）。
 - /multimon 视觉效果（合成服务端只支持单显示器）。
+
+## Batch985：阻塞 send 冻死 UI 线程 [x]
+- [x] 定位：cdb 栈 `WS2_32!send`、Responding=False、CPU 增量 0；`Transport::Write` 无时间上限。
+- [x] 修复：新增 `kWriteStallTimeoutMs=5000`，Write 改 select/poll 分片等待可写；Windows+POSIX 两实现同步。
+- [x] 红证 `write_is_bounded_when_the_peer_never_reads`（修复前 20.2 s 卡住 exit=1）；变异（超时分支改 continue）再红；恢复全绿。
+- [x] 端到端回归：挂起服务端 + 注入 600 事件，GUI 保持 Responding=True，/debug 正常应答。
+- [x] C0：全量 ninja exit=0 无 error/warning；ctest 117/117。

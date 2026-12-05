@@ -49,6 +49,23 @@ constexpr int kReadTimeoutMs = 2;
 // appear hung. This bounds the connect itself; Read() keeps its own kReadTimeoutMs.
 constexpr int kConnectTimeoutMs = 10000;
 
+// How long Write() may stay blocked without the socket accepting a single byte
+// before it gives up and reports failure. Read() is bounded by kReadTimeoutMs,
+// but a blocking send() has no bound of its own: once the peer stops reading and
+// both the send buffer and the receive window fill, send() parks indefinitely.
+// The caller of Write is the UI thread (the render loop also owns the window
+// message pump), so an unbounded send freezes the whole window -- measured on a
+// live session: the UI thread sat in WS2_32!send with CPU at zero and the debug
+// channel answered "ui thread did not answer".
+//
+// The value bounds *stalling*, not a whole transfer: the timer restarts after
+// every byte the kernel accepts, so a healthy but slow link keeps writing while
+// a peer that has stopped reading is abandoned. 5 s is far longer than any
+// stalled-but-alive peer needs to drain a buffer (the peer's TCP ack or drain
+// clears the block within milliseconds on a real link) and short enough that the
+// user sees a disconnect instead of a hung window.
+constexpr int kWriteStallTimeoutMs = 5000;
+
 class Transport {
  public:
     virtual ~Transport() = default;
@@ -59,7 +76,10 @@ class Transport {
     // May return fewer than `size` bytes.
     virtual int Read(uint8_t* buf, size_t size) = 0;
 
-    // Sends all `size` bytes. Returns false on error.
+    // Sends all `size` bytes. Returns false on error, and also false when the
+    // peer stops accepting bytes for longer than kWriteStallTimeoutMs (a stalled
+    // or dead peer). Bounded on purpose: the caller is the UI thread, so an
+    // unbounded send would freeze the window.
     virtual bool Write(const uint8_t* data, size_t size) = 0;
 
     // Closes the underlying socket. Idempotent.

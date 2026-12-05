@@ -53,6 +53,21 @@ class WinsockTransport : public Transport {
         if (sock_ == INVALID_SOCKET) return false;
         size_t sent = 0;
         while (sent < size) {
+            // Ask whether the socket can take more bytes, with one bounded wait.
+            // A blocking send() has no timeout: once the peer stops reading and
+            // the send buffer plus the peer's receive window are both full, it
+            // parks forever and takes the UI thread (which owns the message
+            // pump) with it. select() makes the wait one kWriteStallTimeoutMs
+            // slice at a time instead.
+            fd_set writefds;
+            FD_ZERO(&writefds);
+            FD_SET(sock_, &writefds);
+            timeval tv{};
+            tv.tv_sec = kWriteStallTimeoutMs / 1000;
+            tv.tv_usec = (kWriteStallTimeoutMs % 1000) * 1000;
+            const int ready = ::select(0, nullptr, &writefds, nullptr, &tv);
+            if (ready == 0) return false;          // stalled peer: give up
+            if (ready == SOCKET_ERROR) return false;
             const int n = ::send(sock_, reinterpret_cast<const char*>(data + sent),
                                  static_cast<int>(size - sent), 0);
             if (n <= 0) return false;
