@@ -680,3 +680,27 @@ batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
 下一步：
 1. 缺陷 A：zoom 100% + 窗口小于桌面时右侧/底部区域无法到达（无滚动条，`can_pan` 要求 `zoom > 1.0`）。
 2. 真实 RDP 主机确认撕裂消失（需可达主机 + 凭据，未验证）。
+
+
+
+## Batch990：1:1 不等于“图能放下” —— 小窗口里的远端区域不可达 [x]
+- [x] 缺陷定位：`view.cpp` 的 `can_pan = !fit && zoom > 1.0` 把**几何事实**（图像大于视口）错当成**缩放状态**的代理。800x600 窗口 + 1280x1024 远端 + zoom 100% 时，右侧 480px / 底部 424px 永远看不到：`ComputeViewTransform` 在 `zoom <= 1` 分支把所有原点强制钳到非负，全仓又没有滚动条（grep `WS_VSCROLL|SB_VERT|SetScrollInfo` 无输出）。
+- [x] 根因（第一性原理）：能否平移只由“缩放后的图像是否超过视口”决定。缩放值不是判据——1:1 也可能溢出，0.75 也可能。旧代码把两个正交概念合并成一个变量，于是无法表达“1:1 且溢出”。
+- [x] 新增纯函数 `ViewCanPan(src_w, src_h, view_w, view_h, zoom, fit)`：溢出（任一轴 `llround(src*zoom) > view`）才可平移；fit 永不可；几何未知（任一维 ≤ 0）回退 `zoom > 1.0`，保持全部旧调用方语义。
+- [x] `ComputeViewTransform` 的锚点改为**按轴独立**：zoom ≤ 1 且该轴溢出 → 左上锚（守住 `smartsizing_off_*` 契约），否则居中锚。钳制范围统一为 `[min(0, dst-size), max(0, (dst-size)/2)]`，溢出轴因此可到达两端。
+- [x] `ViewTransform::pan_x/pan_y` 原本声明但**零写入零读取**（V8 未落地）——现在由 `ComputeViewTransform` 写入钳制后的实际偏移，front-end 据此回写 `ZoomState`，长距离拖动不再累积不可见偏移。
+- [x] `ApplyZoomInput` 新增 `GeoView` 重载；两参重载传未知几何。删除三处“`zoom <= 1.0` 就把 pan 清零”——那正是 1:1 不平移的第二个源头。
+- [x] **关键纠正（反思）**：最初打算让 1:1 溢出时左键也平移，端到端取证才发现 `/debug` 鼠标事件默认**转发远端**，左键在 1:1 属于远端点击；吞掉它会让小窗口下的远端桌面无法点击。改为：放大时左键平移（保持既有手势），1:1 溢出时**中键**平移，左键永远归远端。任何按键在本地手势期间的按下/释放都消费（远端没见过按下，不能收到孤立释放）。
+- [x] 测试：`one_to_one_overflow_can_reach_the_far_corner`、`view_can_pan_is_a_geometry_predicate`、`one_to_one_drag_pans_only_when_the_image_overflows`、`one_to_one_pan_survives_a_zoom_preset`、`pan_gesture_swallows_every_press_and_release_it_did_not_forward`、`gui_debug_input_is_local_only_when_asked`。旧断言 `zoom 1.1→1.0 时 pan 归零` 定性为**期望过期**（规格变更），改为按 1.0/1.1 比例缩放后的值。
+- [x] 变异三组全红：① 按轴独立 → 单轴判断（6 测试 16 断言红）；② `ViewCanPan` 恒真（7 断言红）；③ 溢出判定 `||` → `&&`（3 断言红）；④ 回退旧钳制（17 断言红，即缺陷本身的红证）。恢复后全绿。
+- [x] 端到端（`--ui-debug-port` + `/debug`）：800x600 视口、1280x1024 桌面、zoom 100%，中键拖动后 `pan=(-480,-424)`（正好 `1280-800` / `1024-600`），两张 BMP 逐字节对比 1439974/1920000 不同。
+- [x] 调试通道新增 `InputIsLocal`（`"local":true`）：默认仍转发远端，只有显式要求才投递到本地窗口队列——否则本地视图手势根本无法自动化验证。`state` 新增 `pan_x/pan_y`。
+- [x] C0：`ball.ps1` exit=0，无 error/warning；`ctest -j 8` 117/117。
+
+教训（写入 memory）：
+- “A 蕴含 B”不等于“B 蕴含 A”。`zoom > 1` 逻辑蕴含“溢出”，反之不成立；用蕴含方向相反的量做判据，必然漏掉反例。
+- 端到端取证先于设计定案：左键平移的“自然”设计会吞掉远端点击，只有真跑一次才暴露。
+
+下一步：
+1. 真实 RDP 主机确认撕裂消失（需可达主机 + 凭据，未验证）。
+2. `/multimon` 端到端（合成服务端只支持单显示器，未验证）。

@@ -1783,16 +1783,19 @@ RTSC_TEST(zoom_drag_and_wheel_pan_the_view) {
     CHECK_EQ(zs.pan_x, -315);  // -300 * 1.05
     CHECK_EQ(zs.pan_y, -420);  // -400 * 1.05
 
-    // Zooming all the way back to 1 (or below) drops the pan: at 1:1 there is
-    // nothing to pan and the view must be centred again.
+    // Zooming back to 1 does NOT drop the pan any more (batch990). 1:1 is not
+    // the same as "the image fits": in a window smaller than the desktop the
+    // image still overflows at 100%, and this offset is the only way to reach
+    // the far side. The sample below is scaled by 1.0/1.1 and clamped by the
+    // transform, not zeroed. Fit is what discards it (checked next).
     zs.zoom = 1.1;
     zs.pan_x = -50;
     zs.pan_y = -40;
     wheel.wheel_delta = -120;
     CHECK(ApplyZoomInput(wheel, zs));  // 1.1 -> 1.0
     CHECK_EQ(zs.zoom, 1.0);
-    CHECK_EQ(zs.pan_x, 0);
-    CHECK_EQ(zs.pan_y, 0);
+    CHECK_EQ(zs.pan_x, -45);  // -50 * (1.0 / 1.1), rounded
+    CHECK_EQ(zs.pan_y, -36);  // -40 * (1.0 / 1.1), rounded
 
     // Fit resets the pan and ignores it: the whole image is always visible.
     zs.zoom = 2.0;
@@ -3476,5 +3479,270 @@ RTSC_TEST(zoom_pan_moves_stay_consumed_after_the_gesture_stops_panning) {
     idle_move.y = 200;
     CHECK(!ApplyZoomInput(idle_move, zs));
 }
+// batch990: 1:1 is not the same thing as "the image fits". At zoom 1.0 in a
+// viewport smaller than the desktop the image still overflows (1920x1080 in
+// 800x600 shows 800x600 of it), and before this the far side was UNREACHABLE:
+// ComputeViewTransform forced the origin to be non-negative, so the only
+// visible window on the source was its top-left corner, and there is no
+// scrollbar anywhere in the product. The condition that decides clipping is the
+// geometry (image larger than viewport), not the zoom factor.
+RTSC_TEST(one_to_one_overflow_can_reach_the_far_corner) {
+    const int sw = 1920;
+    const int sh = 1080;
+    const int dw = 800;
+    const int dh = 600;
+
+    // Default (no pan): natural size, anchored top-left. This is the retained
+    // smartsizing_off contract and must not move.
+    const auto home = ComputeViewTransform(sw, sh, dw, dh, 1.0, false);
+    CHECK_EQ(home.width, sw);
+    CHECK_EQ(home.height, sh);
+    CHECK_EQ(home.x, 0);
+    CHECK_EQ(home.y, 0);
+    {
+        int rx = -1, ry = -1;
+        MapViewportPoint(home, sw, sh, 0, 0, rx, ry);
+        CHECK_EQ(rx, 0);
+        CHECK_EQ(ry, 0);
+    }
+
+    // Pan pulls the far side in. The clamp is [dst - size, 0] on both axes: the
+    // image must still cover the viewport, so no bar may open.
+    const auto far = ComputeViewTransform(sw, sh, dw, dh, 1.0, false, -99999,
+                                          -99999);
+    CHECK_EQ(far.x, dw - sw);  // -1120: the last source column is on screen
+    CHECK_EQ(far.y, dh - sh);  // -480
+    CHECK(far.x + far.width >= dw);
+    CHECK(far.y + far.height >= dh);
+    {
+        int rx = -1, ry = -1;
+        MapViewportPoint(far, sw, sh, dw - 1, dh - 1, rx, ry);
+        CHECK_EQ(rx, sw - 1);
+        CHECK_EQ(ry, sh - 1);
+    }
+
+    // A partial pan moves the origin by exactly the requested amount.
+    const auto shifted = ComputeViewTransform(sw, sh, dw, dh, 1.0, false, -300,
+                                              -200);
+    CHECK_EQ(shifted.x, -300);
+    CHECK_EQ(shifted.y, -200);
+
+    // Panning the other way cannot open a bar on the left/top: the origin is
+    // clamped at its home position.
+    const auto near = ComputeViewTransform(sw, sh, dw, dh, 1.0, false, 500, 500);
+    CHECK_EQ(near.x, 0);
+    CHECK_EQ(near.y, 0);
+
+    // Only the overflowing axis pans and only it is anchored top-left. A source
+    // wider but shorter than the viewport (1920x400 in 800x600) can pan
+    // horizontally and keeps the centred, fully visible vertical placement.
+    // Asserting the pan-free origin is what pins the per-axis rule: a single
+    // "the image overflows" flag would anchor BOTH axes top-left and move y off
+    // centre.
+    const auto wide_home = ComputeViewTransform(1920, 400, 800, 600, 1.0, false);
+    CHECK_EQ(wide_home.x, 0);
+    CHECK_EQ(wide_home.y, (600 - 400) / 2);  // centred, not 0
+    const auto wide = ComputeViewTransform(1920, 400, 800, 600, 1.0, false,
+                                           -99999, 0);
+    CHECK_EQ(wide.x, 800 - 1920);
+    CHECK_EQ(wide.y, (600 - 400) / 2);  // the fitted axis stays centred
+
+    // Mirror case: taller but narrower.
+    const auto tall_home = ComputeViewTransform(400, 1080, 800, 600, 1.0, false);
+    CHECK_EQ(tall_home.x, (800 - 400) / 2);
+    CHECK_EQ(tall_home.y, 0);
+}
+
+// The geometry predicate must be the single source of truth for "can this view
+// be panned", and it must be asked, not inferred from the zoom value.
+RTSC_TEST(view_can_pan_is_a_geometry_predicate) {
+    // Overflow on either axis, at 1:1.
+    CHECK(ViewCanPan(1920, 1080, 800, 600, 1.0, false));
+    CHECK(ViewCanPan(800, 1080, 800, 600, 1.0, false));
+    CHECK(ViewCanPan(1920, 600, 800, 600, 1.0, false));
+    // Exactly the viewport size: nothing to pan.
+    CHECK(!ViewCanPan(800, 600, 800, 600, 1.0, false));
+    // Smaller than the viewport: nothing to pan.
+    CHECK(!ViewCanPan(640, 480, 800, 600, 1.0, false));
+    // Zoomed out to a size that fits: nothing to pan.
+    CHECK(!ViewCanPan(1000, 800, 800, 600, 0.5, false));
+    // Zoomed out but still overflowing on one axis: pannable.
+    CHECK(ViewCanPan(1920, 1080, 800, 600, 0.5, false));  // 960 x 540 > 800 wide
+    CHECK(ViewCanPan(1920, 1080, 800, 600, 0.75, false));
+    // Fit always shows the whole image, so it never pans.
+    CHECK(!ViewCanPan(1920, 1080, 800, 600, 1.0, true));
+    CHECK(!ViewCanPan(1920, 1080, 800, 600, 4.0, true));
+    // Unknown geometry (a caller that does not know the viewport) falls back to
+    // the zoom-only rule, which is what every pre-batch990 caller relied on.
+    CHECK(ViewCanPan(0, 0, 0, 0, 2.0, false));
+    CHECK(!ViewCanPan(0, 0, 0, 0, 1.0, false));
+}
+
+// The pan gesture must follow the geometry, not the zoom: at 1:1 an overflowing
+// image pans with the MIDDLE button, while the LEFT button stays a remote click
+// (consuming it would make the remote desktop unclickable in a small window).
+RTSC_TEST(one_to_one_drag_pans_only_when_the_image_overflows) {
+    ui::InputEvent down;
+    down.kind = ui::InputEvent::Kind::kMouseButton;
+    down.button = 1;
+    down.button_down = true;
+    down.x = 400;
+    down.y = 300;
+
+    ui::InputEvent move;
+    move.kind = ui::InputEvent::Kind::kMouseMove;
+    move.x = 250;
+    move.y = 200;
+
+    ui::InputEvent up;
+    up.kind = ui::InputEvent::Kind::kMouseButton;
+    up.button = 1;
+    up.button_down = false;
+    up.x = 180;
+    up.y = 140;
+
+    // Overflowing 1:1: the MIDDLE press pans, the move shifts pan by the pointer
+    // delta, and the middle release closes it. All three are consumed.
+    {
+        ZoomState zs;
+        zs.zoom = 1.0;
+        zs.fit = false;
+        const GeoView g{1920, 1080, 800, 600};
+        ui::InputEvent mdown = down;
+        mdown.button = 3;
+        ui::InputEvent mup = up;
+        mup.button = 3;
+        CHECK(ApplyZoomInput(mdown, zs, g));
+        CHECK(zs.dragging);
+        CHECK(ApplyZoomInput(move, zs, g));
+        CHECK_EQ(zs.pan_x, -150);
+        CHECK_EQ(zs.pan_y, -100);
+        CHECK(ApplyZoomInput(mup, zs, g));
+        CHECK(!zs.dragging);
+    }
+
+    // The LEFT button at 1:1 belongs to the remote desktop even when the image
+    // overflows: a remote click must not be swallowed by the local view.
+    {
+        ZoomState zs;
+        zs.zoom = 1.0;
+        zs.fit = false;
+        const GeoView g{1920, 1080, 800, 600};
+        CHECK(!ApplyZoomInput(down, zs, g));
+        CHECK(!zs.dragging);
+        CHECK(!ApplyZoomInput(move, zs, g));
+        CHECK(!ApplyZoomInput(up, zs, g));
+    }
+
+    // 1:1 but the image fits: nothing pans with either button.
+    {
+        ZoomState zs;
+        zs.zoom = 1.0;
+        zs.fit = false;
+        const GeoView g{640, 480, 800, 600};
+        ui::InputEvent mdown = down;
+        mdown.button = 3;
+        CHECK(!ApplyZoomInput(down, zs, g));
+        CHECK(!ApplyZoomInput(mdown, zs, g));
+        CHECK(!zs.dragging);
+    }
+
+    // Enlarged: the LEFT button pans (the pre-batch990 gesture is preserved).
+    {
+        ZoomState zs;
+        zs.zoom = 2.0;
+        zs.fit = false;
+        const GeoView g{1920, 1080, 800, 600};
+        CHECK(ApplyZoomInput(down, zs, g));
+        CHECK(zs.dragging);
+        CHECK(ApplyZoomInput(up, zs, g));
+        CHECK(!zs.dragging);
+    }
+
+    // Fit: the whole image is visible, so no button starts a pan.
+    {
+        ZoomState zs;
+        zs.zoom = 1.0;
+        zs.fit = true;
+        const GeoView g{1920, 1080, 800, 600};
+        ui::InputEvent mdown = down;
+        mdown.button = 3;
+        CHECK(!ApplyZoomInput(down, zs, g));
+        CHECK(!ApplyZoomInput(mdown, zs, g));
+    }
+}
+
+// A gesture opened by one button must be closed by any release: the remote
+// never saw the press, so a forwarded release would unbalance its button state.
+RTSC_TEST(pan_gesture_swallows_every_press_and_release_it_did_not_forward) {
+    ZoomState zs;
+    zs.zoom = 2.0;
+    const GeoView g{1920, 1080, 800, 600};
+
+    ui::InputEvent left_down;
+    left_down.kind = ui::InputEvent::Kind::kMouseButton;
+    left_down.button = 1;
+    left_down.button_down = true;
+    left_down.x = 400;
+    left_down.y = 300;
+    CHECK(ApplyZoomInput(left_down, zs, g));
+
+    // A right press during the gesture is consumed too (the server never got
+    // the left down, so it must not get a lone right down either).
+    ui::InputEvent right_down = left_down;
+    right_down.button = 2;
+    CHECK(ApplyZoomInput(right_down, zs, g));
+    CHECK(zs.dragging);
+
+    // Any release closes the gesture.
+    ui::InputEvent right_up = right_down;
+    right_up.button_down = false;
+    CHECK(ApplyZoomInput(right_up, zs, g));
+    CHECK(!zs.dragging);
+
+    // With no gesture in progress a right press belongs to the remote again.
+    CHECK(!ApplyZoomInput(right_down, zs, g));
+}
+
+// A pan must survive a zoom change that keeps the image overflowing, and it
+// must be clamped (not discarded) when the new geometry allows less pan.
+RTSC_TEST(one_to_one_pan_survives_a_zoom_preset) {
+    ZoomState zs;
+    zs.zoom = 1.0;
+    zs.fit = false;
+    const GeoView g{1920, 1080, 800, 600};
+    zs.pan_x = -400;
+    zs.pan_y = -300;
+
+    ui::InputEvent preset;
+    preset.kind = ui::InputEvent::Kind::kUiCommand;
+    preset.command = static_cast<uint8_t>(rtsc::ui::kCmdZoomPresetFirst + 6);
+    CHECK(ApplyZoomInput(preset, zs, g));  // 200%
+    CHECK_EQ(zs.zoom, 2.0);
+    CHECK(zs.pan_x < 0);  // still panned, not reset to the top-left
+    CHECK(zs.pan_y < 0);
+
+    // Back to 100%: still pannable (the image overflows at 1:1 too), so the
+    // pan is kept rather than zeroed. It is clamped by the transform.
+    ui::InputEvent hundred;
+    hundred.kind = ui::InputEvent::Kind::kUiCommand;
+    hundred.command =
+        static_cast<uint8_t>(rtsc::ui::kCmdZoomPresetFirst + 2);
+    CHECK(ApplyZoomInput(hundred, zs, g));
+    CHECK_EQ(zs.zoom, 1.0);
+    CHECK(zs.pan_x < 0);
+    CHECK(zs.pan_y < 0);
+
+    // Fit does discard it: the whole image is visible and a later zoom-out must
+    // not resurrect a stale offset.
+    ui::InputEvent fit;
+    fit.kind = ui::InputEvent::Kind::kUiCommand;
+    fit.command = rtsc::ui::kCmdFit;
+    CHECK(ApplyZoomInput(fit, zs, g));
+    CHECK(zs.fit);
+    CHECK_EQ(zs.pan_x, 0);
+    CHECK_EQ(zs.pan_y, 0);
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_view_tests"); }
 

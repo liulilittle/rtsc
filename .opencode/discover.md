@@ -1146,3 +1146,56 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [尝试] 先跑 `b.ps1 rtsc_gui` 再杀进程。
 [错误] `LNK1104: 无法打开文件 rtsc_gui.exe` —— 老进程占着 exe。先 `Stop-Process rtsc_gui` → 删 exe → 再构建。
 [下一步] 所有 GUI 目标构建前统一先杀进程并删 exe（已知陷阱，本轮又踩一次）。
+
+
+
+
+## Batch990 失败与纠正档案
+
+[尝试] 让 1:1 溢出的视图用左键拖动平移。
+[错误] 端到端取证推翻：`/debug` 鼠标事件默认转发远端；1:1 左键是远端点击，本地消费后小窗口里的远端桌面无法点击。改为放大用左键、1:1 溢出用中键，左键永远归远端。
+[下一步] 交付交互语义变更前，先跑一次默认路径取证。
+
+[尝试] 只改 `ApplyZoomInput` 的 `can_pan` 就认为 1:1 可平移。
+[错误] `ComputeViewTransform` 在 `zoom <= 1` 分支把原点强制非负，负 pan 被抹成 0；还有三处「zoom <= 1 就把 pan 清零」。只改一处不生效。
+[下一步] 同一语义的写点必须先 grep 全部承载者（本轮 4 处）。
+
+[尝试] 用整体布尔量 `overflows = width > dst || height > dst` 决定锚点。
+[错误] 变异测试仍全绿：单轴用例被极端 pan 掩盖；揭示出「一轴溢出、一轴适配」时适配轴会被错误锚到左上，破坏 `smartsizing_off_resize_keeps_semantics`。改为按轴独立判断并补 pan=0 的断言。
+[下一步] 多轴行为的判据必须按轴独立，测试必须断言未溢出轴的起点。
+
+[尝试] 在 `src/debug/gui_debug_host.cpp` 的封闭匿名命名空间之后新增辅助函数并调用命名空间内的 `BoolField`。
+[错误] 两次 C3861（`LocalFlag`、`BoolField` 不可见）：`BoolField` 定义在第二个匿名命名空间且位于调用点之后。最终让 `InputIsLocal` 自解析 JSON 布尔字面量。
+[下一步] 匿名命名空间内的辅助函数只在本文件前向声明之后可用；跨命名空间边界调用必须先看定义顺序。
+
+[尝试] `json_body.compare(pos, 4, "true") == 0` 判定布尔真值。
+[错误] `"trueish"` 也被判真（前缀匹配），会把笔误静默切换注入目标。已要求 token 必须在此结束。
+[下一步] 子串匹配必须校验终止字符。
+
+[尝试] 用 `edit` / PowerShell 字符串替换改 CRLF 的 `main.cpp`、`gui_debug_host.h`。
+[错误] 多次 NOT FOUND：缩进被记成 14 个空格而实际是 13；`main.cpp` 是纯 CRLF、`test_gui_debug_host.cpp` 是纯 LF，混用替换串失败。
+[下一步] 替换前先探测该文件行尾与目标行实际缩进。
+
+[尝试] 用 `cd build\ui-main` 后再 `ReadAllBytes('e2e990_home.bmp')`。
+[错误] `workdir` 未生效，相对路径解析到 F:\rtsc，文件未找到。
+[下一步] Bash 工具内一律用绝对路径。
+
+[尝试] 以 `cmake --build` 之外的方式（未删除旧 exe）重建 rtsc_gui。
+[错误] LNK1104 陷阱：必须先 Stop-Process rtsc_gui、删除 build\ui-main\rtsc_gui.exe，再构建。
+[下一步] 保持该三步顺序。
+
+[尝试] 让端到端脚本用 `--viewport 800 600`。
+[错误] viewport_w/h 是**位置参数**（第 12、13 位），不是长选项；脚本静默用了 1280x1024。
+[下一步] 改 CLI 前先读 usage() 与参数解析。
+
+[尝试] 认为 `ViewTransform::pan_x/pan_y` 已有实现。
+[错误] 声明 + 注释 + 零读写（V8），从未落地。现已由 ComputeViewTransform 写入并由 front-end 回读。
+[下一步] 新增字段必须同时找写入点与读取点。
+
+[尝试] 端到端脚本对 `/debug` 直接发 `mousemove` 期望本地平移。
+[错误] 事件进入转发远端的路径（main.cpp 3355），本地视图根本不消费。为此新增 `"local":true` 开关，默认仍转发。
+[下一步] 自动化必须能驱动被验证的代码路径，否则取证无效。
+
+[尝试] 单靠单测证明交互设计可接受。
+[错误] 单测只证明函数行为，左键方案正是被端到端推翻的。
+[下一步] 交互语义变更必须端到端取证后再定案。

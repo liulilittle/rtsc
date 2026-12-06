@@ -173,6 +173,8 @@ std::string ExecuteGuiCommand(const DebugSnapshot& s, const std::string& json_bo
         r += ",\"view_height\":" + std::to_string(s.view_height);
         r += ",\"zoom\":" + Number(s.zoom);
         r += ",\"fit\":" + Bool(s.fit);
+        r += ",\"pan_x\":" + std::to_string(s.pan_x);
+        r += ",\"pan_y\":" + std::to_string(s.pan_y);
         r += ",\"frames_rendered\":" + std::to_string(s.frames_rendered);
         r += ",\"loop_iterations\":" + std::to_string(s.loop_iterations);
         r += ",\"inbound_bytes_total\":" + std::to_string(s.inbound_bytes_total);
@@ -324,6 +326,37 @@ bool CommandRequestsInput(const std::string& json_body) {
     return FieldValue(json_body, "op", op) && op == "input";
 }
 
+bool InputIsLocal(const std::string& json_body) {
+    // The value is a JSON boolean, so it carries no quotes and FieldValue
+    // (which extracts a quoted string) cannot read it. A missing field or
+    // any value other than the literal true keeps the default: forward to
+    // the remote desktop.
+    const std::string key = std::string(1, '"') + "local" + std::string(1, '"');
+    size_t pos = json_body.find(key);
+    if (pos == std::string::npos) return false;
+    pos = json_body.find(':', pos + key.size());
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < json_body.size() && (json_body[pos] == ' ' ||
+                                   json_body[pos] == '\t')) {
+        ++pos;
+    }
+    if (json_body.compare(pos, 4, "true") != 0) return false;
+    // The token must END here: "trueish" is not a JSON boolean, and treating
+    // it as one would make a typo silently switch the injection target.
+    const size_t after = pos + 4;
+    if (after < json_body.size()) {
+        const char c = json_body[after];
+        if (c != ',' && c != '}' && c != ' ' &&
+            c != '\t' && c != '\r' && c != '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
+
+
 bool CommandRequestsResize(const std::string& json_body) {
     std::string op;
     return FieldValue(json_body, "op", op) && op == "resize";
@@ -353,6 +386,7 @@ std::string FormatInputReply(int injected) {
 }
 
 namespace {
+
 
 // Numeric field: finds "name": <integer> in the object, tolerating spaces.
 bool IntField(const std::string& body, const char* name, int& out) {

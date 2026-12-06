@@ -74,6 +74,28 @@ inline int ZoomPresetIndex(double zoom) {
     return rtsc::ui::ZoomPresetIndex(zoom);
 }
 
+// The geometry a pan decision needs: the source surface size and the viewport
+// (window client area) size. Supplied by the front-end, which owns the window;
+// rtsc::client never queries a window.
+struct GeoView {
+    int source_w = 0;
+    int source_h = 0;
+    int view_w = 0;
+    int view_h = 0;
+};
+
+// True when the scaled image does not fit the viewport on at least one axis, so
+// the far side is clipped and there is something to pan to. A fit view always
+// shows the whole image and never pans. Unknown geometry (any non-positive
+// dimension) falls back to the zoom-only rule (`zoom > 1.0`), which is the same
+// predicate for a source presented at its own size.
+//
+// This is the single authority for "can this view be panned". The zoom factor is
+// not a substitute: at 1:1 in a window smaller than the desktop the image still
+// overflows.
+bool ViewCanPan(int src_w, int src_h, int view_w, int view_h, double zoom,
+                bool fit);
+
 // Computes the destination rectangle for a source image (src_w x src_h) inside
 // a dst_w x dst_h viewport.
 //
@@ -154,33 +176,50 @@ struct ZoomState {
     // (contract view.h:86-87 / tools/rtsc_gui/main.cpp:304-306).
     bool fit = false;
     bool ctrl = false;  // Ctrl is held (VK_CONTROL); enables fine wheel zoom.
-    // Pan offset carried into ComputeViewTransform when zoom > 1 (H1/R15).
-    // Always <= 0 after clamping: 0 shows the top-left source corner, the
-    // most negative value shows the bottom-right one. Reset when fit is on or
-    // the view is not enlarged.
+    // Pan offset carried into ComputeViewTransform when the image overflows the
+    // viewport (which is not the same as zoom > 1: at 1:1 in a window smaller
+    // than the desktop the image still overflows). Always <= 0 after clamping:
+    // 0 shows the top-left source corner, the most negative value shows the
+    // bottom-right one. Reset when fit is on.
     int pan_x = 0;
     int pan_y = 0;
-    // Left-button drag state: allowed only while zoom > 1, and only while the
-    // front-end has not asked us to forward the button to the remote desktop.
+    // Left-button drag state: allowed while the image overflows the viewport,
+    // and only while the front-end has not asked us to forward the button to the
+    // remote desktop.
     // `drag_last_x/y` are the last viewport position seen during the drag; a
     // kMouseMove with the button held moves pan by the delta. These fields are
     // public so the front-end can reset a stranded drag after a lost release.
     bool dragging = false;
     int drag_last_x = 0;
     int drag_last_y = 0;
+    // Which button opened the gesture (1 = left, 3 = middle). Only a release of
+    // THIS button closes it; any other release belongs to the remote desktop.
+    // Left pans only while the view is enlarged, where the user explicitly
+    // asked to inspect a part of the image. At 1:1 an overflowing image pans
+    // with the MIDDLE button: a left press there is still a remote click, and
+    // consuming it would make the remote desktop unclickable in a small window.
+    int drag_button = 0;
 };
 
-// Applies one input event to `state`. Returns true when the event was consumed
-// by the view (so the caller must not forward it to the server). Wheel zooms in
-// / out (Ctrl held = finer step) and leaves fit mode; Ctrl+digit and the UI
-// command events select a preset (see kCmdZoomPresetFirst) or fit to window.
-// While zoom > 1 a left-button drag (press, move, release) pans the view: the
-// press starts a drag, each move shifts pan_x/pan_y by the pointer delta, and
-// the release ends it. All three are consumed while dragging so the remote
-// desktop does not also see a click-drag. A kMouseMove without a drag pans
-// nothing and is not consumed.
+// Applies one input event to `state`, knowing the geometry `geo` (the source
+// size and the viewport size) that decides whether the view can be panned.
+// Returns true when the event was consumed by the view (so the caller must not
+// forward it to the server). Wheel zooms in / out (Ctrl held = finer step) and
+// leaves fit mode; Ctrl+digit and the UI command events select a preset (see
+// kCmdZoomPresetFirst) or fit to window.
+// While the image overflows the viewport a left-button drag (press, move,
+// release) pans the view: the press starts a drag, each move shifts
+// pan_x/pan_y by the pointer delta, and the release ends it. All three are
+// consumed while dragging so the remote desktop does not also see a click-drag.
+// A kMouseMove without a drag pans nothing and is not consumed.
 // The window-only commands (fullscreen, connection info, smart card) are not
 // handled here because they need the window/dialog, not the zoom state.
+bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state,
+                    const GeoView& geo);
+
+// Same, with an unknown geometry: pan is allowed exactly when the zoomed image
+// would not fit a viewport of the source's own size (the historical rule), so
+// every existing caller and test keeps its behaviour.
 bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state);
 
 // The zoom factor selected by a UI command, or -1 when the command is not a

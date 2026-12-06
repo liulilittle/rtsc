@@ -3217,6 +3217,11 @@ if (std::strcmp(a, "--no-usb") == 0) {
              snap.view_height = static_cast<int>(windows[0]->surface().height());
              snap.zoom = client.graphics().zoom();
              snap.fit = client.graphics().fit();
+             // The pan offset is the only observable of the 1:1 overflow fix:
+             // without it a debug client cannot tell a moved view from a
+             // swallowed drag.
+             snap.pan_x = client.graphics().pan_x();
+             snap.pan_y = client.graphics().pan_y();
              snap.frames_rendered = renders;
              snap.loop_iterations = frames;
              snap.inbound_bytes_total = client.inbound_bytes_total();
@@ -3348,8 +3353,15 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                         std::vector<rtsc::ui::InputEvent> send_events;
                         send_events.reserve(ui_events.size());
                         int commands_routed = 0;
+                        // A local command drives the CLIENT-side view: a pan
+                        // gesture never reaches the wire, so injecting it as
+                        // remote input cannot exercise the view at all. Every
+                        // other non-command event keeps the default route to
+                        // the remote desktop.
+                        const bool local_input =
+                            rtsc::debug::InputIsLocal(cmd.body);
                         for (const auto& ev : ui_events) {
-                            if (rtsc::debug::IsUiCommandEvent(ev)) {
+                            if (rtsc::debug::IsUiCommandEvent(ev) || local_input) {
                                 for (auto& w : windows) w->PushEventForTest(ev);
                                 ++commands_routed;
                             } else {
@@ -4279,10 +4291,26 @@ reconnecting = false;
                 // single-window branch, so choosing "缩放 200%" from the menu
                 // did nothing at all there (and the unconsumed command fell
                 // through to the send path, where EncodeInput drops it).
+                // The pan decision is geometric: an image larger than the
+                // viewport is clipped even at 1:1, so that is what the view
+                // layer is told, not the zoom factor. /multimon has no view of
+                // its own (each window is 1:1 with one monitor), so it passes
+                // an unknown geometry and keeps the zoom-only rule.
+                rtsc::client::GeoView geo;
+                if (!multi_window) {
+                    geo.source_w =
+                        static_cast<int>(client.graphics().surface().width());
+                    geo.source_h =
+                        static_cast<int>(client.graphics().surface().height());
+                    geo.view_w =
+                        static_cast<int>(windows[0]->surface().width());
+                    geo.view_h =
+                        static_cast<int>(windows[0]->surface().height());
+                }
                 if (ev.kind == rtsc::ui::InputEvent::Kind::kMouseWheel && zs.ctrl) {
-                    consumed = rtsc::client::ApplyZoomInput(ev, zs);
+                    consumed = rtsc::client::ApplyZoomInput(ev, zs, geo);
                 } else if (ev.kind != rtsc::ui::InputEvent::Kind::kMouseWheel) {
-                    consumed = rtsc::client::ApplyZoomInput(ev, zs);
+                    consumed = rtsc::client::ApplyZoomInput(ev, zs, geo);
                 }
                 if (consumed) {
                     client.graphics().set_zoom(zs.zoom);
@@ -4292,6 +4320,18 @@ reconnecting = false;
                     // offset must reach the pipeline or the frame does not
                     // move.
                     client.graphics().set_pan(zs.pan_x, zs.pan_y);
+                    // The transform is the only authority on how far the pan
+                    // may go; write its clamped value back so a drag past an
+                    // edge does not accumulate an invisible offset that would
+                    // jump the view after the next zoom change.
+                    if (!multi_window && geo.view_w > 0 && geo.view_h > 0) {
+                        const rtsc::client::ViewTransform vt =
+                            client.graphics().view_transform(geo.view_w,
+                                                             geo.view_h);
+                        zs.pan_x = vt.pan_x;
+                        zs.pan_y = vt.pan_y;
+                        client.graphics().set_pan(zs.pan_x, zs.pan_y);
+                    }
                     view_dirty = true;
                     const std::string view_status =
                         rtsc::client::ZoomStatusText(zs);

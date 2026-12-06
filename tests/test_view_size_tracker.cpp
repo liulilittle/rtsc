@@ -152,7 +152,7 @@ RTSC_TEST(gui_view_commands_run_in_every_window_mode) {
     const size_t loop = src.find("while (windows[wi]->PollEvent(ev))");
     CHECK(loop != std::string::npos);
     if (loop == std::string::npos) return;
-    const size_t zoom_call = src.find("rtsc::client::ApplyZoomInput(ev, zs)", loop);
+    const size_t zoom_call = src.find("rtsc::client::ApplyZoomInput(ev, zs", loop);
     const size_t multi = src.find("if (multi_window) {", loop);
     CHECK(zoom_call != std::string::npos);
     CHECK(multi != std::string::npos);

@@ -121,33 +121,36 @@ ViewTransform ComputeViewTransform(int src_w, int src_h, int dst_w, int dst_h,
     vt.scale_x = static_cast<double>(vt.width) / static_cast<double>(src_w);
     vt.scale_y = static_cast<double>(vt.height) / static_cast<double>(src_h);
 
-    // Pan: start from the centred origin and shift it, then clamp so the image
-    // still covers the viewport (no bar may open on any side). The clamp range
-    // is [min(0, dst - size), max(0, (dst - size)/2)]: at zoom <= 1 it is the
-    // single centred origin, at zoom > 1 it reaches the corners.
+    // Pan: the origin is the centre of the image, shifted by pan_x/pan_y, then
+    // clamped so no bar opens on any side. The clamp range is
+    // [min(0, dst - size), max(0, (dst - size)/2)]: when the image overflows it
+    // reaches both corners, and when it fits it stays inside the viewport.
     //
-    // At zoom <= 1 the preview behaviour is kept: an image larger than the
-    // viewport is anchored at the top-left (x/y == 0), which is what the
-    // retained smartsizing_off_* contract asserts (natural size, top-left
-    // clip). Pan is only produced by ApplyZoomInput while zoom > 1, so this
-    // branch never fights the pan gesture.
-    vt.x = (dst_w - vt.width) / 2 + pan_x;
-    vt.y = (dst_h - vt.height) / 2 + pan_y;
-    if (zoom > 1.0) {
-        const int min_x = std::min(0, dst_w - vt.width);
-        const int max_x = std::max(0, (dst_w - vt.width) / 2);
-        const int min_y = std::min(0, dst_h - vt.height);
-        const int max_y = std::max(0, (dst_h - vt.height) / 2);
-        vt.x = std::max(min_x, std::min(max_x, vt.x));
-        vt.y = std::max(min_y, std::min(max_y, vt.y));
-    } else {
-        const int max_x = std::max(0, (dst_w - vt.width) / 2);
-        const int max_y = std::max(0, (dst_h - vt.height) / 2);
-        if (vt.x < 0) vt.x = 0;
-        if (vt.y < 0) vt.y = 0;
-        if (vt.x > max_x) vt.x = max_x;
-        if (vt.y > max_y) vt.y = max_y;
-    }
+    // At zoom <= 1 an axis whose image is LARGER than the viewport is anchored
+    // at the top-left corner instead of the centre: that is the retained
+    // smartsizing_off contract (natural size, top-left clip, pan == 0) and a
+    // centred anchor would put the origin at a negative offset before any pan.
+    // Such an axis still overflows, so it must be pannable exactly like a
+    // zoomed view -- at 1:1 in a small window the far side used to be
+    // unreachable. The decision is per axis: an axis whose image fits keeps the
+    // centred anchor, so a wide-but-short source does not jump to the top.
+    const int centre_x = (dst_w - vt.width) / 2;
+    const int centre_y = (dst_h - vt.height) / 2;
+    const int anchor_x = (zoom > 1.0 || vt.width <= dst_w) ? centre_x : 0;
+    const int anchor_y = (zoom > 1.0 || vt.height <= dst_h) ? centre_y : 0;
+    vt.x = anchor_x + pan_x;
+    vt.y = anchor_y + pan_y;
+    const int min_x = std::min(0, dst_w - vt.width);
+    const int max_x = std::max(0, (dst_w - vt.width) / 2);
+    const int min_y = std::min(0, dst_h - vt.height);
+    const int max_y = std::max(0, (dst_h - vt.height) / 2);
+    vt.x = std::max(min_x, std::min(max_x, vt.x));
+    vt.y = std::max(min_y, std::min(max_y, vt.y));
+    // Report the offset that survived the clamp: a caller that keeps a pan
+    // state can write it back here instead of guessing the same bounds twice
+    // (the raw pan may have drifted far past the edge during a long drag).
+    vt.pan_x = vt.x - anchor_x;
+    vt.pan_y = vt.y - anchor_y;
     return vt;
 }
 
@@ -283,32 +286,79 @@ void MapMonitorPointToDesktop(int monitor_left, int monitor_top, int origin_x,
     }
 }
 
+bool ViewCanPan(int src_w, int src_h, int view_w, int view_h, double zoom,
+                bool fit) {
+    if (fit) return false;
+    // Unknown geometry: the caller has not told us the viewport, so the only
+    // rule left is the historical "a view is pannable only while enlarged".
+    if (src_w <= 0 || src_h <= 0 || view_w <= 0 || view_h <= 0) {
+        return zoom > 1.0;
+    }
+    // The scaled image must be larger than the viewport on at least one axis
+    // for any of it to be hidden. Zoom is not the test: at 1:1 a window smaller
+    // than the desktop still clips the far side, and at 0.75 it may still
+    // overflow.
+    const long long scaled_w =
+        static_cast<long long>(std::llround(static_cast<double>(src_w) * zoom));
+    const long long scaled_h =
+        static_cast<long long>(std::llround(static_cast<double>(src_h) * zoom));
+    return scaled_w > view_w || scaled_h > view_h;
+}
+
 bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
+    return ApplyZoomInput(ev, state, GeoView{});
+}
+
+bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state,
+                    const GeoView& geo) {
     using Kind = ui::InputEvent::Kind;
-    // Pan only makes sense when the scaled image is larger than the viewport,
-    // i.e. zoom > 1 in zoom mode. Fit shows the whole image, so it never pans.
-    const bool can_pan = !state.fit && state.zoom > 1.0;
+    // Pan makes sense exactly while part of the image is clipped, which is a
+    // geometry question, not a zoom question. Fit shows the whole image, so it
+    // never pans.
+    const bool can_pan =
+        ViewCanPan(geo.source_w, geo.source_h, geo.view_w, geo.view_h,
+                   state.zoom, state.fit);
     switch (ev.kind) {
         case Kind::kMouseButton: {
-            // Left button == pan gesture while zoomed in. The press starts a
-            // drag, the release ends it; both are consumed so the remote does
-            // not receive a click that was really a pan. Other buttons and
-            // presses while fit/1:1 are left for the remote desktop.
-            if (ev.button != 1) return false;
-            if (!ev.button_down) {
-                if (!state.dragging) return false;
-                // Only the release closes the gesture. Clearing this from the
-                // zoom/fit branches below would make the eventual release look
-                // like a fresh remote click and forward it, even though the
-                // press it ends was consumed: the server then sees a button-up
-                // whose button-down it never got.
-                state.dragging = false;
+            // A pan gesture is started by the left button while the view is
+            // ENLARGED (the user explicitly asked to inspect part of a zoomed
+            // image), and by the MIDDLE button whenever part of the image is
+            // clipped. At 1:1 an overflowing image is pannable, but a left press
+            // there is an ordinary remote click: consuming it would make the
+            // remote desktop unclickable in a window smaller than the desktop.
+            //
+            // The press and the release of the gesture are both consumed so the
+            // remote never sees a click that was really a pan.
+            const int pan_button =
+                (can_pan && state.zoom > 1.0) ? 1 : (can_pan ? 3 : 0);
+            if (pan_button != 0 && ev.button == pan_button) {
+                if (!ev.button_down) {
+                    if (!state.dragging) return false;
+                    // Only the release closes the gesture. Clearing this from
+                    // the zoom/fit branches below would make the eventual
+                    // release look like a fresh remote click and forward it,
+                    // even though the press it ends was consumed: the server
+                    // then sees a button-up whose button-down it never got.
+                    state.dragging = false;
+                    state.drag_button = 0;
+                    return true;
+                }
+                state.dragging = true;
+                state.drag_button = pan_button;
+                state.drag_last_x = static_cast<int>(ev.x);
+                state.drag_last_y = static_cast<int>(ev.y);
                 return true;
             }
-            if (!can_pan) return false;
-            state.dragging = true;
-            state.drag_last_x = static_cast<int>(ev.x);
-            state.drag_last_y = static_cast<int>(ev.y);
+            if (!state.dragging) return false;
+            // Any button released during a gesture this view started ends it,
+            // even if it is not the button that opened it: the remote never saw
+            // the press, so forwarding the release would unbalance its button
+            // state. The same applies to a second press of another button.
+            if (!ev.button_down) {
+                state.dragging = false;
+                state.drag_button = 0;
+                return true;
+            }
             return true;
         }
         case Kind::kMouseMove: {
@@ -372,10 +422,10 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             }
             state.zoom = next;
             state.fit = false;
-            if (state.zoom <= 1.0) {
-                state.pan_x = 0;
-                state.pan_y = 0;
-            }
+            // Do NOT zero the pan at 1:1: the image may still overflow the
+            // viewport there, so that offset is the only way to reach the far
+            // side (the transform clamps it to the covered range). Fit is the
+            // only state that discards it.
             if (state.pan_x > 0) state.pan_x = 0;
             if (state.pan_y > 0) state.pan_y = 0;
             return true;
@@ -411,10 +461,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
                                                  3.0, 4.0, 5.0};
             state.zoom = ClampZoom(kDigitZoom[digit - 1]);
             state.fit = false;
-            if (state.zoom <= 1.0) {
-                state.pan_x = 0;
-                state.pan_y = 0;
-            }
             return true;
         }
         case Kind::kUiCommand: {
@@ -426,10 +472,6 @@ bool ApplyZoomInput(const ui::InputEvent& ev, ZoomState& state) {
             if (preset > 0.0) {
                 state.zoom = ClampZoom(preset);
                 state.fit = false;
-                if (state.zoom <= 1.0) {
-                    state.pan_x = 0;
-                    state.pan_y = 0;
-                }
                 return true;
             }
             if (ev.command == kCmdFit) {

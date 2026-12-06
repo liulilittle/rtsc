@@ -27,6 +27,12 @@ struct DebugSnapshot {
     int view_height = 0;
     double zoom = 1.0;
     bool fit = false;
+    // The effective pan offset (0,0 = the home corner). Reported so an
+    // injected drag can be verified to have moved the view: the pan is the
+    // only observable of a clipped view, and "the drag did nothing" otherwise
+    // looks identical to "the drag was not delivered".
+    int pan_x = 0;
+    int pan_y = 0;
     unsigned frames_rendered = 0;
     unsigned loop_iterations = 0;
     // Cumulative inbound bytes; the honest "is the peer sending at all"
@@ -171,6 +177,13 @@ bool CommandRequestsFrames(const std::string& json_body);
 
 // Returns true if the command body is asking for the input-injection command.
 bool CommandRequestsInput(const std::string& json_body);
+
+// True when the command asks for the events to be handed to the LOCAL window
+// event queue instead of being forwarded to the remote desktop. The default is
+// forwarding (that is what a remote session is for); a local injection is how an
+// operator drives the client-side view, e.g. a pan gesture, which never reaches
+// the wire.
+bool InputIsLocal(const std::string& json_body);
 
 // Decodes the "events" array of an input command. Returns false with `error`
 // set when any element is malformed, when a mouse coordinate falls outside the

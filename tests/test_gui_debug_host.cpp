@@ -1087,4 +1087,17 @@ RTSC_TEST(gui_debug_is_ui_command_event_separates_commands_from_input) {
 // The desktop-bounds check in ParseInputEvents already rejects negative or
 // out-of-desktop coordinates.
 
+// A local injection drives the client-side view (a pan never reaches the wire);
+// the default must stay "forward to the remote desktop", so a missing or false
+// flag is not local.
+RTSC_TEST(gui_debug_input_is_local_only_when_asked) {
+    CHECK(rtsc::debug::InputIsLocal("\"op\":\"input\",\"local\":true"));
+    CHECK(rtsc::debug::InputIsLocal("\"op\":\"input\",\"local\" : true"));
+    CHECK(!rtsc::debug::InputIsLocal("\"op\":\"input\""));
+    CHECK(!rtsc::debug::InputIsLocal("\"op\":\"input\",\"local\":false"));
+    // A value that merely starts like "true" must not match.
+    CHECK(!rtsc::debug::InputIsLocal("\"op\":\"input\",\"local\":trueish"));
+    CHECK(!rtsc::debug::InputIsLocal(""));
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_gui_debug_tests"); }
