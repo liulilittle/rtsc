@@ -1270,3 +1270,32 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [事实] 慢路径没有帧边界：server 不发 FrameMarker、不发 RDPGFX START/END_FRAME。
 [事实] 快路径侧 `FastPathUpdateCode`（include/rtsc/proto/share.h:203）没有帧标记码，说明快路径帧边界未接线。
 [下一步] 若要根治，应在协议层建立边界（服务端发 FrameMarker 或客户端识别快路径帧标记），而不是靠两次静默的经验判据。
+
+
+## Batch994 失败与纠正档案
+
+[尝试] 上一轮（batch993）在 plan 里写下“FastPathUpdateCode 没有帧标记码，
+  说明快路径帧边界未接线”，并把它当成事实留给后续。
+[错误] 该判断是**凭命名推测**的，没有读调用链。实际 FastPathUpdateCode::kSurfaceCommands
+  在 graphics.cpp:574 就进入 ApplySurfaceCommands，surface.cpp:78/982 完整解析
+  kFrameMarker，能力集也在 capabilities.cpp:1021 宣告。回溯“未接线”不成立。
+[下一步] 断言“某功能未实现”之前必须读完整调用链；命名相似（如 FastPathUpdateCode
+  与 SurfaceCommandType）不代表同一套编号。
+
+[尝试] 相信 capabilities.h 里 kCmdFlagFrameMarker = 0x00000004 这个常量。
+[错误] 它是 Surface Command 的 type id，不是 capability cmdFlags 的位。
+  规范 2.2.7.2.10 的 SURFCMDS_FRAMEMARKER 是 0x00000010。客户端因此宣告
+  flags=0x5，真实 Windows 服务器不认，从不发 Frame Marker。
+[下一步] 协议常量必须有独立于代码的数值断言（权威表/抓包），
+  只比较自身符号的测试（现有两条就是）是假测试。
+
+[尝试] 第一次改完后只跑了 ui 单元测试就认为没问题，直接端到端验证。
+[错误] 端到端立刻暴露 dirty 1920x48 —— 我把 starvation 计数从 !picture_whole
+  改成了 !protocol_ready，导致没有 Frame Marker 时计数照常累加，120 轮后
+  强制呈现局部帧。单测没抓到，因为没有测这个条件。
+[下一步] 呈现门控类改动必须有端到端 dirty 尺寸证据；并在单测中锁定
+  “只有真正被拦下的轮次才计数”。
+
+[尝试] 用 edit 工具改 capabilities.h / test_capabilities.cpp（原文件纯 CRLF）。
+[错误] edit 写入后 536/74 行变成 LF-only，破坏仓库行尾一致性。
+[下一步] 编辑 CRLF 文件后必须复检 CRLF/LFonly 计数，并整文件转回。

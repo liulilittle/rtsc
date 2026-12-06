@@ -1092,3 +1092,28 @@ batch977（2026-11-08）远端指针"报了却没画"
 [端到端] 1280x1024 / 1920x1080 / 2560x1440 三个分辨率均 dirty=整帧 calls=1，每刷新一次呈现。
 [C0] ball.ps1 exit=0；ctest -j 8 117/117；rtsc_ui_tests 161 tests/978 checks。
 [未验证] 真实 Windows 主机 + 拖动远端窗口现场；快路径帧标记（FastPathUpdateCode 无帧标记码）。
+
+
+## Batch994 进度
+
+[起因] batch993 的双静默判据是经验判据；本轮核实“真机到底有没有帧边界”。
+[纠正] 上一轮 plan 写的“快路径帧边界未接线”**是错的**：FastPathUpdateCode::kSurfaceCommands
+  → ApplySurfaceCommands → surface.cpp:982 kFrameMarker 通路完整，能力集也在
+  capabilities.cpp:1021 宣告。错的是宣告的**位**。
+[根因] capabilities.h:493-496 把 Surface Command 的 type id（0x1/0x4）当成
+  capability cmdFlags 用了。规范 2.2.7.2.10 的位是 0x02/0x10/0x40。
+  客户端实际宣告 flags=0x5 → 真实 Windows 服务器不认 → 从不发 Frame Marker。
+[权威] [MS-RDPBCGR] 2.2.7.2.10 官方表 + xrdp ms-rdpbcgr.h + FreeRDP settings_types.h
+  + go-rdp cap_surface.go + rdp-proto surfcmd.rs（五处一致）。
+[修复] 常量改 0x02/0x10，新增 0x40（未宣告）；呈现门控改为协议边界优先
+  （frames_completed()>0 && !frame_open() 立即呈现），无边界时才退回双静默。
+[红证] surface_commands_flags_use_the_specification_bits：修复前 flags=0x5（5 断言红）。
+  gui_prefers_the_protocol_frame_boundary_over_quiescence（2 断言红）。
+[变异] 常量改回 0x1 → 3 红；去掉 !frame_open() → 2 红；blockable 恒 true → 1 红。均恢复。
+[回归] 第一次改动后合成服务端出现 dirty 1920x48（饥饿计数无条件累加）。
+  改用 blockable 后恢复 dirty 1920x1080 calls 1，并新增断言锁定。
+[端到端] 1920x1080：连续 8 个 1s 窗口均 dirty 1920x1080 calls 1。
+[C0] ball.ps1 exit=0；ctest -j 8 117/117；capabilities 62/413、ui 162/984、client 61/352。
+[格式] capabilities.h / test_capabilities.cpp 的 edit 曾引入 LF-only，已全部转回 CRLF
+  （558/0 与 1235/0），C0 与 ctest 复跑通过。
+[未验证] 真机抓包确认 Frame Marker 现在真的到达。

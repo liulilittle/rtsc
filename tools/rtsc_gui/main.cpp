@@ -3482,15 +3482,32 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
             idle_drain_streak = 0;
         }
         const bool picture_whole = idle_drain_streak >= 2;
+        // A server that accepted the Surface Commands capability set marks every
+        // picture with Frame Marker, and the pipeline withholds the dirty
+        // rectangle until END lands (graphics.cpp CloseFrame). That boundary is
+        // exact, so it wins: adding the quiescence heuristic on top would delay
+        // every real frame by a refresh for no benefit. `frames_completed()` is
+        // the evidence that the server has used the boundary at least once, and
+        // an OPEN frame is never presentable -- END has not arrived, so the
+        // surface is mid-picture by definition.
+        const bool protocol_framed = client.graphics().frames_completed() > 0;
+        const bool protocol_ready =
+            protocol_framed && !client.graphics().frame_open();
         // A peer that never pauses at all must not freeze the window forever.
         // This cannot fire for a normal server -- a 2 ms read timeout always
         // produces a quiet drain -- so it only bounds a pathological continuous
         // stream. It is counted in missing pictures, not milliseconds: a time
         // bound fires from the inside of a large repaint (515 reads take longer
-        // than any reasonable deadline) and reintroduces the tear.
+        // than any reasonable deadline) and reintroduces the tear. It must only
+        // count iterations that were actually blocked; counting while the
+        // heuristic already allows a present would force the very partial
+        // frames the heuristic exists to suppress.
+        const bool whole_by_heuristic = !protocol_framed && picture_whole;
+        const bool blockable = !(protocol_ready || whole_by_heuristic);
         const bool starved_for_present =
-            !picture_whole && ++present_starve_streak >= kStarvePresentAfter;
-        const bool may_present = picture_whole || starved_for_present;
+            blockable && ++present_starve_streak >= kStarvePresentAfter;
+        const bool may_present =
+            protocol_ready || whole_by_heuristic || starved_for_present;
         if (pumped < 0) {
             // Set Error Info ([MS-RDPBCGR] 2.2.5.1.1): name the server's
             // reason before the generic transport error, so the user can tell

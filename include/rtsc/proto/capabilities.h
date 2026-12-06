@@ -489,9 +489,19 @@ struct WindowListCapabilitySet {
 // cmdFlags(4) + reserved(4) + 4-byte header. The client claims the commands its
 // parser implements (Set Surface Bits and Frame Marker; Stream Surface Bits is
 // decoded but not yet claimed because its payload is not fully rendered).
+//
+// cmdFlags does NOT reuse the Surface Command type ids of [MS-RDPBCGR] 2.2.9.2
+// (0x0001 Set Surface Bits, 0x0004 Frame Marker, 0x0006 Stream Surface Bits).
+// The capability set assigns its own bits -- 0x00000002, 0x00000010 and
+// 0x00000040 respectively -- and advertising the ids instead yields a set a
+// Windows server does not recognize, so it never sends a Frame Marker and the
+// client is left without a picture boundary (presenting half-updated frames is
+// the drag tear). Verified against the specification table, xrdp's
+// ms-rdpbcgr.h, FreeRDP's settings_types.h and rdp-proto.
 struct SurfaceCommandsCapabilitySet {
-    static constexpr uint32_t kCmdFlagSetSurfaceBits = 0x00000001;
-    static constexpr uint32_t kCmdFlagFrameMarker = 0x00000004;
+    static constexpr uint32_t kCmdFlagSetSurfaceBits = 0x00000002;
+    static constexpr uint32_t kCmdFlagFrameMarker = 0x00000010;
+    static constexpr uint32_t kCmdFlagStreamSurfaceBits = 0x00000040;
 
     uint32_t cmd_flags = kCmdFlagSetSurfaceBits | kCmdFlagFrameMarker;
 

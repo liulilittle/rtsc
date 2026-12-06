@@ -2086,15 +2086,50 @@ RTSC_TEST(gui_presents_only_after_the_picture_is_whole) {
     CHECK(gate_call != std::string::npos);
     if (gate_call != std::string::npos) {
         // The verdict must be computed (not declared and ignored).
-        CHECK(s.find("const bool may_present = picture_whole || starved_for_present;") !=
-              std::string::npos);
+        CHECK(s.find("const bool may_present =") != std::string::npos);
         // And the whole-picture verdict must actually come from the streak.
         CHECK(s.find("const bool picture_whole = idle_drain_streak >= 2;") !=
               std::string::npos);
+        // A frame the protocol still holds open is never presentable.
+        CHECK(s.find("!client.graphics().frame_open()") != std::string::npos);
     }
     // The starve escape must be counted in missing pictures, not milliseconds:
     // a time bound fires from inside a large repaint and brings the tear back.
     CHECK(s.find("pump_now - last_presented") == std::string::npos);
+    // And it must only count iterations a present was actually withheld for.
+    // Counting on every iteration reaches the threshold during an ordinary
+    // session and force-presents the partial picture the gate just rejected --
+    // measured as `dirty 1920x48` after this bug was introduced.
+    CHECK(s.find("const bool blockable = !(protocol_ready || whole_by_heuristic);") !=
+          std::string::npos);
+    CHECK(s.find("blockable && ++present_starve_streak >= kStarvePresentAfter") !=
+          std::string::npos);
+}
+
+// A Windows server that accepted the Surface Commands capability set marks each
+// picture with Frame Marker (BEGIN/END), and the pipeline holds the dirty
+// rectangle back until END lands (graphics.cpp CloseFrame). Waiting for two
+// quiet drains on top of an explicit boundary only adds a refresh of latency to
+// every frame, and the whole point of the boundary is that it is exact. So the
+// front-end must consult the pipeline first and fall back to the quiescence
+// heuristic only while the server has never sent a boundary.
+RTSC_TEST(gui_prefers_the_protocol_frame_boundary_over_quiescence) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_prefers_the_protocol_frame_boundary_over_quiescence",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    // The pipeline exposes the completed-frame counter for exactly this.
+    CHECK(s.find("client.graphics().frames_completed()") != std::string::npos);
+    // A frame must never be presented while it is still open: the marker has
+    // not arrived, so the surface is mid-picture by definition.
+    CHECK(s.find("!client.graphics().frame_open()") != std::string::npos);
+    // And the boundary must beat the heuristic (the heuristic stays as the
+    // fallback for servers that send no markers).
+    CHECK(s.find("idle_drain_streak >= 2") != std::string::npos);
 }
 
 // Under /multimon the front-end owns several Window objects sharing one RDP

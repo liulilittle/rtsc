@@ -1077,6 +1077,36 @@ RTSC_TEST(surface_commands_encode_is_12_bytes) {
     CHECK(r.empty());
 }
 
+// [MS-RDPBCGR] 2.2.7.2.10 TS_SURFCMDS_CAPABILITYSET: cmdFlags uses its own bit
+// assignments, NOT the Surface Command type ids of 2.2.9.2. They are easy to
+// confuse because both describe the same three commands:
+//   SETSURFACEBITS 0x00000002 | FRAMEMARKER 0x00000010 | STREAMSURFACEBITS 0x40
+// while the command ids are 0x0001 / 0x0004 / 0x0006. Advertising the ids
+// instead of the flags produces a set a Windows server does not understand, and
+// the server then never sends a Frame Marker -- so the client has no picture
+// boundary and presents half-updated frames (the drag tear). The values below
+// are the specification's, hard-coded on purpose: a test that only checks the
+// named constants against themselves passes with the wrong wire values.
+RTSC_TEST(surface_commands_flags_use_the_specification_bits) {
+    SurfaceCommandsCapabilitySet sc;
+    const CapabilitySet set = sc.encode();
+    ByteReader r(set.data.data(), set.data.size());
+    uint32_t flags = 0;
+    CHECK(r.u32le(flags));
+    CHECK_EQ(flags & 0x00000002u, 0x00000002u);  // SURFCMDS_SETSURFACEBITS
+    CHECK_EQ(flags & 0x00000010u, 0x00000010u);  // SURFCMDS_FRAMEMARKER
+    // The command ids must NOT appear as flags: 0x0001 (SET_SURFACE_BITS id) is
+    // a reserved bit in the capability set, and 0x0004 (FRAME_MARKER id) is not
+    // FRAMEMARKER either.
+    CHECK_EQ(flags & 0x00000001u, 0u);
+    CHECK_EQ(flags & 0x00000004u, 0u);
+    // Stream Surface Bits is implemented (surface.cpp parses 0x0006) but its
+    // payload is not rendered, so it stays unclaimed.
+    CHECK_EQ(flags & 0x00000040u, 0u);
+    // No other bit: a set with stray bits is not the set this client means.
+    CHECK_EQ(static_cast<unsigned long long>(flags), 0x12ull);
+}
+
 // The Sound capability set must be claimed exactly when audio redirection is on:
 // the Windows server streams no rdpsnd PDUs to a client that omits it, and a
 // client that claims it without the channel would advertise an unusable sink.

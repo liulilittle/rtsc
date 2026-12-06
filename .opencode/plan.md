@@ -841,3 +841,61 @@ batch991 的 PumpDrain 方向正确但默认上限 64 读，等于没排空。
 下一步：
 1. 真机确认拖动远端窗口不再撕裂。
 2. 评估快路径是否需要在 `FastPathUpdateCode` 之外单独识别帧标记。
+
+
+## Batch994：Surface Commands 能力位用错编号，真机永远收不到 Frame Marker [x]
+
+### 起因
+batch993 用“连续两次 socket 静默”作为画面完整的判据。那是经验判据，只在
+服务端不发任何帧边界时才是唯一选择。本轮检查“真机到底有没有帧边界”。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`include/rtsc/proto/capabilities.h:493-496`
+  `kCmdFlagSetSurfaceBits = 0x00000001`、`kCmdFlagFrameMarker = 0x00000004`。
+- 原因：**把 Surface Command 的 type id 当成了 capability flag**。
+  [MS-RDPBCGR] 2.2.9.2 的命令 id 是 0x0001/0x0004/0x0006；
+  而 2.2.7.2.10 的 `cmdFlags` 是另一套位：0x02/0x10/0x40。
+- 后果：客户端在 Confirm Active 里宣告 `cmdFlags = 0x00000005`——一个规范里
+  没有的位组合。真实 Windows 服务器因此**从不发 Frame Marker**，
+  客户端只能靠静默判据，也就永远拿不到协议级帧边界。
+- 错误假设（上一轮我写进 plan 的）：“快路径没有帧标记码，所以帧边界未接线”。
+  实际 `FastPathUpdateCode::kSurfaceCommands` → `ApplySurfaceCommands` →
+  `surface.cpp:982 kFrameMarker` 是通的，能力集也在 `capabilities.cpp:1021`
+  宣告——只是宣告了**错误的位**。
+- 防再犯：协议常量的数值必须有权威出处的测试；只比较自身符号的测试是假测试。
+
+### 修复
+1. `kCmdFlagSetSurfaceBits = 0x00000002`、`kCmdFlagFrameMarker = 0x00000010`，
+   新增 `kCmdFlagStreamSurfaceBits = 0x00000040`（仍未宣告：payload 未渲染）。
+2. 呈现门控改为**协议边界优先**：
+   `protocol_framed = frames_completed() > 0`，
+   `protocol_ready = protocol_framed && !frame_open()`；
+   有边界时立即呈现，只有服务器从未发过边界时才退回双静默判据。
+3. 饥饿兜底只对“真正被拦下”的轮次计数（`blockable`）。
+
+### 权威依据
+- [MS-RDPBCGR] 2.2.7.2.10 TS_SURFCMDS_CAPABILITYSET：
+  SURFCMDS_SETSURFACEBITS 0x00000002 / SURFCMDS_FRAMEMARKER 0x00000010 /
+  SURFCMDS_STREAMSURFACEBITS 0x00000040。
+- 同表亦见 xrdp `common/ms-rdpbcgr.h`、FreeRDP `settings_types.h`、
+  go-rdp `cap_surface.go`、rdp-proto `surfcmd.rs`（四处一致）。
+
+### 验证
+- 红证 `surface_commands_flags_use_the_specification_bits`：
+  修复前实际 flags=0x5，规范应为 0x12（5 断言红）；修复后绿。
+- 红证 `gui_prefers_the_protocol_frame_boundary_over_quiescence`（2 断言红→绿）。
+- 变异：`kCmdFlagSetSurfaceBits` 改回 0x1 → 3 断言红；
+  `protocol_ready` 去掉 `!frame_open()` → 2 断言红；
+  `blockable` 恒 true → 1 断言红。均已恢复。
+- 回归发现并修正：本轮第一次改动后合成服务端出现 `dirty 1920x48`
+  （饥饿计数无条件累加导致强制呈现局部帧）。改用 `blockable` 后恢复
+  `dirty 1920x1080 calls 1`。新增断言锁定该条件。
+- 端到端（1920x1080，合成服务端无 Frame Marker）：
+  `[BASH: fps: ... dirty 1920x1080 calls 1]` × 8 连续窗口。
+- C0：`ball.ps1` exit=0；`ctest -j 8` 117/117；
+  capabilities 62/413、ui 162/984、client 61/352 全绿。
+
+### 未验证
+- 真实 Windows 主机上确认 Frame Marker 现在确实被发送（需要真机抓包）。
+  可验证的间接证据：flags 从 0x5 变 0x12，与规范表一致。
+- 若真机发送 Frame Marker，双静默判据不再生效，呈现延迟降低一帧。
