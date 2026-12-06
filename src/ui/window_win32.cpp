@@ -1467,6 +1467,22 @@ class Win32Window final : public Window {
         return static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
     }
 
+    // Width Windows adds to every owner-drawn item before WM_MEASUREITEM is
+    // even delivered, so that a check mark column exists. Measured 17 px at
+    // 96 DPI on this machine (SM_CXMENUCHECK). The item's own margin must be
+    // expressed on TOP of this, not next to it, or the padding is paid twice:
+    // the menu bar ended up with 72 px between two 49 px labels.
+    static int SystemCheckWidth() {
+        const int w = GetSystemMetrics(SM_CXMENUCHECK);
+        return w > 0 ? w : 0;
+    }
+    // Distance from the item's left edge to the label, including the check
+    // column Windows reserves. One metric for both measuring and drawing so the
+    // two cannot drift apart.
+    static int LabelInset(int dpi) {
+        return SystemCheckWidth() + ScaleForDpi(6, dpi);
+    }
+
     static void MeasureOwnedItem(HWND hwnd, MEASUREITEMSTRUCT* mis) {
         if (mis == nullptr || mis->CtlType != ODT_MENU) return;
         const MenuItem* item = reinterpret_cast<const MenuItem*>(mis->itemData);
@@ -1480,7 +1496,14 @@ class Win32Window final : public Window {
             ReleaseDC(hwnd, dc);
         }
         const int dpi = hwnd != nullptr ? WindowDpi(hwnd) : 96;
-        mis->itemWidth = static_cast<UINT>(sz.cx + ScaleForDpi(40, dpi));
+        // Windows adds SystemCheckWidth() to whatever is reported here, so the
+        // reported width is the label plus the trailing margin only; subtracting
+        // the check column keeps the total at "label + one margin".
+        const int trailing = ScaleForDpi(14, dpi);
+        int width = static_cast<int>(sz.cx) + LabelInset(dpi) + trailing -
+                    SystemCheckWidth();
+        if (width < 0) width = static_cast<int>(sz.cx);
+        mis->itemWidth = static_cast<UINT>(width);
         mis->itemHeight = static_cast<UINT>(sz.cy + ScaleForDpi(10, dpi));
     }
 
@@ -1499,10 +1522,11 @@ class Win32Window final : public Window {
         SetTextColor(dis->hDC, disabled ? MenuDisabledText() : MenuText());
         const HGDIOBJ old_font = SelectObject(dis->hDC, MenuFont());
         RECT text_rect = r;
-        text_rect.left += ScaleForDpi(26, dpi);
+        text_rect.left += LabelInset(dpi);
         if (item->checked) {
+            // The tick sits inside the column Windows reserved for it, so it
+            // starts at the item's left edge rather than at an invented inset.
             RECT tick = r;
-            tick.left += ScaleForDpi(6, dpi);
             tick.right = text_rect.left;
             DrawTextW(dis->hDC, kMenuTick, -1, &tick,
                       DT_SINGLELINE | DT_VCENTER | DT_LEFT);

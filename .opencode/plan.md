@@ -1213,3 +1213,57 @@ batch997 补齐了 TS_FRAME_ACKNOWLEDGE_PDU 的构造与调用点，但那是建
 - 深色主题（AppsUseLightTheme=0）与高对比度模式下的表现。
 - 系统菜单里的标准项改写后，SC_* 命令是否仍能正确触发（命令 id 保留，理论上
   不变，未逐项点击验证）。
+
+
+## Batch1001：菜单项把系统的勾选列宽度付了两次 [x]
+
+### 起因
+batch1000 修好系统菜单配色后，1:1 像素测量发现菜单栏版面过宽：
+连接(C) 与 查看(V) 之间有 72px 空隙，而字形仅 49px。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`src/ui/window_win32.cpp` `MeasureOwnedItem()`（原 1470 行）与
+  `DrawOwnedItem()`（原 1487 行）。
+- `MeasureOwnedItem` 报 `itemWidth = sz.cx + ScaleForDpi(40)`。
+- 但 Windows 在 WM_MEASUREITEM 返回之后，还会给 owner-draw 项**自动加上**
+  `GetSystemMetrics(SM_CXMENUCHECK)`（本机实测 17px），为勾选标记预留列。
+- 于是每个菜单项多出 17px，菜单栏项宽 120px 而字形 49px。
+- `DrawOwnedItem` 用**另一个独立常量** `ScaleForDpi(26)` 做左缩进，
+  与测量值没有共享来源，两者会持续漂移。
+- 错误假设：以为 `MEASUREITEMSTRUCT.itemWidth` 就是最终宽度。
+- 防再犯："我设的尺寸与显示不一致"时，先查平台在中间插入了什么
+  （系统度量、隐式 padding、DPI 换算）。
+
+### 修复
+- 新增 `SystemCheckWidth()`（读 SM_CXMENUCHECK，失败回落 0）。
+- 新增 `LabelInset(dpi)` = `SystemCheckWidth() + ScaleForDpi(6, dpi)`，
+  作为"条目左边缘到文字"的唯一度量。
+- 测量：`width = sz.cx + LabelInset(dpi) + ScaleForDpi(14) - SystemCheckWidth()`
+  = 字宽 + 一个左边距 + 一个右边距，不再叠加系统那 17px。
+- 绘制：`text_rect.left += LabelInset(dpi)`；勾选标记画在系统预留列内
+  （`tick.right = text_rect.left`，`tick.left` 不额外缩进）。
+- 度量与绘制共用 `LabelInset`，杜绝两个常量漂移。
+
+### 验证
+- 红证 `gui_owner_draw_does_not_double_count_the_system_check_width`：
+  断言测量与绘制都经由同一度量（LabelInset/SystemCheckWidth），且存在
+  `static int LabelInset(`。首跑 2 处失败。
+- 变异：绘制缩进改回 `ScaleForDpi(26, dpi)` → 2 处红；恢复 → 全绿。
+  （另一变异改测量会触发 C4189 编译失败，同样证明该路径被覆盖。）
+- 目视复验（1:1 窗口截图 + 像素分组）：菜单栏文字分组 29..77 / 129..177 /
+  229..277，项间空隙 52px（修复前 72px），项宽 100px（修复前 120px）。
+- C0：`ball.ps1` exit=0（26/26）；`ctest -j 8` 117/117；ui 166/1007。
+
+### 排误（本轮两次误判，均已纠正）
+1. 用 `action=screen` 的 0.625 缩放截图判读字体，13px 中文字被压到 8px，
+   误以为"文字发虚/颜色偏暗"；1:1 像素测量显示对比度 35:1 以上。
+2. 用 `/debug` 的 `resize` 把窗口改成 1000x500 后截图，看到"上半部 fit、
+   下半部满宽"的两段几何，误判为渲染缺陷；实际是调试注入造成的旧帧残留。
+
+### 未验证
+- 深色主题 / 高对比度模式。
+- 125%/150% DPI 下的菜单几何（LabelInset 已按 DPI 缩放，未目视）。
+
+### 下一阶段
+- 菜单栏与标题栏之间的纯色空白带（y=30..45 无分隔线）。
+- 全屏连接条（顶部按钮条）的几何与配色。

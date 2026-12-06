@@ -1294,3 +1294,42 @@ batch977（2026-11-08）远端指针"报了却没画"
 [格式] 变异脚本 WriteAllText 改行尾，已把 window_win32.cpp 转回纯 CRLF（2316/0）。
 [未验证] 浅色/深色主题切换下的表现（本机 AppsUseLightTheme=1）；高对比度模式。
 [下一步] 继续按用户截图线索检查其他外观缺陷（菜单栏、连接条、对话框）。
+
+
+## Batch1001 进度
+
+[方法] 用户提供菜单截图后继续查外观。1:1 region 截图 + 像素测量，不再用 0.625 缩放图。
+[根因] `MeasureOwnedItem`（window_win32.cpp）把项宽算成 `sz.cx + ScaleForDpi(40)`，
+  但 Windows 在 WM_MEASUREITEM 之后还会给 owner-draw 项**自动加上**
+  `GetSystemMetrics(SM_CXMENUCHECK)`（本机实测 17px，SM_CXMENUCHECK=71）。
+  边距被付了两次：菜单栏 1:1 测量 连接(C) 与 查看(V) 之间 72px 空隙，而字形仅 49px。
+  `DrawOwnedItem` 又用独立的 `ScaleForDpi(26)` 做左缩进，与测量值无关，两者会漂移。
+[权威] MS Learn《Using Menus》"Remember to leave space in the menu item for the
+  check-mark bitmap"、StackOverflow/韩文实测（DrawItem 的 rcItem 比 MeasureItem 报的
+  宽约 14px，因为系统加了 SM_CXMENUCHECK）。
+[修复] 新增 `SystemCheckWidth()`（读 SM_CXMENUCHECK，失败回落 0）与
+  `LabelInset(dpi)` = SystemCheckWidth + ScaleForDpi(6)。
+  测量：`width = sz.cx + LabelInset(dpi) + ScaleForDpi(14) - SystemCheckWidth()`，
+  即"字宽 + 一个左边距 + 一个右边距"，不再叠加系统那 17px。
+  绘制：`text_rect.left += LabelInset(dpi)`，勾选标记画在系统预留的列内
+  （tick.right = text_rect.left，tick.left 不额外缩进）。
+  度量与绘制共用同一个 `LabelInset`，杜绝两个常量漂移。
+[红证] `gui_owner_draw_does_not_double_count_the_system_check_width`：源码级断言
+  MeasureOwnedItem 与 DrawOwnedItem 都经由同一度量（LabelInset/SystemCheckWidth），
+  且存在 `static int LabelInset(`。首跑 2 处失败。
+[变异] 把绘制缩进改回 `ScaleForDpi(26, dpi)` → 2 处红；恢复 → 全绿。
+  另一变异（测量改回 `ScaleForDpi(40)`）触发 C4189（trailing 未使用）编译失败，
+  同样证明该路径被覆盖。
+[目视复验] 1:1 窗口截图：菜单栏文字分组 29..77 / 129..177 / 229..277，
+  项间空隙 52px（修复前 72px），项宽 100px（修复前 120px）。
+[C0] ball.ps1 exit=0（26/26）；ctest -j 8 117/117；ui 166/1007。
+[格式] 变异脚本 WriteAllText 改行尾，已把 window_win32.cpp 转回纯 CRLF（2340/0）。
+[排误] 过程中曾用 `/debug` 的 resize 把窗口改成 1000x500，截图看到"上半部 fit、
+  下半部满宽"的两段几何，误判为渲染缺陷；实际是调试注入造成的旧帧残留。
+  诊断必须用干净启动的会话（已记入 memory）。
+[排误] 整屏截图 image_scale=0.625 把 13px 字压到 8px，看图误以为"文字发虚"；
+  1:1 region 截图与像素测量显示对比度 35:1 以上，文字正常。
+[未验证] 深色主题 / 高对比度；125%/150% DPI 下的菜单几何（LabelInset 已按 DPI 缩放，
+  未目视）。
+[下一步] 继续按截图检查：菜单栏与标题栏之间的空白带（y=30..45 为纯色，无分隔线）、
+  连接条（全屏时顶部的按钮条）。

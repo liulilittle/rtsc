@@ -2595,6 +2595,57 @@ RTSC_TEST(gui_system_menu_has_no_native_drawn_items) {
 #endif
 }
 
+// Windows silently adds GetSystemMetrics(SM_CXMENUCHECK) pixels to an
+// owner-drawn item's measured width so a check mark fits. MeasureOwnedItem
+// already reserves its own text margin, so adding the system check width as
+// extra padding doubles the gap: measured 1:1 on this machine, the menu bar put
+// 72px between 连接(C) and 查看(V) for 49px of glyphs, and every popup row carried
+// an empty check column wider than the characters. The measured width must
+// therefore be the text extent plus one margin, minus the width the system will
+// add on its own -- otherwise the padding is paid twice.
+RTSC_TEST(gui_owner_draw_does_not_double_count_the_system_check_width) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("gui_owner_draw_does_not_double_count_the_system_check_width",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t measure = src.find("static void MeasureOwnedItem(");
+    CHECK(measure != std::string::npos);
+    if (measure == std::string::npos) return;
+    const size_t next = src.find("static void DrawOwnedItem(", measure);
+    CHECK(next != std::string::npos);
+    if (next == std::string::npos) return;
+    const std::string body = src.substr(measure, next - measure);
+    // The system's own check-mark width must be accounted for. Either the code
+    // subtracts it explicitly or it never adds a check column of its own. The
+    // metric may be reached through a helper, so accept SystemCheckWidth too.
+    const bool subtracts =
+        body.find("SM_CXMENUCHECK") != std::string::npos ||
+        body.find("SystemCheckWidth") != std::string::npos ||
+        body.find("LabelInset") != std::string::npos;
+    CHECK(subtracts);
+    // And the text must be positioned at the check column, not at an arbitrary
+    // metric: DrawOwnedItem's left inset has to agree with the same metric so
+    // the two cannot drift apart again.
+    const size_t draw = src.find("static void DrawOwnedItem(");
+    CHECK(draw != std::string::npos);
+    if (draw == std::string::npos) return;
+    const size_t draw_end = src.find("void BuildSystemMenu(", draw);
+    CHECK(draw_end != std::string::npos);
+    if (draw_end == std::string::npos) return;
+    const std::string draw_body = src.substr(draw, draw_end - draw);
+    CHECK(draw_body.find("SM_CXMENUCHECK") != std::string::npos ||
+          draw_body.find("LabelInset") != std::string::npos);
+    // Both paths must derive the inset from the same function: two independent
+    // constants are exactly how the padding came to be paid twice.
+    CHECK(src.find("static int LabelInset(") != std::string::npos);
+    CHECK(body.find("LabelInset(") != std::string::npos);
+    CHECK(draw_body.find("LabelInset(") != std::string::npos);
+}
+
 RTSC_TEST(gui_menu_owner_draw_carries_the_checked_state) {
     std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
     if (!in) {
