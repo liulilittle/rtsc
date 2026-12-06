@@ -2543,6 +2543,58 @@ RTSC_TEST(gui_menu_owner_draw_paints_the_plate_and_light_text) {
 #endif
 }
 
+// The title-bar right-click menu is the SYSTEM menu (GetSystemMenu), not the
+// menu bar, and BuildSystemMenu mixes two drawing mechanisms in it: the standard
+// window commands (还原/移动/大小/最小化/最大化 and 关闭) are appended with plain
+// MF_STRING, while 帮助 and the whole 查看 block are appended owner-drawn. The
+// popup's background is forced to #1E1F24 through MIM_BACKGROUND, so the native
+// items keep COLOR_MENUTEXT -- black on this light-theme machine -- and are
+// invisible, while the owner-drawn items beside them are #F5F5F5. The operator
+// reported exactly that: "菜单颜色严重有问题". Every non-separator item in that
+// popup must therefore be owner-drawn, so one colour policy covers the whole
+// popup.
+RTSC_TEST(gui_system_menu_has_no_native_drawn_items) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(64, 64, "win32", why);
+    if (w == nullptr) {
+        SkipTest("gui_system_menu_has_no_native_drawn_items", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    HMENU sys = hwnd != nullptr ? GetSystemMenu(hwnd, FALSE) : nullptr;
+    if (sys == nullptr) {
+        SkipTest("gui_system_menu_has_no_native_drawn_items",
+                 "no system menu");
+        w->Close();
+        return;
+    }
+    int native_items = 0;
+    int owned_items = 0;
+    const int count = GetMenuItemCount(sys);
+    for (int i = 0; i < count; ++i) {
+        MENUITEMINFOW info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_FTYPE | MIIM_STRING;
+        if (!GetMenuItemInfoW(sys, static_cast<UINT>(i), TRUE, &info)) continue;
+        if ((info.fType & MFT_SEPARATOR) != 0) continue;
+        if ((info.fType & MFT_OWNERDRAW) != 0) {
+            ++owned_items;
+        } else {
+            ++native_items;
+        }
+    }
+    // The popup must actually be populated; an empty menu would pass trivially.
+    CHECK(owned_items > 0);
+    // No native item may remain: on a light-theme desktop its glyphs are black
+    // against the forced dark plate.
+    CHECK_EQ(native_items, 0);
+    w->Close();
+#else
+    SkipTest("gui_system_menu_has_no_native_drawn_items", "requires _WIN32");
+#endif
+}
+
 RTSC_TEST(gui_menu_owner_draw_carries_the_checked_state) {
     std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
     if (!in) {

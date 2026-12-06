@@ -1163,3 +1163,53 @@ batch997 补齐了 TS_FRAME_ACKNOWLEDGE_PDU 的构造与调用点，但那是建
 - 若默认 GDI 路径也变形，方向转为 `view.cpp` 的 fit 几何与 `RenderTo` 的
   dst/source 坐标系（已有测试，需按其失败模式重新审视）。
 - 仍需用户指名具体界面与期望外观。
+
+
+## Batch1000：系统菜单混用原生与自绘，一半条目不可读 [x]
+
+### 起因
+用户提供截图并指出"菜单颜色严重有问题。风格就有问题不对头。"截图显示标题栏右键
+菜单里：还原(R)/移动(M)/大小(S)/最小化(N)/最大化(X)/帮助(H)/关闭(C) 是暗色字压
+深底，而同一弹窗里的 全屏(F)/智能调整大小(A)/重定向智能卡(D) 是亮白字。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`src/ui/window_win32.cpp` `BuildSystemMenu()`（原 1472 行起）与
+  `ApplyMenuTheme()`（1385 行起）。
+- 系统菜单由 `GetSystemMenu(hwnd, FALSE)` 返回，Windows 预先填入
+  还原/移动/大小/最小化/最大化 等**原生** MF_STRING 项。
+- 本客户端又用 `AppendMenuW(sys, MF_STRING, ...)` 追加 帮助(H)、关闭(C)（同样原生），
+  用 `AppendOwnedItem`（MF_OWNERDRAW）追加 查看 块。
+- `ApplyMenuTheme(sys)` 用 `MIM_BACKGROUND` 把弹窗背景强制为 #1E1F24。
+  原生项的前景色仍是 `COLOR_MENUTEXT`（本机浅色主题下为黑），黑压 #1E1F24
+  对比度约 1.3:1；自绘项固定 #F5F5F5 正常。
+- 错误假设：以为菜单栏（GetMenu）全部自绘，就代表所有菜单都统一。
+  两者是不同的 HMENU。
+- 防再犯：给容器强制背景色后，必须同时接管该容器内**所有**条目的前景色；
+  修一个容器后必须枚举同型容器（V7）。
+
+### 修复
+新增 `MakeNativeItemsOwnerDrawn(HMENU)`：按位置遍历全部非分隔、非子菜单项，
+读取 id/文本/状态，用 `ModifyMenuW(MF_BYPOSITION | MF_OWNERDRAW | MF_STRING)`
+就地改写为自绘项，保留 MF_GRAYED / MF_DISABLED / MF_CHECKED。
+在 `BuildSystemMenu()` 末尾、`ApplyMenuTheme(sys)` 之前调用。
+用 MF_BYPOSITION 而非 MF_BYCOMMAND：标准项 id（SC_RESTORE 0xF120 等）是系统保留值，
+与自定义 kMenu* id 混在同一 HMENU，按命令 id 定位易改错。
+
+### 验证
+- 红证 `gui_system_menu_has_no_native_drawn_items`：真实窗口取
+  `GetSystemMenu(hwnd, FALSE)`，统计 MFT_OWNERDRAW 与非自绘非分隔项。
+  首跑 `native_items == 0 (got 7, want 0)` —— 7 个原生项与截图完全对应。
+- 变异：删掉 `MakeNativeItemsOwnerDrawn(sys);` → 1 红；恢复 → 全绿。
+- 目视复验（重启后右键标题栏截图 + 像素测量）：14 个非分隔项的行带内最亮像素
+  187–255（浅色文字），背景统一 #1E1F24。修复前原生项同一测量最亮仅约 42。
+- C0：`ball.ps1` exit=0（26/26）；`ctest -j 8` 117/117；ui 165/998。
+
+### 采样陷阱（本轮亲历）
+首次用固定 y 单点采样读到 34–78，误判"修复后文字仍暗"。字体抗锯齿使固定 y
+常落在字缘或字间空隙。改为"该行带内最亮像素"后读到 187–255 才正确。
+采样口径错会得出与事实相反的结论。
+
+### 未验证
+- 深色主题（AppsUseLightTheme=0）与高对比度模式下的表现。
+- 系统菜单里的标准项改写后，SC_* 命令是否仍能正确触发（命令 id 保留，理论上
+  不变，未逐项点击验证）。

@@ -1262,3 +1262,35 @@ batch977（2026-11-08）远端指针"报了却没画"
   Git 的 autocrlf，工作区保持 CRLF。
 [未验证] 125%/150% DPI 真机目视；D2D 路径默认未启用（`RTSC_RENDER` 未设 → kGdi），
   本次修复只影响显式选择 d2d 的会话。GDI 路径无此缺陷（WM_PAINT + BitBlt 全物理像素）。
+
+
+## Batch1000 进度
+
+[方法] 用户提供截图（标题栏右键系统菜单）后，直接目视定位："还原(R)/移动(M)/大小(S)/
+  最小化(N)/最大化(X)/帮助(H)/关闭(C)" 是暗灰字压在深底上，而同一弹窗里的
+  "全屏(F)/智能调整大小(A)/重定向智能卡(D)" 是亮白字。
+[根因] `BuildSystemMenu()`（window_win32.cpp:1515）在 `GetSystemMenu()` 返回的系统菜单上：
+  - Windows 自带 还原/移动/大小/最小化/最大化（原生 MF_STRING 项，用 COLOR_MENUTEXT）；
+  - 本客户端用 `AppendMenuW(sys, MF_STRING, ...)` 追加 帮助(H) 与 关闭(C)（同样原生）；
+  - 用 `AppendOwnedItem` 追加 查看 块（MF_OWNERDRAW，自绘 #F5F5F5）。
+  `ApplyMenuTheme(sys)` 又用 `MIM_BACKGROUND` 把弹窗背景强制为 #1E1F24。
+  于是原生项的 COLOR_MENUTEXT（本机浅色主题下为黑）压在 #1E1F24 上，对比度约 1.3:1，
+  不可读；自绘项正常。
+[修复] 新增 `MakeNativeItemsOwnerDrawn(HMENU)`：遍历菜单全部非分隔、非子菜单项，
+  读取其 id/文本/状态，用 `ModifyMenuW(MF_BYPOSITION|MF_OWNERDRAW|MF_STRING)` 就地
+  改写为自绘项（保留 MF_GRAYED/MF_DISABLED/MF_CHECKED）。在 `BuildSystemMenu()`
+  末尾、`ApplyMenuTheme` 之前调用。
+  用 MF_BYPOSITION 而非 MF_BYCOMMAND，避免标准项 id（SC_RESTORE 等）与自定义 id 冲突；
+  子菜单（缩放/查看 popup）本身已是自绘，跳过。
+[红证] `gui_system_menu_has_no_native_drawn_items`：真实窗口取
+  `GetSystemMenu(hwnd, FALSE)`，统计 MFT_OWNERDRAW 与非自绘项数量。
+  首跑 `native_items == 0 (got 7, want 0)` —— 正好 7 个原生项，与截图完全对应。
+[变异] 删掉 `MakeNativeItemsOwnerDrawn(sys);` 调用 → 1 红；恢复 → 全绿。
+[目视复验] 重启后右键标题栏截图：所有 14 个非分隔项的最亮像素为 187–255
+  （浅色文字），背景统一 #1E1F24。修复前同一测量下 原生项最亮仅 ~42。
+  注：首次采样按固定 y 取单点，读到 34–78 误判为"仍暗"；改为"行带内最亮像素"后
+  才正确，采样口径错会得出相反结论（已记入 memory）。
+[C0] ball.ps1 exit=0（26/26）；ctest -j 8 117/117；ui 165/998。
+[格式] 变异脚本 WriteAllText 改行尾，已把 window_win32.cpp 转回纯 CRLF（2316/0）。
+[未验证] 浅色/深色主题切换下的表现（本机 AppsUseLightTheme=1）；高对比度模式。
+[下一步] 继续按用户截图线索检查其他外观缺陷（菜单栏、连接条、对话框）。

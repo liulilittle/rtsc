@@ -1398,6 +1398,49 @@ class Win32Window final : public Window {
         return item;
     }
 
+    // Rewrites every native-drawn item of `menu` as an owner-drawn one, keeping
+    // its id, caption and enabled state. ApplyMenuTheme forces the popup
+    // background to #1E1F24 through MIM_BACKGROUND, but a NATIVE item keeps
+    // COLOR_MENUTEXT -- black on this light-theme desktop -- so it is
+    // unreadable, while the owner-drawn items beside it render #F5F5F5. The
+    // system menu is the popup this matters for: Windows builds 还原/移动/大小/
+    // 最小化/最大化 before this client can, so they arrive native and share a
+    // popup with our owner-drawn 查看 block.
+    void MakeNativeItemsOwnerDrawn(HMENU menu) {
+        if (menu == nullptr) return;
+        const int count = GetMenuItemCount(menu);
+        for (int i = 0; i < count; ++i) {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_SUBMENU | MIIM_STATE;
+            if (!GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &info)) {
+                continue;
+            }
+            if ((info.fType & MFT_SEPARATOR) != 0) continue;
+            if ((info.fType & MFT_OWNERDRAW) != 0) continue;  // already ours
+            if (info.hSubMenu != nullptr) continue;  // popups are owner-drawn
+            wchar_t text[192] = {};
+            MENUITEMINFOW get{};
+            get.cbSize = sizeof(get);
+            get.fMask = MIIM_STRING;
+            get.dwTypeData = text;
+            get.cch = static_cast<UINT>(sizeof(text) / sizeof(text[0]) - 1);
+            if (!GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &get)) {
+                continue;
+            }
+            MenuItem* item = NewMenuItem(text);
+            item->id = info.wID;
+            UINT flags = MF_BYPOSITION | MF_OWNERDRAW | MF_STRING;
+            if ((info.fState & MFS_GRAYED) != 0) flags |= MF_GRAYED;
+            if ((info.fState & MFS_DISABLED) != 0) flags |= MF_DISABLED;
+            if ((info.fState & MFS_CHECKED) != 0) flags |= MF_CHECKED;
+            // A failed rewrite leaves the item native: one unreadable caption is
+            // better than a command that disappeared from the menu.
+            ModifyMenuW(menu, static_cast<UINT>(i), flags, info.wID,
+                        reinterpret_cast<LPCWSTR>(item));
+        }
+    }
+
     MenuItem* AppendOwnedItem(HMENU menu, UINT id, const std::wstring& label) {
         MenuItem* item = NewMenuItem(label);
         item->id = id;
@@ -1484,6 +1527,12 @@ class Win32Window final : public Window {
             AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(sys, MF_STRING, SC_CLOSE, L"关闭(C)");
         }
+        // Windows owns the standard commands (还原/移动/大小/最小化/最大化) and
+        // builds them native. They share this popup with the owner-drawn block
+        // below, and ApplyMenuTheme forces the plate dark while a native item
+        // keeps COLOR_MENUTEXT, so without this rewrite half the popup is
+        // invisible on a light-theme desktop.
+        MakeNativeItemsOwnerDrawn(sys);
         sys_menu_ = sys;
         ApplyMenuTheme(sys);
         UpdateMenuState();
