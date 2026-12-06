@@ -780,3 +780,64 @@ SEND_CTRL_ALT_DEL(19)/SEND_PAUSE(22)/DISCONNECT(26)：发送/关闭路径，需�
 下一步：
 1. 撕裂真因仍未定位（需真实主机）。
 2. SEND_CTRL_ALT_DEL / SEND_PAUSE 的远端效果未验证。
+
+
+## Batch993：撕裂真因（一帧被切成多次呈现）[x]
+
+### 起因
+第 993 轮继续追“拖动远端窗口时画面撕裂，像游戏没开垂直同步”。
+batch991 的 PumpDrain 方向正确但默认上限 64 读，等于没排空。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`src/server/server.cpp:1919-1938` 一帧拆成 342 个 ≤16KB 的 MCS band PDU；
+  `include/rtsc/client/client.h:198` 的 `PumpDrain` 默认 `max_reads = 64`。
+- 原因：慢路径无任何帧边界（不发 FrameMarker、不发 RDPGFX START/END_FRAME），
+  客户端每轮只读 64×16KB = 1MB，而一帧 1280×1024 需要 5.24MB（342 PDU），
+  于是**一帧被切成 3~5 次呈现**。
+- 原意图：batch991 想“排空到 socket 空再呈现”。
+- 错误假设：以为“排空”天然成立，没意识到上限会截断；更没意识到**单次
+  quiescence 也不是帧边界**。
+- 防再犯：无帧边界的协议上，“画面完整”必须有显式判据，不能靠“读完就画”。
+
+### 证据链
+- 实测（1280x1024，上限 64）：`dirty` 只有 46~445 行、rendered 3-5/s。
+  `[BASH: fps: ... dirty 1280x46 calls 2 ... dirty 1280x445 calls 3]`
+- 上限改 512（>342）：`dirty 1280x1024 calls 1`、rendered 1/s。
+  `[BASH: fps: 316.5 loop, 2.0 rendered ... dirty 1280x1024 calls 2]`
+- 加临时诊断（1920x1080）暴露更深一层：一帧跨两次突发。
+  `[BASH: pump: reads=515 idle=0 bytes=8022911 dirty=0,0 1920x1080]`
+  `[BASH: pump: reads=20 idle=1 bytes=323967 dirty=0,1038 1920x42]`
+  → 515 读把 0..1038 行画好，socket 停一下，再 20 读补 1038..1080。
+  **一次静默不是帧边界**，按它呈现就是上帧覆盖下帧的横撕裂。
+
+### 修复
+1. `Client::PumpDrain(transport, error, bool* reached_idle, int max_reads)`：
+   显式区分“socket 静默”与“预算用尽”。
+2. 呈现门控：`idle_drain_streak >= 2` 才认为画面完整；单次静默不算。
+3. 预算按表面尺寸算（`w*h*4/16KB + 8`，上限 8192 读），不再用固定常数。
+4. 饥饿兜底按**缺失画面数**（120）而非毫秒：时间阈值会在一次大重绘内部
+   提前触发（515 读耗时远超任何毫秒阈值），把撕裂带回来。
+
+### 验证
+- 红证 `client_pump_drain_reports_whether_it_reached_idle`（tests/test_client.cpp）：
+  修复前 `busy_idle` / `overlong_idle` 应为 false 却为 true（2 断言红），修复后绿。
+- 红证 `gui_presents_only_after_the_picture_is_whole`（tests/test_ui.cpp，源码结构断言）。
+- 变异：`reached_idle = false` → `true` 使 2 断言红；`>= 2` → `>= 1` 使 2 断言红。
+  均已恢复。
+- 端到端三分辨率，每次刷新只呈现一次完整帧：
+  `[BASH: 1280x1024 dirty 1280x1024 calls 1]`
+  `[BASH: 1920x1080 dirty 1920x1080 calls 1]`
+  `[BASH: 2560x1440 dirty 2560x1440 calls 1]`
+- C0：`ball.ps1` exit=0；`ctest -j 8` 117/117；`rtsc_ui_tests` 161 tests / 978 checks。
+
+### 未验证 / 遗留
+- 真实 Windows 主机 + 拖动远端窗口的现场复现（本环境只有合成服务端）。
+  修复的判据是“呈现粒度=整帧”，不是“用户主观看不到撕裂”。
+- 若真实服务端用 fast-path 发 `kFrameMarker`，`surface.cpp:982` 已能利用；
+  但 `FastPathUpdateCode`（include/rtsc/proto/share.h:203）里没有帧标记码，
+  说明快路径侧的帧边界尚未接线。**未验证**，列为后续。
+- 默认渲染仍是 GDI（`RendererFromEnvironment` 无 `RTSC_RENDER` → kGdi）。
+
+下一步：
+1. 真机确认拖动远端窗口不再撕裂。
+2. 评估快路径是否需要在 `FastPathUpdateCode` 之外单独识别帧标记。

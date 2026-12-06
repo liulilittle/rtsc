@@ -2053,13 +2053,13 @@ RTSC_TEST(client_pump_drain_reads_until_the_socket_is_empty) {
 
     // Empty socket: exactly one read, nothing applied.
     CountingTransport empty;
-    CHECK_EQ(c.PumpDrain(empty, error, 64), 0);
+    CHECK_EQ(c.PumpDrain(empty, error, nullptr, 64), 0);
     CHECK(error.empty());
     CHECK_EQ(empty.reads, 1);
 
     // max_reads <= 0 performs no I/O.
     CountingTransport none;
-    CHECK_EQ(c.PumpDrain(none, error, 0), 0);
+    CHECK_EQ(c.PumpDrain(none, error, nullptr, 0), 0);
     CHECK_EQ(none.reads, 0);
 
     // A disconnect is reported as -1 with a reason, not as "nothing queued".
@@ -2071,8 +2071,84 @@ RTSC_TEST(client_pump_drain_reads_until_the_socket_is_empty) {
     };
     DeadTransport dead;
     std::string dead_error;
-    CHECK_EQ(c.PumpDrain(dead, dead_error, 64), -1);
+    CHECK_EQ(c.PumpDrain(dead, dead_error, nullptr, 64), -1);
     CHECK(!dead_error.empty());
+}
+
+// A drain that stops on the read budget -- not on a quiet socket -- has NOT
+// seen the whole picture. The caller must be told, because presenting then
+// shows a half-updated desktop: the same horizontal tear, just with a bigger
+// budget. `reached_idle` is that signal.
+RTSC_TEST(client_pump_drain_reports_whether_it_reached_idle) {
+    // A peer that always has data: every Read returns one byte, so the loop can
+    // only end on the budget.
+    class AlwaysDataTransport final : public rtsc::net::Transport {
+     public:
+        int reads = 0;
+        int Read(uint8_t* buf, size_t size) override {
+            ++reads;
+            if (size == 0) return 0;
+            buf[0] = 0;
+            return 1;
+        }
+        bool Write(const uint8_t*, size_t) override { return true; }
+        void Close() override {}
+    };
+    // A peer that has data for the first N reads and then goes quiet.
+    class BurstThenIdleTransport final : public rtsc::net::Transport {
+     public:
+        explicit BurstThenIdleTransport(int burst) : remaining(burst) {}
+        int remaining = 0;
+        int reads = 0;
+        int Read(uint8_t* buf, size_t size) override {
+            ++reads;
+            if (remaining <= 0) return rtsc::net::kReadTimeout;
+            --remaining;
+            if (size == 0) return 0;
+            buf[0] = 0;
+            return 1;
+        }
+        bool Write(const uint8_t*, size_t) override { return true; }
+        void Close() override {}
+    };
+
+    Client c(MakeDriver(), 8, 8);
+    // Emit the X.224 Connection Request so the driver is in the plaintext
+    // buffering phase. Without it, any inbound byte is treated as post-handshake
+    // data with no security layer and fails, which would make these cases test
+    // the handshake instead of the drain boundary.
+    c.driver().Start();
+    std::string error;
+    AlwaysDataTransport busy;
+    bool busy_idle = true;
+    CHECK_EQ(c.PumpDrain(busy, error, &busy_idle, 4), 4);
+    CHECK_EQ(busy.reads, 4);
+    CHECK(!busy_idle);
+
+    // A quiet socket: idle, and the report must say so.
+    BurstThenIdleTransport quiet(0);
+    bool quiet_idle = false;
+    CHECK_EQ(c.PumpDrain(quiet, error, &quiet_idle), 0);
+    CHECK(quiet_idle);
+
+    // A burst that fits inside the budget: the loop stops on the timeout, so the
+    // picture is whole and the report must say so.
+    BurstThenIdleTransport burst(3);
+    bool burst_idle = false;
+    CHECK_EQ(c.PumpDrain(burst, error, &burst_idle), 3);
+    CHECK(burst_idle);
+
+    // A burst larger than the budget: still data queued, so NOT idle even
+    // though the loop read a full window of it.
+    BurstThenIdleTransport overlong(9);
+    bool overlong_idle = true;
+    CHECK_EQ(c.PumpDrain(overlong, error, &overlong_idle, 4), 4);
+    CHECK(!overlong_idle);
+
+    // The out-parameter is optional: existing callers that only want the count
+    // keep working unchanged.
+    BurstThenIdleTransport optional(3);
+    CHECK_EQ(c.PumpDrain(optional, error), 3);
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_client_tests"); }

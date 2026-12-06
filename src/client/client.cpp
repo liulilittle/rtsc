@@ -510,8 +510,9 @@ bool Client::Pump(net::Transport& transport, std::string& error) {
 }
 
 int Client::PumpDrain(net::Transport& transport, std::string& error,
-                      int max_reads) {
+                      bool* reached_idle, int max_reads) {
     error.clear();
+    if (reached_idle != nullptr) *reached_idle = true;
     if (max_reads <= 0) return 0;
     int with_data = 0;
     for (int i = 0; i < max_reads; ++i) {
@@ -520,10 +521,15 @@ int Client::PumpDrain(net::Transport& transport, std::string& error,
         if (pump_data_calls_ == data_before) {
             // The bounded wait elapsed: the socket is momentarily empty, so
             // everything that had arrived has been applied.
-            break;
+            if (reached_idle != nullptr) *reached_idle = true;
+            return with_data;
         }
         ++with_data;
     }
+    // The budget ran out with the last read still carrying data, so more may be
+    // queued. Reporting "idle" here would let the caller present a picture that
+    // is only partly applied.
+    if (reached_idle != nullptr) *reached_idle = false;
     return with_data;
 }
 

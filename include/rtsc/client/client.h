@@ -195,8 +195,14 @@ class Client {
     // timeout (socket empty) or after `max_reads` reads, so a peer that streams
     // without pause cannot hold the caller. `error` is set only when it returns
     // -1.
+    //
+    // `reached_idle` is the honest signal the render loop needs: true only when
+    // the loop stopped because the socket went quiet, false when the budget ran
+    // out with data still queued. Presenting on a non-idle stop shows a partial
+    // picture, which is exactly the tear this method exists to avoid; the caller
+    // must keep pumping (and must not present) until idle.
     int PumpDrain(net::Transport& transport, std::string& error,
-                  int max_reads = 64);
+                  bool* reached_idle = nullptr, int max_reads = 512);
 
     // Encodes a window input event as a Fast-Path input PDU.
     std::vector<uint8_t> EncodeInput(const ui::InputEvent& ev) const;

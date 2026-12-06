@@ -2056,6 +2056,47 @@ RTSC_TEST(gui_modal_dialogs_are_gated_for_automation) {
     }
 }
 
+// The classic slow path to a Windows server has no frame boundary: one picture
+// is hundreds of 16 KB band PDUs with no marker between them. Presenting on the
+// first socket quiescence shows the new picture on top of the old one (the
+// horizontal tear), because the socket can run dry mid-burst -- measured on
+// 1920x1080, rows 0..1038 then a pause then rows 1038..1080.
+RTSC_TEST(gui_presents_only_after_the_picture_is_whole) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_presents_only_after_the_picture_is_whole",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+
+    // The drain must report whether it stopped because the socket went quiet
+    // (the only picture boundary available), not only how much it read.
+    CHECK(s.find("PumpDrain(*transport, error, &pump_reached_idle") !=
+          std::string::npos);
+    // One quiet drain is not a boundary. The streak must be required to reach
+    // two before the picture counts as whole.
+    CHECK(s.find("idle_drain_streak >= 2") != std::string::npos);
+    // The render gate must consult that verdict; a bare dirty check presents
+    // partial pictures. The gate is the only `may_present` consumer, so its
+    // presence in the condition is the wiring proof.
+    const size_t gate_call =
+        s.find("if (may_present && (view_dirty || client.graphics().dirty()))");
+    CHECK(gate_call != std::string::npos);
+    if (gate_call != std::string::npos) {
+        // The verdict must be computed (not declared and ignored).
+        CHECK(s.find("const bool may_present = picture_whole || starved_for_present;") !=
+              std::string::npos);
+        // And the whole-picture verdict must actually come from the streak.
+        CHECK(s.find("const bool picture_whole = idle_drain_streak >= 2;") !=
+              std::string::npos);
+    }
+    // The starve escape must be counted in missing pictures, not milliseconds:
+    // a time bound fires from inside a large repaint and brings the tear back.
+    CHECK(s.find("pump_now - last_presented") == std::string::npos);
+}
+
 // Under /multimon the front-end owns several Window objects sharing one RDP
 // session. The Win-key route and the fullscreen/smart-card menu ticks are
 // session-wide decisions, so the dispatch bank must broadcast them to every

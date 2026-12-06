@@ -1074,3 +1074,21 @@ batch977（2026-11-08）远端指针"报了却没画"
 [变异] `if (true)` 替掉闸门 → 1 断言红；恢复后绿。
 [C0] ball.ps1 exit=0；ctest 117/117。
 [未验证] SEND_CTRL_ALT_DEL(19)/SEND_PAUSE(22)/DISCONNECT(26) 的远端效果（需真实服务端）；撕裂真因。
+
+
+## Batch993 进度
+
+[方法] systematic-debugging：先取证据再改码。构造可量化复现（合成服务端 + /debug 读 dirty/render 计数）。
+[测量1] 1280x1024，PumpDrain 上限 64：dirty 高只有 46~445 行，rendered 3-5/s → 一帧被切成多次呈现。
+[算术] 一帧 5.24MB ÷ 16KB = 342 PDU（server.cpp:1919-1938 band=3 行）；上限 64 只覆盖 19%。
+[测量2] 上限改 512（>342）：dirty 1280x1024 calls 1，rendered 1/s → 方向正确。
+[否决] 只调大上限对 4K 会重犯（2160 PDU）；且预算常数不随表面尺寸变化。
+[测量3] 1920x1080 加临时诊断：一帧跨两次突发，`reads=515 idle=0 dirty=0,0 1920x1080` 后 `reads=20 idle=1 dirty=0,1038 1920x42`。
+[关键发现] 单次 socket 静默不是帧边界：慢路径无 FrameMarker/RDPGFX START/END_FRAME。
+[修复] (1) PumpDrain 增加 reached_idle 出参；(2) 呈现门控 idle_drain_streak>=2；(3) 预算按表面尺寸算；(4) 饥饿兜底按缺失画面数 120 而非毫秒。
+[否决2] 毫秒阈值（250ms）在 515 读内部提前触发，等于把撕裂带回来；已改为计数。
+[红证] client_pump_drain_reports_whether_it_reached_idle（修复前 2 断言红）；gui_presents_only_after_the_picture_is_whole。
+[变异] reached_idle 恒 true → 2 断言红；>=2 改 >=1 → 2 断言红；均已恢复。
+[端到端] 1280x1024 / 1920x1080 / 2560x1440 三个分辨率均 dirty=整帧 calls=1，每刷新一次呈现。
+[C0] ball.ps1 exit=0；ctest -j 8 117/117；rtsc_ui_tests 161 tests/978 checks。
+[未验证] 真实 Windows 主机 + 拖动远端窗口现场；快路径帧标记（FastPathUpdateCode 无帧标记码）。

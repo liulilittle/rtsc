@@ -3093,6 +3093,13 @@ if (std::strcmp(a, "--no-usb") == 0) {
     const auto started = std::chrono::steady_clock::now();
     auto last_render = started;
     auto last_fps = started;
+    // batch993: when the drain keeps stopping on its budget the surface stays
+    // mid-picture, and refusing to present forever would freeze the window on
+    // a peer that streams without ever going quiet. The escape is counted in
+    // consecutive missing pictures, not elapsed time.
+    int idle_drain_streak = 0;
+    int present_starve_streak = 0;
+    constexpr int kStarvePresentAfter = 120;
     unsigned fps_frames = 0;
     unsigned fps_renders = 0;
     // Render CALLS per reporting window: one per dirty rectangle. render_ms_acc
@@ -3443,14 +3450,48 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
         // Without this the channel negotiates and then streams silence, which
         // is indistinguishable from a muted microphone.
         client.PumpAudioInput();
-        // batch991: drain every PDU that has already arrived before rendering.
-        // A frame reaches the client as several MCS-sized bitmap PDUs (the
-        // server tiles the desktop into <=16 KB bands), and a single 16 KB read
-        // per iteration makes the loop render each band in turn -- the
-        // horizontal tear of a game without vertical sync, worst while a window
-        // inside the session is being dragged. PumpDrain reads until the socket
-        // is momentarily empty (bounded), so one frame is applied whole.
-        if (client.PumpDrain(*transport, error) < 0) {
+        // batch993: the classic slow path carries no frame boundary at all, so
+        // the only local evidence that a picture is whole is that the socket has
+        // gone quiet. One quiet drain is not enough: the server writes a full
+        // repaint as hundreds of 16 KB band PDUs and the socket can run dry in
+        // the middle of that burst. Measured on 1920x1080 -- 515 reads brought
+        // rows 0..1038, the socket paused, then 20 more reads brought 1038..1080.
+        // Presenting after that first pause showed the new picture on top and the
+        // old one at the bottom: the horizontal tear. Two quiescent drains in a
+        // row cannot come from a single mid-picture gap, so the pair is the
+        // boundary the protocol does not give us.
+        //
+        // The budget must cover a full-surface repaint, because that picture can
+        // legitimately arrive without ever pausing: a fixed 64 reads was five
+        // times too small for 1280x1024 and is thirty times too small for 4K.
+        constexpr uint64_t kReadChunkBytes = 16384;
+        const uint64_t frame_bytes =
+            static_cast<uint64_t>(client.graphics().surface().width()) *
+            static_cast<uint64_t>(client.graphics().surface().height()) * 4;
+        int drain_budget =
+            static_cast<int>((frame_bytes + kReadChunkBytes - 1) /
+                             kReadChunkBytes) +
+            8;
+        if (drain_budget > 8192) drain_budget = 8192;  // 128 MiB of reads
+        bool pump_reached_idle = false;
+        const int pumped =
+            client.PumpDrain(*transport, error, &pump_reached_idle, drain_budget);
+        if (pumped == 0 || pump_reached_idle) {
+            ++idle_drain_streak;
+        } else {
+            idle_drain_streak = 0;
+        }
+        const bool picture_whole = idle_drain_streak >= 2;
+        // A peer that never pauses at all must not freeze the window forever.
+        // This cannot fire for a normal server -- a 2 ms read timeout always
+        // produces a quiet drain -- so it only bounds a pathological continuous
+        // stream. It is counted in missing pictures, not milliseconds: a time
+        // bound fires from the inside of a large repaint (515 reads take longer
+        // than any reasonable deadline) and reintroduces the tear.
+        const bool starved_for_present =
+            !picture_whole && ++present_starve_streak >= kStarvePresentAfter;
+        const bool may_present = picture_whole || starved_for_present;
+        if (pumped < 0) {
             // Set Error Info ([MS-RDPBCGR] 2.2.5.1.1): name the server's
             // reason before the generic transport error, so the user can tell
             // an idle timeout / forced logoff from a network failure.
@@ -4518,7 +4559,15 @@ reconnecting = false;
         // ~60 FPS. On an idle session neither is true, so the loop just waits
         // out the read timeout: this is what stops an idle remote desktop from
         // pinning a core.
-        if (view_dirty || client.graphics().dirty()) {
+        //
+        // batch993: never present a picture that is only partly applied. When
+        // the drain stopped on its budget with data still queued, the pixels on
+        // the surface are the top of the next picture over the bottom of the
+        // previous one; presenting that is the tear. Skipping the render keeps
+        // the previous whole picture on screen and the next iteration drains the
+        // remainder, so the worst case is one frame of latency instead of a torn
+        // frame.
+        if (may_present && (view_dirty || client.graphics().dirty())) {
             const auto now = std::chrono::steady_clock::now();
             if (now - last_render >= kMinFrameInterval) {
                 // Only the changed part of the remote surface is re-composited
@@ -4632,6 +4681,7 @@ reconnecting = false;
                 client.graphics().clear_dirty();
                 view_dirty = false;
                 last_render = now;
+                present_starve_streak = 0;
                 ++renders;
                 ++fps_renders;
                 frame_ring.push_back(renders);
