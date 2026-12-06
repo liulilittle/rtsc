@@ -1045,3 +1045,18 @@ batch977（2026-11-08）远端指针"报了却没画"
 - 端到端：800x600 + 1280x1024 + zoom 100%，中键拖动后 `pan=(-480,-424)`，BMP 差异 1439974/1920000。
 
 未验证：真实 RDP 主机撕裂；/multimon（合成服务端只支持单显示器）。
+
+
+## Batch991 进度
+
+[改动] `Client::PumpDrain`：循环 Pump 直到 socket 暂空（`pump_data_calls_` 不增长）或达 max_reads；主循环改用它。
+[证据-推翻] 端到端对照（1280x1024 测试图案，服务端 1s 刷新）：
+- 单次 Pump：rendered/s = 13,5,4,4；loop/s = 997,631,708,624
+- PumpDrain：rendered/s = 11,4,4,4；loop/s = 322,300,380,384
+[结论] rendered/s 基本相同 → 数据不堆在 socket，而是按链路速率到达；PumpDrain 无可测收益，撕裂主假设被推翻。
+[保留理由] 渲染前不遗留已排队数据，严格更正确；已合入但不宣称修复撕裂。
+[验证] 单测 `client_pump_drain_reads_until_the_socket_empty`：空 socket 读 1 次返回 0；max_reads=0 不做 IO；-1 带原因。
+[变异] `pump_data_calls_ == data_before && false` → 2 断言红；恢复后绿。
+[C0] ball.ps1 exit=0 无 error/warning；ctest 117/117。
+[修正] discover.md 缺结尾换行导致 `agent_memory_files_stay_valid_utf8` 红；已补。
+[未验证] 撕裂真正机制。

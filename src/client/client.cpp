@@ -509,6 +509,24 @@ bool Client::Pump(net::Transport& transport, std::string& error) {
     return true;
 }
 
+int Client::PumpDrain(net::Transport& transport, std::string& error,
+                      int max_reads) {
+    error.clear();
+    if (max_reads <= 0) return 0;
+    int with_data = 0;
+    for (int i = 0; i < max_reads; ++i) {
+        const size_t data_before = pump_data_calls_;
+        if (!Pump(transport, error)) return -1;
+        if (pump_data_calls_ == data_before) {
+            // The bounded wait elapsed: the socket is momentarily empty, so
+            // everything that had arrived has been applied.
+            break;
+        }
+        ++with_data;
+    }
+    return with_data;
+}
+
 std::vector<uint8_t> Client::EncodeSlowPathInput(const ui::InputEvent& ev) const {
     // batch453: the return value is a complete TS_INPUT_PDU_DATA, not one bare
     // event. The wheel path needs multiple events (one per rotation chunk), so

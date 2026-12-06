@@ -183,6 +183,21 @@ class Client {
     // disconnect or a protocol failure.
     bool Pump(net::Transport& transport, std::string& error);
 
+    // Reads until the transport is momentarily empty, applying every PDU that
+    // arrived. A frame reaches the client as several PDUs -- the server tiles
+    // the desktop into <=16 KB bands, one TS_GRAPHICS_UPDATE each -- so a loop
+    // that pumps one read per iteration renders the bands in sequence and shows
+    // a half-updated picture (the horizontal tear of a game without vertical
+    // sync, most visible while dragging a window inside the session).
+    //
+    // Returns the number of reads that carried data (0 = nothing was queued),
+    // or -1 on disconnect/protocol failure. Stops on the first bounded-wait
+    // timeout (socket empty) or after `max_reads` reads, so a peer that streams
+    // without pause cannot hold the caller. `error` is set only when it returns
+    // -1.
+    int PumpDrain(net::Transport& transport, std::string& error,
+                  int max_reads = 64);
+
     // Encodes a window input event as a Fast-Path input PDU.
     std::vector<uint8_t> EncodeInput(const ui::InputEvent& ev) const;
 

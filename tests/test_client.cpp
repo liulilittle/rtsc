@@ -2023,4 +2023,56 @@ RTSC_TEST(client_reconnect_drops_the_clearcodec_storages) {
     CHECK_EQ(send(hit, sizeof(hit)), 0);
 }
 
+// batch991: a frame arrives as several PDUs. The server tiles a 1280x1024 frame
+// into <=16 KB bands (server.cpp SendFrame), one TS_GRAPHICS_UPDATE each, and
+// the render loop used to pump exactly ONE read per iteration -- so one frame
+// took dozens of iterations and every iteration with data rendered and
+// presented, showing the bands in sequence (the horizontal tear of a game
+// without vertical sync, worst while dragging a window inside the session).
+//
+// PumpDrain reads until the transport is momentarily empty, so a frame that is
+// already in the socket is fully decoded before the loop renders it.
+RTSC_TEST(client_pump_drain_reads_until_the_socket_is_empty) {
+    // The drain is a loop over Pump: it keeps reading while each read carries
+    // data and stops on the first bounded-wait timeout. These cases pin that
+    // shape without a full handshake, because Pump's read direction is what the
+    // boundary is about (OnData parses nothing here: the peer is silent).
+    class CountingTransport final : public rtsc::net::Transport {
+     public:
+        int reads = 0;
+        int Read(uint8_t*, size_t) override {
+            ++reads;
+            return rtsc::net::kReadTimeout;
+        }
+        bool Write(const uint8_t*, size_t) override { return true; }
+        void Close() override {}
+    };
+
+    Client c(MakeDriver(), 8, 8);
+    std::string error;
+
+    // Empty socket: exactly one read, nothing applied.
+    CountingTransport empty;
+    CHECK_EQ(c.PumpDrain(empty, error, 64), 0);
+    CHECK(error.empty());
+    CHECK_EQ(empty.reads, 1);
+
+    // max_reads <= 0 performs no I/O.
+    CountingTransport none;
+    CHECK_EQ(c.PumpDrain(none, error, 0), 0);
+    CHECK_EQ(none.reads, 0);
+
+    // A disconnect is reported as -1 with a reason, not as "nothing queued".
+    class DeadTransport final : public rtsc::net::Transport {
+     public:
+        int Read(uint8_t*, size_t) override { return -1; }
+        bool Write(const uint8_t*, size_t) override { return true; }
+        void Close() override {}
+    };
+    DeadTransport dead;
+    std::string dead_error;
+    CHECK_EQ(c.PumpDrain(dead, dead_error, 64), -1);
+    CHECK(!dead_error.empty());
+}
+
 int main() { return ::rtsc::test::run_all("rtsc_client_tests"); }

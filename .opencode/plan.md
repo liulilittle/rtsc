@@ -704,3 +704,42 @@ batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
 下一步：
 1. 真实 RDP 主机确认撕裂消失（需可达主机 + 凭据，未验证）。
 2. `/multimon` 端到端（合成服务端只支持单显示器，未验证）。
+
+
+## Batch991：渲染前排空已到达的 PDU（撕裂假设的证伪与部分改进）[x]
+
+### 起因与假设
+用户报告：连接远端桌面后拖动里面的窗口，屏幕像“没开垂直同步”一样撕裂。
+
+取证链：
+- 服务端把一帧拆成多个 ≤16KB 的 MCS 段发送（`server.cpp:1937` 每个 band 一次 `SendRawUserData`）。
+- 客户端 `Pump()` 每次只读 16KB（`client.cpp:460-462`），渲染循环每轮只 `Pump` 一次（`main.cpp:3446`）。
+- 推论（当时）：一帧要几十轮循环，每轮都渲染 → 一帧被拆成几十次呈现 → 撕裂。
+
+### 实现
+新增 `Client::PumpDrain(transport, error, max_reads=64)`：循环 `Pump` 直到 `pump_data_calls_` 不再增长（socket 暂空）或达上限；返回携带数据的读次数，失败返回 -1。主循环改用它。
+
+### 决定性对照实验（推翻主假设）
+同一合成场景（1280x1024 测试图案，服务端 1s 刷新），`fps:` 行对照：
+- 单次 Pump（修复前）：rendered/s = 13, 5, 4, 4；loop/s = 997, 631, 708, 624
+- PumpDrain（修复后）：rendered/s = 11, 4, 4, 4；loop/s = 322, 300, 380, 384
+
+两者 rendered/s 基本相同。原因：循环本身跑到 300+ 次/秒，16KB/轮 ≈ 4.8MB/s，已超过一帧 5.2MB 的到达速率。**数据不是“堆在 socket 里等排空”，而是按链路速率连续到达**，所以排空没有可测收益。
+
+### 结论（必须如实标注）
+- `PumpDrain` 是**严格更正确**的：渲染前不遗留已排队数据，避免“本可一次画完却分两次”。已合入。
+- 但它**未能证明**修复了用户报告的拖动撕裂。真正的撕裂机制仍未定位（候选：GDI `InvalidateRect` + `WM_PAINT` 与渲染循环的异步、D2D/GDI 双路径、远端自身重绘节奏）。**未验证**。
+- 之前 987/988 的帧闸门只覆盖 Fast-Path Frame Marker 与 RDPGFX START/END_FRAME；**合成服务端两者都不发**，走的是经典慢路径位图，无任何帧边界。
+
+### 本轮严重操作偏差（已纠正）
+连续三次用“字符串索引切除”修改测试文件，误删 `test_graphics.cpp` 全文（7992 行）与 `test_client.cpp` 片段。恢复方式：`git cat-file blob HEAD:<path>` 取原始字节写回（未用 checkout/reset/restore）。教训：**禁止以 IndexOf + Remove 修改整文件**；只能用 edit 工具、或唯一锚点的 Replace，且必须先备份、改后核对行数与 `git diff --stat`。
+
+### 验证
+- 单测：`client_pump_drain_reads_until_the_socket_empty`（空 socket 一次读、max_reads=0 不做 IO、-1 报错并带原因）。
+- 变异：`if (pump_data_calls_ == data_before && false)` 使测试红（2 断言）；恢复后绿。
+- C0：`ball.ps1` exit=0 无 error/warning；`ctest -j 8` 117/117。
+- 修正 `discover.md` 结尾缺换行（`agent_memory_files_stay_valid_utf8` 会红）。
+
+下一步：
+1. 撕裂真正机制未定位——需在可达的真实 RDP 主机上用 `--ui-debug-port` 观察 `present`/`dirty` 时序，或复现“远端窗口拖动”的连续更新流。**未验证**。
+2. `/multimon` 端到端（合成服务端仅单显示器）。**未验证**。

@@ -1199,3 +1199,29 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [尝试] 单靠单测证明交互设计可接受。
 [错误] 单测只证明函数行为，左键方案正是被端到端推翻的。
 [下一步] 交互语义变更必须端到端取证后再定案。
+
+
+## Batch991 失败与纠正档案
+
+[尝试] 用“字符串索引 + Remove”删除/替换测试文件里的测试块。
+[错误] 连续三次误删：`test_graphics.cpp` 全文（7992 行）被清空、`test_client.cpp` 片段错位。恢复靠 `git cat-file blob HEAD:<path>` 取原始字节写回。
+[下一步] 禁止 IndexOf+Remove 整文件；只用 edit 工具或唯一锚点 Replace；改前备份、改后核对行数与 `git diff --stat`。
+
+[尝试] 假设“一帧被拆成多段 + 每轮只读 16KB → 撕裂”，据此实现 PumpDrain。
+[错误] 端到端对照推翻：修复前后 rendered/s 都是 4 左右（loop 300+/s，16KB×300≈4.8MB/s，超过帧到达率）。数据不是堆在 socket 等排空。
+[下一步] 撕裂机制必须用真实会话的 present/dirty 时序取证，不能靠吞吐推算。
+
+[尝试] 用 `ScriptedTransport.next = 4` 模拟“4 段数据”。
+[错误] 该假传输返回字节数却不写 buf，`OnData` 解析垃圾数据失败返回 -1，测试变成验证“错误路径”。
+[下一步] 假传输必须写真实可解析 PDU；`MakeDriver()` 处于 kAwaitNegotiation，fast-path 数据会被当 X.224 拒绝。
+
+[尝试] 变异体用 `if (false) break;`。
+[错误] 触发 C4189（data_before 未使用），/WX 使编译失败，测试跑的是旧二进制，结果无效。
+[下一步] 变异必须保留变量使用（`cond && false`），且确认编译成功再看测试结果。
+
+[尝试] 直接追加到 `.opencode/discover.md` 后收工。
+[错误] 末尾丢换行，`agent_memory_files_stay_valid_utf8`（`text.back() == '\n'`）变红。
+[下一步] 写记忆文件后必须校验最后一个字节是 0x0A。
+
+[事实] 987/988 的帧闸门只覆盖 Fast-Path Frame Marker 与 RDPGFX START/END_FRAME；合成服务端两者都不发，默认走经典慢路径位图，无任何帧边界。
+[下一步] 若要在经典路径做真正的帧合并，需要一个可观测的“帧完整”判据（协议无此字段），或改为按时间窗口合并——两者都需真实会话取证。

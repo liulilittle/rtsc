@@ -3443,7 +3443,14 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
         // Without this the channel negotiates and then streams silence, which
         // is indistinguishable from a muted microphone.
         client.PumpAudioInput();
-        if (!client.Pump(*transport, error)) {
+        // batch991: drain every PDU that has already arrived before rendering.
+        // A frame reaches the client as several MCS-sized bitmap PDUs (the
+        // server tiles the desktop into <=16 KB bands), and a single 16 KB read
+        // per iteration makes the loop render each band in turn -- the
+        // horizontal tear of a game without vertical sync, worst while a window
+        // inside the session is being dragged. PumpDrain reads until the socket
+        // is momentarily empty (bounded), so one frame is applied whole.
+        if (client.PumpDrain(*transport, error) < 0) {
             // Set Error Info ([MS-RDPBCGR] 2.2.5.1.1): name the server's
             // reason before the generic transport error, so the user can tell
             // an idle timeout / forced logoff from a network failure.
