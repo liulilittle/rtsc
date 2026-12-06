@@ -1392,3 +1392,27 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [错误] 它把 5 个 CRLF 文件整体改成 LF。`git diff --stat` 仍只显示行数变化，
   看不出行尾被改写。
 [下一步] 每次 WriteAllText 后必须逐文件统计 CRLF/LFonly 并转回。
+
+
+## Batch999 失败档案
+
+[尝试] 认为"各种变形"只能等用户指名具体界面，无静态可查项；前几轮已核对 fit 宽高比、
+  DPI 感知设置、缩放几何，均有测试覆盖。
+[错误] 漏了渲染器内部单位。`SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`
+  只保证窗口拿到物理像素尺寸，它**不改变 Direct2D 的 DIP 坐标系**。
+  `window_win32_d2d.cpp` 用物理像素数当 DIP 用，且 target 未 SetDpi（默认系统 DPI），
+  120 DPI 下画面被放大 1.25 倍并裁掉右下四分之一。
+[下一步] "DPI 已处理"必须分层核查：进程感知（拿到物理像素）与渲染坐标单位（DIP 还是
+  像素）是两件事，不能因为前者正确就认为后者正确。凡 D2D/DWrite/WPF 等 DIP 原语，
+  必须显式把 DIP 钉成像素或显式做 DIP 换算。
+
+[尝试] 只在 `Initialize()` 里想加 SetDpi。
+[错误] device loss 后重建走 `CreateDeviceResources()`，写在 Initialize 会丢失。
+[下一步] 目标属性（DPI、present 选项、像素格式）必须写在实际建立 target 的函数里，
+  这样初始化与恢复共用同一段。
+
+[尝试] 相信 os 端到端 fps 指标（present 0.46ms）能证明画面正确。
+[错误] 性能数字与画面几何无关。变形在 D2D 路径且需非 96 DPI，而行星合成服务端跑在
+  96 DPI、默认渲染器又是 GDI（RTSC_RENDER 未设），端到端根本走不到该分支。
+[下一步] 端到端无回归只证明"没弄坏别的"，不能证明"修好了"。修复必须在源码层红证 +
+  变异，并明确标注"真机 125%/150% 未目视"。

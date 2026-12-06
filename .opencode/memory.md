@@ -2272,3 +2272,21 @@ BMP and the .rdp written to disk.
   挂在了比事件更窄的条件上。
 - **源码文本接线测试是有效的变异靶**：`test_ui.cpp` 里的 `find(...)` 断言不需要重编
   被测代码就能变红，适合锁死"调用点存在"这类无法用行为断言证明的接线。
+
+
+
+## Batch999 原则
+
+- **DIP 与物理像素是两个单位，混用即变形**：`ID2D1HwndRenderTarget` 的
+  `HwndRenderTargetProperties` 尺寸、`DrawBitmap` 的目标矩形、`SetTransform` 全在 DIP；
+  而 `GetClientRect`、`Surface`、协议坐标全在物理像素。D2D 默认取系统 DPI，
+  120 DPI 下每个 DIP 变成 1.25 物理像素，画面被放大且右下被裁。必须
+  `SetDpi(96,96)` 把 DIP 钉成像素，才是 1:1 契约。位图也要同 DPI，否则 D2D 会
+  按 DPI 比例绘制位图，尺寸与像素数不符。
+- **"DPI 已设置"不等于"渲染单位正确"**：`SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`
+  只让窗口拿到真实物理像素尺寸，它不会把 D2D 的 DIP 坐标变成像素。两者必须分别处理。
+- **默认值最危险**：`dpiX/dpiY = 0` 表示"用系统 DPI"，看起来是"自动适配"，
+  实际是把单位交给运行环境决定。凡是有 1:1 像素契约的地方，默认值必须显式覆盖。
+- **设备重建路径必须重复同一设置**：`CreateDeviceResources` 会在 device loss 后重跑，
+  任何只写在 `Initialize` 里的目标属性（DPI、present 选项）都会在重建时丢失。
+  这类"恢复路径遗漏"是 V7 指定的高危区。

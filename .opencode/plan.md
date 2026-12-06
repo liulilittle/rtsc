@@ -1114,3 +1114,52 @@ batch997 补齐了 TS_FRAME_ACKNOWLEDGE_PDU 的构造与调用点，但那是建
 ### 累计（batch993-998）撕裂链路五环
 能力位错误（收不到帧边界）→ 帧边界未利用（呈现半帧）→ 单次静默不是边界 →
 帧不回 ACK（服务器降速）→ **帧动作值全错（帧永不关闭）**。
+
+
+## Batch999：D2D 用物理像素当 DIP，非 96 DPI 下整幅放大并裁切 [x]
+
+### 起因
+用户抱怨"各种变形"。前几轮已核对 fit 宽高比（5 条测试）、DPI 感知
+（`SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`，main.cpp:652）、
+缩放几何（view.cpp ComputeViewTransform）。这些都正确，所以继续往渲染器内部查。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`src/ui/window_win32_d2d.cpp:113-142` `CreateDeviceResources()`。
+  `D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(width_, height_), ...)`
+  与 `DrawFrame` 的 `RectF(0,0,width_,height_)` 都是 **DIP** 单位，
+  而 `width_/height_` 是 Surface 的**物理像素**数。
+- target 从未调用 `SetDpi`，按 MS Learn 默认取 factory 读到的系统 DPI。
+- 120 DPI（125%）下每个 DIP = 1.25 物理像素 → 画面放大 1.25 倍，
+  右/下各被客户区裁掉四分之一。150% 更严重（1.5 倍）。
+- 错误假设：`PER_MONITOR_AWARE_V2` 让窗口拿到真实物理像素尺寸，就以为整条
+  渲染链都在物理像素空间。实际上它只影响窗口/WM_SIZE，**D2D 仍工作在 DIP**。
+- 防再犯："DPI 已处理"必须分层核查：进程感知（拿物理像素）与渲染坐标单位
+  （DIP vs 像素）是两件事。
+
+### 修复
+`CreateDeviceResources()` 建立 target 后立即
+`target_->SetDpi(96.0f, 96.0f)`，使 1 DIP == 1 像素，与 Surface/客户区/协议
+坐标的物理像素契约一致。位图侧 `BitmapProperties` 本已 `dpiX/dpiY = 96.0f`。
+`Resize()` 走 `target_->Resize`（不改 DPI）；device loss 重建走同一个
+`CreateDeviceResources`，恢复路径因此也带上这一句（V7 高危区已核）。
+
+### 验证
+- 红证 `win32_d2d_target_dpi_is_pinned_to_96`：源码级断言
+  （全文件有 `SetDpi(96.0f, 96.0f)`、`CreateDeviceResources` 函数体内有、
+  位图 dpi 为 96 而非 0）。首跑 2 处失败。
+- 变异：删掉 `SetDpi` 调用 → 2 处红；恢复 → 全绿。
+- C0：`ball.ps1` exit=0（30/30）；`ctest -j 8` 117/117；ui 164/996。
+- 端到端 1920x1080：frames=8、present 0.46→0.23 ms、
+  `non_black_pixels=2073572/2073600`、`distinct_colours=65537`
+  （梯度图案完整，无裁剪/放大），无回归。
+
+### 未验证
+- 125%/150% DPI 真机目视。合成服务端跑在 96 DPI，且默认渲染器是 GDI
+  （`RTSC_RENDER` 未设 → kGdi），端到端走不到 D2D 分支。
+- GDI 路径无此缺陷（WM_PAINT + BitBlt 全物理像素），但 GDI 也是默认路径，
+  所以若用户看到变形且未设 `RTSC_RENDER=d2d`，病因在别处。
+
+### 下一阶段
+- 若默认 GDI 路径也变形，方向转为 `view.cpp` 的 fit 几何与 `RenderTo` 的
+  dst/source 坐标系（已有测试，需按其失败模式重新审视）。
+- 仍需用户指名具体界面与期望外观。

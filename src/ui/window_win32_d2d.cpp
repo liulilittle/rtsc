@@ -140,6 +140,16 @@ bool D2dPresenter::CreateDeviceResources() {
         return false;
     }
     target_ = target;
+    // One surface pixel MUST be one screen pixel. An HwndRenderTarget works in
+    // DIPs and takes its DPI from the system setting, while `width_`/`height_`
+    // are the surface's PHYSICAL pixel counts (the view layer scales the remote
+    // desktop itself, in pixels, and the window's client area is in pixels too).
+    // At 120 DPI (125%) Direct2D would draw every DIP as 1.25 physical pixels:
+    // the picture would be blown up by a quarter and its right and bottom
+    // quarter cut off by the client area -- the operator's "various
+    // deformations". Pinning the target to 96 DPI makes a DIP equal a pixel, so
+    // DrawFrame's RectF(0, 0, width_, height_) really is the whole client area.
+    target_->SetDpi(96.0f, 96.0f);
 
     ID2D1Bitmap* bitmap = nullptr;
     if (FAILED(target_->CreateBitmap(D2D1::SizeU(width_, height_), nullptr, 0,

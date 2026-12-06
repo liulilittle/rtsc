@@ -4815,6 +4815,46 @@ RTSC_TEST(win32_d2d_paint_presents_once_per_message) {
 #endif
 }
 
+// The Direct2D presenter must map one surface pixel to one screen pixel on every
+// monitor DPI. ID2D1HwndRenderTarget works in DIPs, and its DPI defaults to the
+// system DPI, so a window raised to 120 DPI (125%) makes Direct2D draw every DIP
+// as 1.25 physical pixels. The presenter sizes the target from `width_`, which
+// is the surface's PHYSICAL pixel count, and draws the bitmap into
+// RectF(0,0,width_,height_) -- also DIPs. At 125% the picture would be blown up
+// by a quarter and its right/bottom quarter clipped by the client area, which is
+// exactly the operator's "various deformations" report. The surface is never
+// scaled (view.cpp owns that, and it is a physical-pixel contract), so the
+// presenter must pin the target to 96 DPI so one DIP is one pixel.
+RTSC_TEST(win32_d2d_target_dpi_is_pinned_to_96) {
+#if defined(_WIN32)
+    const std::string d2d = ReadSourceFile("src/ui/window_win32_d2d.cpp");
+    CHECK(!d2d.empty());
+    if (d2d.empty()) return;
+    // The render-target DPI must be pinned explicitly. Relying on the default
+    // (system DPI) is the defect: it silently rescales the whole surface.
+    CHECK(d2d.find("SetDpi(96.0f, 96.0f)") != std::string::npos);
+    // Every device-resource build must pin it: a rebuilt target (device loss)
+    // that skipped the pin would deform the picture from that frame on.
+    const size_t create = d2d.find("bool D2dPresenter::CreateDeviceResources()");
+    CHECK(create != std::string::npos);
+    if (create != std::string::npos) {
+        const size_t next = d2d.find("bool D2dPresenter::", create + 40);
+        const std::string body = next == std::string::npos
+                                     ? d2d.substr(create)
+                                     : d2d.substr(create, next - create);
+        CHECK(body.find("SetDpi(96.0f, 96.0f)") != std::string::npos);
+    }
+    // And the bitmap itself must be described as 96 DPI: BitmapProperties sets
+    // dpiX/dpiY, and a bitmap whose DPI disagrees with the target is drawn at a
+    // different size than its pixel dimensions (D2D scales bitmaps by DPI).
+    CHECK(d2d.find("props.dpiX = 96.0f") != std::string::npos);
+    CHECK(d2d.find("props.dpiY = 96.0f") != std::string::npos);
+    CHECK(d2d.find("props.dpiX = 0.0f") == std::string::npos);
+#else
+    SkipTest("win32_d2d_target_dpi_is_pinned_to_96", "requires _WIN32");
+#endif
+}
+
 // Batch945: the fullscreen connection bar draws its four buttons as
 // FillRect with the field tone #2A2A2A on the bar's #1E1F24 background, which
 // is 1.15:1 contrast -- far below the 3.0:1 WCAG control boundary minimum, so

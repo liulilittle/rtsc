@@ -1228,3 +1228,37 @@ batch977（2026-11-08）远端指针"报了却没画"
 [未验证] 真机上服务器是否因此提高帧率窗口；容量 8 与 maxUnacknowledged=2 的最优
   取值；TS_FRAME_ACKNOWLEDGE_PDU 在加密会话中的实际发送（合成服务端不发标记，
   此路径零命中）。
+
+
+## Batch999 进度
+
+[方法] 从用户三项抱怨（性能/功能/丑变形）逐项找可静态证伪的缺陷。先核查 UI 命令 id
+  全覆盖（无缺失），再核查性能路径（SSSE3 已启用，present 0.46ms 合理），
+  最后核查"各种变形"。
+[根因] `src/ui/window_win32_d2d.cpp`：`ID2D1HwndRenderTarget` 的坐标系是 DIP，
+  尺寸由 `D2D1::SizeU(width_, height_)` 给出，而 `width_/height_` 是 Surface 的
+  物理像素数。target 未调用 `SetDpi`，按 MS Learn 默认取系统 DPI —— 120 DPI（125%）
+  下每个 DIP 画成 1.25 物理像素。`DrawFrame` 的 `RectF(0,0,width_,height_)` 同为
+  DIP，于是整幅画面放大 1.25 倍并被客户区裁掉右/下四分之一。这就是"各种变形"。
+  （主窗口本身设了 PER_MONITOR_AWARE_V2，所以客户区尺寸是真物理像素，D2D 的 DIP
+  换算就把两者错配了。）
+[权威] MS Learn D2D1_RENDER_TARGET_PROPERTIES/SetDpi：dpiX/dpiY 为 0 即"用系统 DPI"；
+  HwndRenderTarget 默认取 factory 读到的系统 DPI。DIP = physical * 96 / DPI。
+[修复] `CreateDeviceResources()` 建立 target 后立即 `target_->SetDpi(96.0f, 96.0f)`，
+  使 1 DIP == 1 像素，与 Surface/客户区/协议坐标的物理像素契约一致。
+  位图侧 `BitmapProperties` 本就设 `dpiX/dpiY = 96.0f`，无需改。
+  `Resize()` 走 `target_->Resize`，不改 DPI；device loss 重建走同一个
+  `CreateDeviceResources`，所以恢复路径也带上了这一句。
+[红证] `win32_d2d_target_dpi_is_pinned_to_96`（源码级：全文件必须出现
+  `SetDpi(96.0f, 96.0f)`，且 `CreateDeviceResources` 函数体内必须有；位图 dpi 必须
+  是 96 而非 0）。首跑 2 处失败，确认缺陷存在。
+[变异] 删掉 `SetDpi` 调用 → 2 处红；恢复 → 全绿。
+[C0] ball.ps1 exit=0（30/30）；ctest -j 8 117/117；ui 164/996。
+[端到端] 1920x1080 合成服务端：frames=8、present 0.46→0.23 ms、
+  `non_black_pixels=2073572 / total 2073600`、`distinct_colours=65537`
+  （梯度图案完整呈现，无裁剪、无放大）。无回归。
+[格式] 变异脚本又用 WriteAllText 改行尾，已把 window_win32_d2d.cpp(385/0) 与
+  test_ui.cpp(5640/0) 转回纯 CRLF；HEAD 基线均为纯 LF（375/5596），差异如预期来自
+  Git 的 autocrlf，工作区保持 CRLF。
+[未验证] 125%/150% DPI 真机目视；D2D 路径默认未启用（`RTSC_RENDER` 未设 → kGdi），
+  本次修复只影响显式选择 d2d 的会话。GDI 路径无此缺陷（WM_PAINT + BitBlt 全物理像素）。
