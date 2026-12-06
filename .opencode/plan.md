@@ -899,3 +899,50 @@ batch993 用“连续两次 socket 静默”作为画面完整的判据。那是
 - 真实 Windows 主机上确认 Frame Marker 现在确实被发送（需要真机抓包）。
   可验证的间接证据：flags 从 0x5 变 0x12，与规范表一致。
 - 若真机发送 Frame Marker，双静默判据不再生效，呈现延迟降低一帧。
+
+
+## Batch995：FASTPATH_OUTPUT_SUPPORTED 常量用成了 NO_BITMAP_COMPRESSION_HDR [x]
+
+### 起因
+batch994 修好 Surface Commands 能力位后，按“同类缺陷扫查”（V7 同型排查）
+检查 `capabilities.h` 里所有 `static constexpr` 协议常量。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`include/rtsc/proto/capabilities.h:230`
+  `kFastpathOutputSupported = 0x0400`。
+- 规范 [MS-RDPBCGR] 2.2.7.1.1 extraFlags：
+  FASTPATH_OUTPUT_SUPPORTED = **0x0001**、NO_BITMAP_COMPRESSION_HDR = **0x0400**、
+  LONG_CREDENTIALS_SUPPORTED = 0x0004、ENC_SALTED_CHECKSUM = 0x0010。
+- 原因：把相邻的 NO_BITMAP_COMPRESSION_HDR 的值当成了 FASTPATH_OUTPUT_SUPPORTED。
+- 影响面（逐个调用点追溯，V7）：
+  1. `src/server/server.cpp:470` —— 合成服务端的 Demand Active 宣告了错误位，
+     于是服务端自称不支持 fast-path 输出。**只影响合成服务端**。
+  2. `src/proto/capabilities.cpp:903` —— 真实客户端路径写的是字面量 0x0001，
+     **本身正确**，所以真机不受此常量影响。此前 batch994 的结论仍然成立。
+  3. `tests/test_capabilities.cpp:241` —— 把 0x0400 写死成期望值，把缺陷固化。
+  4. `tests/test_capabilities.cpp:891` —— 断言“默认客户端能力不宣告 fast-path”，
+     与实现（一直发送 0x0001）自相矛盾，且与 [MS-RDPBCGR] 2.2.7.2.10 的
+     “宣告 Surface Commands 就必须同时宣告 FASTPATH_OUTPUT_SUPPORTED”冲突。
+- 防再犯：协议常量的字面值必须有独立断言；一条测试把错误值写成期望时，
+  它就从“测试”变成了“缺陷的纪念碑”。
+
+### 修复
+1. `kFastpathOutputSupported = 0x0001`，新增 `kNoBitmapCompressionHdr = 0x0400`。
+2. `general_set_is_24_bytes` 的期望从 0x0400 改为 0x0001。
+3. `default_client_capabilities_omit_server_only_sets` 改为断言该位**必须置位**，
+   并说明规范依据（Surface Commands 强制配套）。
+4. 新增 `general_extra_flags_use_the_specification_bits`：断言三个常量的字面值，
+   并显式断言 fastpath 不等于 0x0400。
+
+### 验证
+- 红证：修复前 3 断言红（`general_set_is_24_bytes` 期望 0x0001 得到 0x400；
+  `general_extra_flags_use_the_specification_bits` 2 红；
+  `default_client_capabilities_omit_server_only_sets` 1 红 = 共 4 断言）。
+- 变异：常量改回 0x0400 → 3 个测试 4 断言红；恢复后全绿。
+- C0：`ball.ps1` exit=0；`ctest -j 8` 117/117；capabilities 63/417。
+- 行尾：两个文件改动前后均 564/0、1268/0（纯 CRLF），无 LF-only 泄漏。
+
+### 未验证
+- 合成服务端宣告修正后，客户端是否因此改走 fast-path 输出路径（服务端目前
+  的 `SendFrame` 仍走慢路径 bitmap，见 server.cpp:1919-1938）。**未验证**，
+  这是服务端输出侧的另一件事，不影响真机。

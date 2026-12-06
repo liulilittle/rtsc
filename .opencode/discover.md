@@ -1299,3 +1299,32 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [尝试] 用 edit 工具改 capabilities.h / test_capabilities.cpp（原文件纯 CRLF）。
 [错误] edit 写入后 536/74 行变成 LF-only，破坏仓库行尾一致性。
 [下一步] 编辑 CRLF 文件后必须复检 CRLF/LFonly 计数，并整文件转回。
+
+
+## Batch995 失败与纠正档案
+
+[尝试] batch994 只在 Surface Commands 一处找“能力位用错”的缺陷，以为已经穷尽。
+[错误] 同一文件 20 行之外的 `kFastpathOutputSupported = 0x0400` 是同类错误，
+  而且更基础：它决定服务端会不会走 fast-path 输出，进而决定有没有 Frame Marker。
+[下一步] V7 同型排查必须扫完整文件/完整接口，不是只修刚发现的那一处。
+
+[尝试] 相信 tests/test_capabilities.cpp:891 的断言“默认客户端能力不宣告 fast-path”，
+  并据此认为实现是对的。
+[错误] 该断言与实现矛盾（BuildDefaultClientCapabilities 一直发送 0x0001），
+  也与 [MS-RDPBCGR] 2.2.7.2.10 冲突（宣告 Surface Commands 就必须宣告
+  FASTPATH_OUTPUT_SUPPORTED）。它是把错误期望固化成测试。
+[下一步] 测试与实现对不上时，必须先判定哪一边符合规范，不能默认测试正确。
+
+[尝试] 在 /WX 下直接 CHECK_EQ(常量, 字面值)。
+[错误] 编译器把常量条件折叠后触发 C4127「条件表达式是常量」→ 编译失败。
+[下一步] 常量断言必须经 volatile 局部变量承载，否则断言根本跑不到。
+
+[尝试] 修完常量只跑 rtsc_capabilities_tests。
+[错误] 还有 tests/test_capabilities.cpp:241 把 0x0400 写死成期望，必须先改正它，
+  否则修完后测试反而变红。
+[下一步] 改协议常量前必须 grep 全部测试对该常量的字面断言，一并评估。
+
+[事实] `kFastpathOutputSupported` 的错误值只影响合成服务端（server.cpp:470）；
+  真实客户端路径 capabilities.cpp:903 用的是字面量 0x0001，本来就对。
+[下一步] 修正常量后仍需验证服务端是否会因此切换输出路径——当前服务端 SendFrame
+  仍走慢路径 bitmap（server.cpp:1919-1938），这是一件独立的事。

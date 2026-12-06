@@ -238,7 +238,36 @@ RTSC_TEST(general_set_is_24_bytes) {
     CHECK_EQ(back.os_major_type, static_cast<uint16_t>(1));
     CHECK_EQ(back.os_minor_type, static_cast<uint16_t>(3));
     CHECK_EQ(back.protocol_version, static_cast<uint16_t>(0x0200));
-    CHECK_EQ(back.extra_flags, static_cast<uint16_t>(0x0400));
+    CHECK_EQ(back.extra_flags, static_cast<uint16_t>(0x0001));
+}
+
+// [MS-RDPBCGR] 2.2.7.1.1 TS_GENERAL_CAPABILITYSET extraFlags, from the
+// specification table (also xrdp ms-rdpbcgr.h, rdesktop constants.h, ncrack):
+//   FASTPATH_OUTPUT_SUPPORTED  0x0001
+//   LONG_CREDENTIALS_SUPPORTED 0x0004
+//   AUTORECONNECT_SUPPORTED    0x0008
+//   ENC_SALTED_CHECKSUM        0x0010
+//   NO_BITMAP_COMPRESSION_HDR  0x0400
+// FASTPATH_OUTPUT_SUPPORTED is the flag that makes a server send fast-path
+// output at all, and [MS-RDPBCGR] 2.2.7.2.10 makes it mandatory alongside the
+// Surface Commands capability: without it a server never emits the Frame Marker
+// that gives the client its picture boundary. Its literal is asserted here
+// because a test that only compares the constant with itself passes whichever
+// value the constant holds -- 0x0400 is NO_BITMAP_COMPRESSION_HDR, not
+// FASTPATH_OUTPUT_SUPPORTED.
+RTSC_TEST(general_extra_flags_use_the_specification_bits) {
+    // Read through a volatile so the compiler cannot fold these into constant
+    // conditions (C4127 is an error under /WX) and the assertion really runs.
+    volatile uint32_t fastpath =
+        GeneralCapabilitySet::kFastpathOutputSupported;
+    volatile uint32_t long_creds =
+        GeneralCapabilitySet::kLongCredentialsSupported;
+    volatile uint32_t salted = GeneralCapabilitySet::kEncSaltedChecksum;
+    CHECK_EQ(static_cast<unsigned long long>(fastpath), 0x1ull);
+    CHECK_EQ(static_cast<unsigned long long>(long_creds), 0x4ull);
+    CHECK_EQ(static_cast<unsigned long long>(salted), 0x10ull);
+    // The value this constant used to hold belongs to a different flag.
+    CHECK(static_cast<unsigned long long>(fastpath) != 0x400ull);
 }
 
 RTSC_TEST(general_set_field_offsets) {
@@ -846,7 +875,11 @@ RTSC_TEST(default_client_capabilities_omit_server_only_sets) {
         // BmpCacheHostSupport is server-to-client only.
         CHECK(set.type != CapabilityType::kBitmapCacheHostSupport);
     }
-    // Fast-path output must not be advertised until the transport supports it.
+    // [MS-RDPBCGR] 2.2.7.2.10 makes FASTPATH_OUTPUT_SUPPORTED mandatory when the
+    // client advertises Surface Commands, and this client claims them (it parses
+    // the SURFCMDS fast-path update and needs the Frame Marker boundary). A
+    // server that does not see the flag falls back to slow-path output, where
+    // there is no boundary at all.
     ByteWriter w;
     uint16_t count = 0;
     uint16_t combined = 0;
@@ -859,7 +892,7 @@ RTSC_TEST(default_client_capabilities_omit_server_only_sets) {
     if (gen != nullptr) {
         GeneralCapabilitySet g;
         CHECK(GeneralCapabilitySet::parse(*gen, g) == Status::Ok);
-        CHECK((g.extra_flags & GeneralCapabilitySet::kFastpathOutputSupported) == 0);
+        CHECK((g.extra_flags & GeneralCapabilitySet::kFastpathOutputSupported) != 0);
     }
 }
 

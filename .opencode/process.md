@@ -1117,3 +1117,27 @@ batch977（2026-11-08）远端指针"报了却没画"
 [格式] capabilities.h / test_capabilities.cpp 的 edit 曾引入 LF-only，已全部转回 CRLF
   （558/0 与 1235/0），C0 与 ctest 复跑通过。
 [未验证] 真机抓包确认 Frame Marker 现在真的到达。
+
+
+## Batch995 进度
+
+[触发] V7 同型排查：batch994 修了 Surface Commands 位后，扫查 capabilities.h 全部协议常量。
+[发现] capabilities.h:230 `kFastpathOutputSupported = 0x0400`，规范是 0x0001；
+  0x0400 是 NO_BITMAP_COMPRESSION_HDR。
+[调用点追溯]
+  1. src/server/server.cpp:470 —— 合成服务端宣告错误位（仅影响合成服务端）。
+  2. src/proto/capabilities.cpp:903 —— 真实客户端写的是字面量 0x0001，正确，真机不受影响。
+  3. tests/test_capabilities.cpp:241 —— 把 0x0400 写死成期望，缺陷被固化为测试。
+  4. tests/test_capabilities.cpp:891 —— 断言“默认客户端不宣告 fast-path”，
+     与实现（一直发 0x0001）和规范 2.2.7.2.10 都冲突。
+[权威] [MS-RDPBCGR] 2.2.7.1.1 官方表 + xrdp ms-rdpbcgr.h + rdesktop constants.h
+  + ncrack：FASTPATH_OUTPUT_SUPPORTED 0x0001 / LONG_CREDENTIALS 0x0004 /
+  ENC_SALTED_CHECKSUM 0x0010 / NO_BITMAP_COMPRESSION_HDR 0x0400。
+[修复] 常量改 0x0001，新增 kNoBitmapCompressionHdr=0x0400；两条固化缺陷的测试改正；
+  新增 general_extra_flags_use_the_specification_bits 断言字面值。
+[红证] 修复前 3 个测试 4 断言红。
+[变异] 常量改回 0x0400 → 3 测试 4 断言红；恢复后全绿。
+[C0] ball.ps1 exit=0；ctest -j 8 117/117；capabilities 63/417。
+[格式] capabilities.h / test_capabilities.cpp 改动前后均纯 CRLF（564/0、1268/0）。
+[技术细节] 常量断言在 /WX 下触发 C4127（常量条件），改用 volatile 局部变量承载。
+[未验证] 合成服务端宣告修正后客户端是否改走 fast-path（服务端仍走慢路径 bitmap）。

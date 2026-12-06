@@ -227,8 +227,14 @@ struct ConfirmActivePdu {
 struct GeneralCapabilitySet {
     static constexpr uint16_t kProtocolVersion = 0x0200;
     static constexpr uint16_t kEncSaltedChecksum = 0x0010;
-    static constexpr uint16_t kFastpathOutputSupported = 0x0400;
+    // FASTPATH_OUTPUT_SUPPORTED. 0x0400 is NO_BITMAP_COMPRESSION_HDR, a
+    // different flag of the same field; using it here told a server the client
+    // could not take fast-path output at all. [MS-RDPBCGR] 2.2.7.2.10 makes
+    // this flag mandatory together with the Surface Commands capability, so
+    // getting it wrong also costs the Frame Marker picture boundary.
+    static constexpr uint16_t kFastpathOutputSupported = 0x0001;
     static constexpr uint16_t kLongCredentialsSupported = 0x0004;
+    static constexpr uint16_t kNoBitmapCompressionHdr = 0x0400;
 
     uint16_t os_major_type = 0;
     uint16_t os_minor_type = 0;
