@@ -1353,3 +1353,42 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 [错误] 整文件被改成纯 LF：test_graphics.cpp 从 7993 CRLF 变 0 CRLF。
   `git diff --stat` 仍只显示 36 行新增，说明内容没丢，但行尾被整体改写。
 [下一步] 编辑后必须核对 CRLF/LFonly 计数，与 HEAD 基线比对，必要时整文件转回。
+
+
+## Batch998 失败档案
+
+[尝试] 相信 batch997 的 Frame Marker 解析正确（枚举注释声称依据 [MS-RDPBCGR] 2.2.9.2.1），
+  直接在其上补 ACK。
+[错误] 枚举值全错：BEGIN 写成 0x0001（规范 0x0000）、END 写成 0x0002（规范 0x0001），
+  并凭空多了 FIRST=0x0003 / LAST=0x0004（规范无这两个值）。
+  后果链：真机 BEGIN=0x0000 落入 else→计 reject；END=0x0001 被当作 BEGIN→OpenFrame；
+  帧永远开着→PublishDirtyRect 永不执行→画面冻结；ACK 永不产生。
+[下一步] 协议常量必须逐值对照规范原文表格；注释里的条款号不能作为值正确的证据。
+  凡是"值本身可能错"的常量，必须有一条用字面线上值构造输入的测试。
+
+[尝试] 让测试通过枚举构造 Frame Marker 输入（FrameMarker(kFrameActionEnd)）。
+[错误] 枚举错则测试一起错，6 条测试全绿却证明不了任何值。这是"断言经枚举"之外
+  的另一半漏洞：输入端也不能经过枚举。
+[下一步] 输入端与断言端都必须落在线上字节/字面值。
+
+[尝试] 保留 FIRST/LAST 作为"帧也是序列首/末"的边界（注释里给了 2.2.9.2.1 依据）。
+[错误] 规范表格只有 BEGIN/END 两行；0x0002/0x0003 是 surface command 的空洞，
+  0x0004 是 Frame Marker 自身的命令类型。凭直觉补的值让"未知动作"在某些取值下被
+  当作合法边界。
+[下一步] 未知动作一律计 reject，不做猜测性兼容。
+
+[尝试] 用单个 uint32_t 保存"最近完成的 frameID"。
+[错误] 一次 PumpDrain 可以完成多帧，单槽静默覆盖中间 id；服务器 ACK 窗口永不满，
+  永不放宽，正是规范里"slows down its frame rate (or stops completely)"的成因。
+[下一步] 应答容器容量必须与事件速率匹配（此处 8，并配 0xFFFFFFFF 兜底）。
+
+[尝试] 把 ACK 排空写在"必须呈现 && dirty 非空"的分支内。
+[错误] 零像素帧（只发 BEGIN/END、无 surface bits）CloseFrame 时 accumulated 为空，
+  PublishDirtyRect 不发布，dirty() 恒 false，渲染门控永不触发，该 id 永远欠着。
+  单测与 batch997 的端到端都发现不了，因为合成服务端根本不发 Frame Marker。
+[下一步] 检查每个"事件必须触发动作"的链路，动作是否被挂在了比事件更窄的条件上。
+
+[尝试] 用 PowerShell `[System.IO.File]::WriteAllText` 做变异/恢复。
+[错误] 它把 5 个 CRLF 文件整体改成 LF。`git diff --stat` 仍只显示行数变化，
+  看不出行尾被改写。
+[下一步] 每次 WriteAllText 后必须逐文件统计 CRLF/LFonly 并转回。

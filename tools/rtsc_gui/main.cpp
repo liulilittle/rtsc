@@ -4577,6 +4577,38 @@ reconnecting = false;
         // out the read timeout: this is what stops an idle remote desktop from
         // pinning a core.
         //
+        // [MS-RDPRFX] 2.2.3.1: once a Frame Marker frame has been presented, the
+        // client owes the server an acknowledgement for that frameID. The server
+        // uses the acknowledgements to decide how many frames it may keep in
+        // flight; a client that never answers leaves it with no choice but to
+        // throttle the whole session, which is what a user feels as a stuttering
+        // desktop. One drain can complete several frames, so every pending id is
+        // acknowledged, oldest first -- draining only the newest leaves the
+        // server's window stuck on the ones before it.
+        const auto drain_frame_acks = [&]() {
+            if (client.graphics().frame_ack_overflow()) {
+                // Ids were dropped because the queue filled: one "acknowledge
+                // every in-flight frame" covers them.
+                client.graphics().ClearFrameAckOverflow();
+                std::string ack_error;
+                if (!client.SendFrameAcknowledge(*transport, 0xFFFFFFFFu,
+                                                 ack_error)) {
+                    std::printf("frame acknowledge failed: %s\n",
+                                ack_error.c_str());
+                }
+            }
+            for (uint32_t acked_frame_id =
+                     client.graphics().TakeCompletedFrameId();
+                 acked_frame_id != 0;
+                 acked_frame_id = client.graphics().TakeCompletedFrameId()) {
+                std::string ack_error;
+                if (!client.SendFrameAcknowledge(*transport, acked_frame_id,
+                                                 ack_error)) {
+                    std::printf("frame acknowledge failed: %s\n",
+                                ack_error.c_str());
+                }
+            }
+        };
         // batch993: never present a picture that is only partly applied. When
         // the drain stopped on its budget with data still queued, the pixels on
         // the surface are the top of the next picture over the bottom of the
@@ -4712,19 +4744,20 @@ reconnecting = false;
                 // how many frames it may keep in flight; a client that never
                 // answers leaves it with no choice but to throttle the whole
                 // session, which is what a user feels as a stuttering desktop.
-                // Taking the id clears it, so a frame is acknowledged once.
-                const uint32_t acked_frame_id =
-                    client.graphics().TakeCompletedFrameId();
-                if (acked_frame_id != 0) {
-                    std::string ack_error;
-                    if (!client.SendFrameAcknowledge(*transport, acked_frame_id,
-                                                     ack_error)) {
-                        std::printf("frame acknowledge failed: %s\n",
-                                    ack_error.c_str());
-                    }
-                }
+                // One drain can complete several frames, so every pending id is
+                // acknowledged, oldest first -- draining only the newest leaves
+                // the server's window stuck on the ones before it.
+                drain_frame_acks();
             }
         }
+        // A completed frame whose pixels did not change publishes no dirty
+        // rectangle (CloseFrame only publishes what accumulated, and a frame
+        // carrying no surface bits accumulates nothing). Waiting for a render
+        // that will never be scheduled would leave its acknowledgement owed
+        // forever, and the server's window would stay full on a frame this
+        // client already considers delivered. There is nothing to put on
+        // screen, so `rendered on the screen` is already true.
+        if (!client.graphics().dirty()) drain_frame_acks();
 
         ++frames;
         ++fps_frames;

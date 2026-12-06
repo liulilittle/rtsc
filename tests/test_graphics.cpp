@@ -7890,20 +7890,6 @@ RTSC_TEST(graphics_frame_begin_after_a_lost_end_publishes_the_old_frame) {
     CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
 }
 
-// FIRST and LAST are frame boundaries too ([MS-RDPBCGR] 2.2.9.2.1: they mark a
-// frame that is also the first or last of a sequence). Treating them as
-// unknown would leave a sequence-opening frame permanently open.
-RTSC_TEST(graphics_frame_first_and_last_act_as_boundaries) {
-    GraphicsPipeline g(16, 16);
-    g.clear_dirty();
-    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionFirst)}), 0);
-    CHECK(g.frame_open());
-    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionLast)}), 0);
-    CHECK(!g.frame_open());
-    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
-    CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(0));
-}
-
 // The frameID of a completed Frame Marker must survive to the front-end so it
 // can send TS_FRAME_ACKNOWLEDGE_PDU ([MS-RDPRFX] 2.2.3.1). The marker carries
 // frameAction(2) + frameId(4); dropping the id leaves nothing to acknowledge
@@ -7927,9 +7913,9 @@ RTSC_TEST(graphics_frame_marker_keeps_the_frame_id_for_acknowledgement) {
     CHECK_EQ(g.TakeCompletedFrameId(), static_cast<uint32_t>(0x11223344u));
     CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(0));
 
-    // A later frame replaces the pending id.
-    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionFirst, 7u)}), 0);
-    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionLast, 7u)}), 0);
+    // A later frame becomes the newest pending id.
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionBegin, 7u)}), 0);
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionEnd, 7u)}), 0);
     CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(7u));
 
     // An END with no BEGIN is rejected, so it must not publish an id either.
@@ -7938,6 +7924,80 @@ RTSC_TEST(graphics_frame_marker_keeps_the_frame_id_for_acknowledgement) {
     CHECK_EQ(PushSurfaceCommands(stray, {FrameMarker(kFrameActionEnd, 99u)}), 0);
     CHECK_EQ(stray.frame_marker_reject_count(), static_cast<uint64_t>(1));
     CHECK_EQ(stray.last_completed_frame_id(), static_cast<uint32_t>(0));
+}
+
+// [MS-RDPBCGR] 2.2.9.2.3 assigns exactly two frame actions: BEGIN is 0x0000 and
+// END is 0x0001. The FrameMarker helper above takes the enum, so a test written
+// through the enum passes for whatever numbers the enum happens to hold. These
+// two tests build the action literally from the specification and are the only
+// ones that can tell a correct enum from a plausible-looking wrong one.
+RTSC_TEST(graphics_frame_marker_actions_match_the_wire_values) {
+    GraphicsPipeline g(32, 32);
+    g.clear_dirty();
+
+    // Opening a frame: the server sends 0x0000.
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(0x0000, 5u)}), 0);
+    CHECK(g.frame_open());
+    CHECK(!g.dirty());  // opening a frame alone changes no pixels
+    CHECK_EQ(PushSurfaceCommands(g, {SurfaceBits(8, 8, 2, 2, 0x21)}), 1);
+    CHECK(!g.dirty());  // still inside the frame
+
+    // Closing it: the server sends 0x0001. A pipeline that expects 0x0001 to
+    // OPEN would leave the frame open here and never publish anything again.
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(0x0001, 5u)}), 0);
+    CHECK(!g.frame_open());
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(1));
+    CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(0));
+    CHECK(g.dirty());
+    const Rect d = g.dirty_region();
+    CHECK_EQ(d.left, 8);
+    CHECK_EQ(d.top, 8);
+
+    // The acknowledged id must be the one the server put on the wire, or the
+    // acknowledgement names a frame the server is not waiting for.
+    CHECK_EQ(g.TakeCompletedFrameId(), static_cast<uint32_t>(5u));
+}
+
+// Every other action value is not a frame boundary. 0x0002 and 0x0003 are
+// unassigned surface command holes and 0x0004 is the Frame Marker command type,
+// not an action: honouring any of them would close or open frames on values no
+// server sends, and the real boundary would be lost.
+RTSC_TEST(graphics_frame_marker_rejects_unassigned_actions) {
+    const uint16_t unassigned[] = {0x0002, 0x0003, 0x0004, 0xFFFF};
+    for (uint16_t action : unassigned) {
+        GraphicsPipeline g(16, 16);
+        g.clear_dirty();
+        CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(action, 3u)}), 0);
+        CHECK(!g.frame_open());
+        CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(0));
+        CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(1));
+        CHECK(!g.dirty());
+        CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(0));
+    }
+}
+
+// One drain can complete several frames: the server pipelines up to the window
+// its capability set advertised, and PumpDrain reads until the socket goes
+// quiet. Keeping only the newest id drops the earlier acknowledgements, and the
+// server's window then never drains -- it slows the frame rate or stops, which
+// is the stutter the acknowledgement exists to prevent. Every completed id must
+// come back, oldest first.
+RTSC_TEST(graphics_frame_acknowledgements_keep_every_completed_frame) {
+    GraphicsPipeline g(32, 32);
+    g.clear_dirty();
+    for (uint32_t id = 11; id <= 13; ++id) {
+        PushSurfaceCommands(g, {FrameMarker(0x0000, id)});
+        PushSurfaceCommands(
+            g, {SurfaceBits(0, 0, 1, 1, static_cast<uint8_t>(id))});
+        PushSurfaceCommands(g, {FrameMarker(0x0001, id)});
+    }
+    CHECK_EQ(g.frames_completed(), static_cast<uint64_t>(3));
+
+    CHECK_EQ(g.TakeCompletedFrameId(), static_cast<uint32_t>(11u));
+    CHECK_EQ(g.TakeCompletedFrameId(), static_cast<uint32_t>(12u));
+    CHECK_EQ(g.TakeCompletedFrameId(), static_cast<uint32_t>(13u));
+    // Drained: nothing left to acknowledge.
+    CHECK_EQ(g.TakeCompletedFrameId(), static_cast<uint32_t>(0));
 }
 
 // The frame hold lives in the single publishing choke point, so an update type

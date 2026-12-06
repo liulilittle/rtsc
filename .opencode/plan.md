@@ -1038,3 +1038,79 @@ Surface Commands 的 Frame Marker END 有强制义务：[MS-RDPRFX] 2.2.3.1 规�
 - 真实 Windows 主机上服务器是否因此提高帧率窗口。需要真机抓包确认
   TS_FRAME_ACKNOWLEDGE_PDU 与后续帧间隔的关系。
 - `maxUnacknowledgedFrameCount = 2` 是保守提示值，最优值需实测。
+
+
+## Batch998：Frame Marker 动作值全错，ACK 在真机上是死代码 [x]
+
+### 起因
+batch997 补齐了 TS_FRAME_ACKNOWLEDGE_PDU 的构造与调用点，但那是建立在"Frame Marker
+解析正确"的前提上。BF（从最底层开始复核）要求把这个前提本身验证一遍。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`include/rtsc/proto/surface.h:46-49`。
+- 现值：BEGIN=0x0001、END=0x0002、FIRST=0x0003、LAST=0x0004。
+- 规范 [MS-RDPBCGR] 2.2.9.2.3 表格：SURFACECMD_FRAMEACTION_BEGIN=**0x0000**、
+  SURFACECMD_FRAMEACTION_END=**0x0001**；**没有 FIRST/LAST**。0x0002/0x0003 是
+  TS_SURFCMD 的空洞（surface.h:22 自己就写着），0x0004 是 Frame Marker 的命令类型。
+- 真机后果链：BEGIN=0x0000 → 落入 `else` → `++frame_marker_reject_count_`；
+  END=0x0001 → 被当成 BEGIN → `OpenFrame()`。帧从此永远开着，
+  `PublishDirtyRect` 永不执行，画面冻结；`last_completed_frame_id_` 永不赋值，
+  ACK 永不发出。**比 batch997 之前更坏**：以前只是不 ACK，现在连画面都不更新。
+- 错误假设：注释里写着 `[MS-RDPBCGR] 2.2.9.2.1` 就以为值核对过。条款号存在只
+  证明有人查过章节，不证明抄对了值。
+- 防再犯：协议常量逐值对照原文表格；注释里的条款号不能作为值正确的证据。
+
+### 附带根因（同一轮发现）
+- **单槽 id**：一次 PumpDrain 可完成多帧，`last_completed_frame_id_` 被静默覆盖，
+  中间帧永不 ACK，服务器窗口永不满→永不放宽（规范原文 "slows down its frame rate
+  (or stops completely)" 的成因）。改为 `std::deque<uint32_t>`，容量 8（与能力集
+  提示一致），溢出丢最旧并置 `frame_ack_overflow_`，由前端补发一次 0xFFFFFFFF。
+- **ACK 排空挂错条件**：原实现嵌在 `may_present && (view_dirty || dirty())` 内。
+  零像素帧（只有 BEGIN/END、无 surface bits）CloseFrame 时 accumulated 为空、
+  PublishDirtyRect 不发布，`dirty()` 恒 false，渲染门控永不触发，该 id 永远欠着。
+  这是**端到端跑起来后才发现的**，单测与 batch997 的端到端都发现不了（合成服务端
+  根本不发 Frame Marker）。
+- 修复：抽出 `drain_frame_acks` lambda，渲染后与"无 dirty"两条路径都排空。
+
+### 实施
+1. `surface.h`：`SurfaceFrameAction` 收敛为 BEGIN=0x0000 / END=0x0001，删除
+   FIRST/LAST，注释写明为什么不存在。
+2. `graphics.cpp` `ApplySurfaceCommands`：分支改为直接比较
+   `kFrameActionBegin` / `kFrameActionEnd` / else 计 reject。
+3. `graphics.h`：`pending_frame_acks_`（deque）+ `frame_ack_overflow_` +
+   `PushCompletedFrameId` / `TakeCompletedFrameId` / `pending_frame_ack_count` /
+   `ClearFrameAckOverflow`；容量 `kPendingFrameAckCapacity = 8`。
+   `last_completed_frame_id()` 改为返回队首。
+4. `main.cpp`：`drain_frame_acks` lambda + 渲染后排空 + 无 dirty 时排空。
+
+### 验证
+- 红证（首跑 3 红 12 处失败）：
+  - `graphics_frame_marker_actions_match_the_wire_values`：用**字面 0x0000/0x0001**
+    构造，不经枚举。红证报 got 0/1 证明真机路径确实断裂。
+  - `graphics_frame_marker_rejects_unassigned_actions`：0x0002/0x0003/0x0004/0xFFFF
+    全部必须拒绝。
+  - `graphics_frame_acknowledgements_keep_every_completed_frame`：三帧→按序取回
+    11/12/13→排空为 0。红证报 got 2, want 3，证明单槽丢帧真实存在。
+  - `gui_acknowledges_a_frame_that_changed_no_pixels`（源码接线）。
+- 删除 `graphics_frame_first_and_last_act_as_boundaries`（错误前提），
+  `graphics_frame_marker_keeps_the_frame_id_for_acknowledgement` 内两处
+  FIRST/LAST 改为 BEGIN/END。
+- 变异：枚举改回 0x0001/0x0002 → 2 红 10 处；容量 8→1 → 1 红 3 处；
+  Push 不 push → 3 红 7 处；idle 排空改空语句 → 1 红。全部恢复并复验全绿。
+- C0：`ball.ps1` exit=0（126/126）；`ctest -j 8` 117/117；
+  graphics 193/8150、ui 163/989。
+- 端到端（合成服务端不发 Frame Marker，640x480）：frames_rendered=8、
+  outbound=0、inbound=11.1MB、无 "frame acknowledge failed"、fps 394 loop。
+- 行尾：变异脚本 WriteAllText 把 5 个文件改成 LF，已全部转回 CRLF 并逐文件核对
+  （graphics.h 887/0、surface.h 68/0、graphics.cpp 3350/0、
+  test_graphics.cpp 8089/0、main.cpp 5444/0、test_ui.cpp 5600/0）。
+
+### 未验证
+- 真机上服务器是否因此提高帧率窗口（需可达 Windows RDP 主机抓包）。
+- 容量 8 与 `maxUnacknowledgedFrameCount=2` 的最优取值。
+- TS_FRAME_ACKNOWLEDGE_PDU 在加密会话中的实际发送：合成服务端不发标记，
+  此路径零命中。
+
+### 累计（batch993-998）撕裂链路五环
+能力位错误（收不到帧边界）→ 帧边界未利用（呈现半帧）→ 单次静默不是边界 →
+帧不回 ACK（服务器降速）→ **帧动作值全错（帧永不关闭）**。

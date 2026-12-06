@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -180,20 +181,36 @@ class GraphicsPipeline {
         return frame_marker_reject_count_;
     }
 
-    // frameID of the last Frame Marker this pipeline closed, or 0 if none has
-    // closed since the last TakeCompletedFrameId(). [MS-RDPRFX] 2.2.3.1: the
-    // client MUST acknowledge a completed frame once it has presented it, and
-    // the server uses that acknowledgement to pace in-flight frames. Without it
-    // the server can only throttle the session as a whole.
+    // frameIDs of Frame Markers this pipeline closed that the front-end has not
+    // acknowledged yet, oldest first. [MS-RDPRFX] 2.2.3.1: the client MUST
+    // acknowledge each completed frame once it has presented it, and the server
+    // uses those acknowledgements as a window to pace in-flight frames. Without
+    // them the server can only throttle the session as a whole.
+    //
+    // This is a queue, not a single slot: one drain can complete several frames
+    // (the server pipelines up to the window its capability set advertised, and
+    // PumpDrain reads until the socket goes quiet). Keeping only the newest id
+    // drops the earlier acknowledgements, the window never drains, and the
+    // server slows the frame rate or stops -- the stutter the acknowledgement
+    // exists to prevent. The bound matches the ack window the pipeline
+    // advertises (FrameAcknowledgeCapabilitySet), so a peer that respects the
+    // hint can never overflow it; a peer that ignores it loses only the oldest
+    // ids, and 0xFFFFFFFF covers those when the queue overflows.
+    static constexpr size_t kPendingFrameAckCapacity = 8;
+    size_t pending_frame_ack_count() const noexcept {
+        return pending_frame_acks_.size();
+    }
+    // The id at the head of the queue, or 0 when nothing is pending.
     uint32_t last_completed_frame_id() const noexcept {
-        return last_completed_frame_id_;
+        return pending_frame_acks_.empty() ? 0 : pending_frame_acks_.front();
     }
-    // Returns the pending id and clears it, so one frame is acknowledged once.
-    uint32_t TakeCompletedFrameId() noexcept {
-        const uint32_t id = last_completed_frame_id_;
-        last_completed_frame_id_ = 0;
-        return id;
-    }
+    // Pops the oldest id, so each frame is acknowledged exactly once. Returns 0
+    // when nothing is pending.
+    uint32_t TakeCompletedFrameId() noexcept;
+    // True when completed ids were dropped because the queue was full. The
+    // front-end acknowledges 0xFFFFFFFF once to cover them.
+    bool frame_ack_overflow() const noexcept { return frame_ack_overflow_; }
+    void ClearFrameAckOverflow() noexcept { frame_ack_overflow_ = false; }
 
     // Marks the whole surface dirty (a fresh surface has unknown contents).
     void mark_all_dirty() noexcept {
@@ -825,7 +842,7 @@ class GraphicsPipeline {
     // The merged update rectangles the box bounds. Always a subset of the
     // surface and never more than kMaxDirtyRegions; empty when clean.
     std::vector<Rect> dirty_regions_;
-    // Frame Marker state ([MS-RDPBCGR] 2.2.9.2.1). One server frame may span
+    // Frame Marker state ([MS-RDPBCGR] 2.2.9.2.3). One server frame may span
     // several Set Surface Bits commands; publishing a rectangle from the middle
     // of it shows a half-updated desktop (the horizontal tear of an unvsynced
     // game). A frame is open between FRAMEACTION_BEGIN and FRAMEACTION_END;
@@ -835,13 +852,15 @@ class GraphicsPipeline {
     Rect frame_dirty_;
     uint64_t frames_completed_ = 0;
     uint64_t frame_marker_reject_count_ = 0;
-    // The frameID of the most recently completed Frame Marker, or 0 when no
-    // boundary has completed yet. [MS-RDPRFX] 2.2.3.1 obliges the client to
-    // acknowledge that id once it has presented the frame; the front-end reads
-    // it through last_completed_frame_id() and clears it with
-    // TakeCompletedFrameId(). Keeping the id here rather than in the front-end
-    // means the marker parser stays the only place that reads the wire.
-    uint32_t last_completed_frame_id_ = 0;
+    // frameIDs of completed Frame Markers, oldest first. [MS-RDPRFX] 2.2.3.1
+    // obliges the client to acknowledge each one once it has presented the
+    // frame. Keeping them here rather than in the front-end means the marker
+    // parser stays the only place that reads the wire.
+    std::deque<uint32_t> pending_frame_acks_;
+    bool frame_ack_overflow_ = false;
+    // Appends one completed frame id, dropping the oldest when the queue is
+    // full and remembering that an id was lost.
+    void PushCompletedFrameId(uint32_t frame_id) noexcept;
     bool has_pointer_ = false;
     uint16_t pointer_x_ = 0;
     uint16_t pointer_y_ = 0;

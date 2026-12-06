@@ -985,22 +985,25 @@ int GraphicsPipeline::ApplySurfaceCommands(
             // rectangle from the middle of it shows a half-updated desktop --
             // the horizontal tear of a game without vertical sync. The
             // rectangles of an open frame are held back and merged at END.
+            //
+            // [MS-RDPBCGR] 2.2.9.2.3 assigns exactly two actions: 0x0000 BEGIN
+            // and 0x0001 END. Any other value is not a boundary, so it must be
+            // counted as a rejection rather than guessed at -- treating an
+            // unknown action as BEGIN leaves the frame open forever (nothing is
+            // ever published again), and treating one as END publishes a
+            // picture whose boundary never arrived.
             const uint16_t action = static_cast<uint16_t>(cmd.data[0]) |
                                     (static_cast<uint16_t>(cmd.data[1]) << 8);
-            const bool opens = action == proto::kFrameActionBegin ||
-                               action == proto::kFrameActionFirst;
-            const bool closes = action == proto::kFrameActionEnd ||
-                                action == proto::kFrameActionLast;
             // frameId follows frameAction: frameAction(2) + frameId(4).
             const uint32_t frame_id =
                 static_cast<uint32_t>(cmd.data[2]) |
                 (static_cast<uint32_t>(cmd.data[3]) << 8) |
                 (static_cast<uint32_t>(cmd.data[4]) << 16) |
                 (static_cast<uint32_t>(cmd.data[5]) << 24);
-            if (opens) {
+            if (action == proto::kFrameActionBegin) {
                 OpenFrame();
-            } else if (closes) {
-                if (CloseFrame()) last_completed_frame_id_ = frame_id;
+            } else if (action == proto::kFrameActionEnd) {
+                if (CloseFrame()) PushCompletedFrameId(frame_id);
             } else {
                 ++frame_marker_reject_count_;
             }
@@ -1022,6 +1025,30 @@ void GraphicsPipeline::OpenFrame() {
     if (frame_open_) CloseFrame();
     frame_open_ = true;
     frame_dirty_ = Rect();
+}
+
+void GraphicsPipeline::PushCompletedFrameId(uint32_t frame_id) noexcept {
+    // frameID 0 is not a valid frame: [MS-RDPRFX] 2.2.3.1 says the id names the
+    // frame the server is waiting for, and a marker that carried no id has
+    // nothing to acknowledge. 0xFFFFFFFF is the protocol's "all in-flight"
+    // value, so it must never be queued as a real id either -- it would
+    // acknowledge frames this client has not presented.
+    if (frame_id == 0 || frame_id == 0xFFFFFFFFu) return;
+    if (pending_frame_acks_.size() >= kPendingFrameAckCapacity) {
+        // Dropping the oldest is the honest loss: the frames it named are the
+        // ones the server has been waiting longest for. The overflow flag makes
+        // the front-end cover them with one 0xFFFFFFFF acknowledgement.
+        pending_frame_acks_.pop_front();
+        frame_ack_overflow_ = true;
+    }
+    pending_frame_acks_.push_back(frame_id);
+}
+
+uint32_t GraphicsPipeline::TakeCompletedFrameId() noexcept {
+    if (pending_frame_acks_.empty()) return 0;
+    const uint32_t id = pending_frame_acks_.front();
+    pending_frame_acks_.pop_front();
+    return id;
 }
 
 bool GraphicsPipeline::CloseFrame() {

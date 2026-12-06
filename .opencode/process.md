@@ -1183,3 +1183,48 @@ batch977（2026-11-08）远端指针"报了却没画"
 [格式] test_graphics.cpp / finalization.h / finalization.cpp 被 edit 改成纯 LF，
   已整文件转回 CRLF（8029/0、160/0、284/0），`git diff --stat` 仍只显示新增行。
 [未验证] 真机上服务器是否因此提高帧率；maxUnacknowledgedFrameCount=2 的最优值。
+
+
+## Batch998 进度
+
+[方法] 逐项核对 batch997 的 ACK 实现是否真的能在真机生效，从"枚举值"这一最底层开始。
+[权威] [MS-RDPBCGR] 2.2.9.2.3 表格：SURFACECMD_FRAMEACTION_BEGIN=0x0000、
+  END=0x0001，无 FIRST/LAST；0x0002/0x0003 是 surface command 空洞，0x0004 是
+  Frame Marker 的命令类型。三源一致（Microsoft Learn、FreeRDP update.h、rdp-proto）。
+[根因1] surface.h:46-49 写成 BEGIN=0x0001/END=0x0002/FIRST=0x0003/LAST=0x0004。
+  真机服务器发 BEGIN=0x0000 → 落入 else 分支计 reject；END=0x0001 → 被当成 BEGIN
+  调 OpenFrame。结果：帧永远开着，last_completed_frame_id_ 永不赋值，batch997 的
+  ACK 在真机上是死代码，且整个画面永不发布（比没有 ACK 更坏）。
+[根因2] 单槽 last_completed_frame_id_：一次 drain 可完成多帧，中间 id 被静默覆盖。
+  服务器窗口永不满→永不放宽，正是"降帧率/停发"的诱因。
+[根因3] ACK 排空嵌在 `may_present && (view_dirty || dirty())` 分支内。零像素帧
+  CloseFrame 时 accumulated 为空、PublishDirtyRect 不发布，dirty() 恒 false，
+  该 id 永远欠着。这是端到端跑起来后才发现的（第3条要求覆盖全程，不能只看单测）。
+[修复] surface.h 枚举收敛为两条规范值并删 FIRST/LAST；graphics.cpp 分支改为
+  `action == kFrameActionBegin` / `== kFrameActionEnd` / else 计 reject；
+  pending_frame_acks_ 改为 deque<uint32_t>（容量 8，与能力集提示一致，溢出丢最旧并
+  置 frame_ack_overflow_）；PushCompletedFrameId/TakeCompletedFrameId 实现；
+  主循环抽出 drain_frame_acks lambda，渲染后与"无 dirty"两条路径都排空；
+  溢出时补发一次 0xFFFFFFFF。
+[红证] graphics_frame_marker_actions_match_the_wire_values（用字面 0x0000/0x0001
+  构造，不经枚举）；graphics_frame_marker_rejects_unassigned_actions
+  （0x0002/0x0003/0x0004/0xFFFF 全部拒绝）；graphics_frame_acknowledgements_keep_
+  every_completed_frame（三帧→三次按序取回→排空为 0）；
+  gui_acknowledges_a_frame_that_changed_no_pixels（源码接线：lambda 存在 + 两处调用
+  + 逐个排空循环）。首次运行 3 红 12 处断言失败，确认红证有效。
+[删除] graphics_frame_first_and_last_act_as_boundaries 建立在错误前提上，已删；
+  graphics_frame_marker_keeps_the_frame_id_for_acknowledgement 里两处 FIRST/LAST
+  改为 BEGIN/END。
+[变异] 枚举改回 0x0001/0x0002 → 2 红 10 处；容量 8→1 → 1 红 3 处；Push 不 push
+  → 3 红 7 处；idle 排空改空语句 → 1 红。全部恢复并复验全绿。
+[C0] ball.ps1 exit=0（126/126 目标）；ctest -j 8 117/117；
+  graphics 193/8150、ui 163/989。
+[端到端] 合成服务端（不发 Frame Marker）640x480：frames_rendered=8、
+  outbound=0、inbound=11.1MB、无 "frame acknowledge failed"、fps 394 loop /
+  1.0 rendered（1 s 一帧图案刷新）。无回归。
+[格式] 变异脚本用 WriteAllText 把 5 个文件改成 LF，已全部转回 CRLF 并逐文件核对
+  （graphics.h 887/0、surface.h 68/0、graphics.cpp 3350/0、test_graphics.cpp
+  8089/0、main.cpp 5444/0、test_ui.cpp 5600/0）。
+[未验证] 真机上服务器是否因此提高帧率窗口；容量 8 与 maxUnacknowledged=2 的最优
+  取值；TS_FRAME_ACKNOWLEDGE_PDU 在加密会话中的实际发送（合成服务端不发标记，
+  此路径零命中）。

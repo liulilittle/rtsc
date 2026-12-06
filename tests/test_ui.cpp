@@ -2132,6 +2132,38 @@ RTSC_TEST(gui_prefers_the_protocol_frame_boundary_over_quiescence) {
     CHECK(s.find("idle_drain_streak >= 2") != std::string::npos);
 }
 
+// [MS-RDPRFX] 2.2.3.1 obliges the client to acknowledge a Frame Marker frame
+// once it is "rendered on the screen". A completed frame that carried no surface
+// bits publishes no dirty rectangle, so the render gate never fires for it; if
+// the acknowledgement lived only inside the render branch, its id would stay
+// owed forever and the server's in-flight window would stay full on a frame
+// this client already considers delivered. The drain must therefore also run on
+// an iteration that has nothing to present.
+RTSC_TEST(gui_acknowledges_a_frame_that_changed_no_pixels) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_acknowledges_a_frame_that_changed_no_pixels",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    // The acknowledgement work must be a single callable, so both the render
+    // branch and the idle branch drain the queue the same way.
+    CHECK(s.find("const auto drain_frame_acks = [&]()") != std::string::npos);
+    // Drained after a present ...
+    CHECK(s.find("client.NoteFrame();") != std::string::npos);
+    // ... and again on an iteration with nothing left to render. Without this
+    // second call a zero-pixel frame is never acknowledged.
+    CHECK(s.find("if (!client.graphics().dirty()) drain_frame_acks();") !=
+          std::string::npos);
+    // Every pending id must be drained, not just the newest: one drain can
+    // complete several frames, and a single-slot hand-off strands the rest.
+    CHECK(s.find("for (uint32_t acked_frame_id =") != std::string::npos);
+    CHECK(s.find("acked_frame_id = client.graphics().TakeCompletedFrameId()") !=
+          std::string::npos);
+}
+
 // Under /multimon the front-end owns several Window objects sharing one RDP
 // session. The Win-key route and the fullscreen/smart-card menu ticks are
 // session-wide decisions, so the dispatch bank must broadcast them to every
