@@ -148,4 +148,13 @@ std::vector<uint8_t> BuildSlowPathDataPdu(uint16_t pdu_source, uint32_t share_id
                                           ShareDataPduType pdu_type2,
                                           const std::vector<uint8_t>& payload);
 
+// Builds a TS_FRAME_ACKNOWLEDGE_PDU ([MS-RDPRFX] 2.2.3.1): a slow-path data PDU
+// of type PDUTYPE2_FRAME_ACKNOWLEDGE (0x38) whose body is the acknowledged
+// frameID. The client owes one of these every time it finishes a Surface
+// Commands frame marker END; without it the server cannot pace frames and falls
+// back to throttling the session as a whole.
+std::vector<uint8_t> BuildFrameAcknowledgePdu(uint16_t pdu_source,
+                                              uint32_t share_id,
+                                              uint32_t frame_id);
+
 }  // namespace rtsc::proto

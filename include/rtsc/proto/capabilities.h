@@ -527,8 +527,25 @@ struct LargePointerCapabilitySet {
     CapabilitySet encode() const;
 };
 
-// TS_SOUND_CAPABILITYSET ([MS-RDPBCGR] 2.2.7.1.11), 8 bytes total:
-// soundFlags(2) + pad2octetsA(2). The client MUST send this set when the rdpsnd
+// TS_FRAME_ACKNOWLEDGE_CAPABILITYSET ([MS-RDPRFX] 2.2.1.3), 8 bytes total:
+// 4-byte header + maxUnacknowledgedFrameCount(4). Advertising it tells the
+// server the client will acknowledge Frame Marker frames and how many in-flight
+// frames it can buffer; the server then paces frames instead of slowing the
+// whole session. Sending the set and never acknowledging would be worse than
+// not sending it at all, which is why the render loop acknowledges every closed
+// frame (see Client::SendFrameAcknowledge).
+struct FrameAcknowledgeCapabilitySet {
+    // A non-zero hint is what the specification asks for: 0 only says "the
+    // client acknowledges frames" and gives the server nothing to pace with.
+    static constexpr uint32_t kDefaultMaxUnacknowledged = 2;
+    uint32_t max_unacknowledged_frame_count = kDefaultMaxUnacknowledged;
+
+    static Status parse(const CapabilitySet& set,
+                        FrameAcknowledgeCapabilitySet& out);
+    CapabilitySet encode() const;
+};
+
+// TS_SOUND_CAPABILITYSET ([MS-RDPBCGR] 2.2.7.1.11), 8 bytes total:// soundFlags(2) + pad2octetsA(2). The client MUST send this set when the rdpsnd
 // static virtual channel is advertised; without it the Windows server treats the
 // session as audio-less and never streams SNDC_FORMATS / Wave2 PDUs on rdpsnd.
 struct SoundCapabilitySet {

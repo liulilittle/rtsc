@@ -180,6 +180,21 @@ class GraphicsPipeline {
         return frame_marker_reject_count_;
     }
 
+    // frameID of the last Frame Marker this pipeline closed, or 0 if none has
+    // closed since the last TakeCompletedFrameId(). [MS-RDPRFX] 2.2.3.1: the
+    // client MUST acknowledge a completed frame once it has presented it, and
+    // the server uses that acknowledgement to pace in-flight frames. Without it
+    // the server can only throttle the session as a whole.
+    uint32_t last_completed_frame_id() const noexcept {
+        return last_completed_frame_id_;
+    }
+    // Returns the pending id and clears it, so one frame is acknowledged once.
+    uint32_t TakeCompletedFrameId() noexcept {
+        const uint32_t id = last_completed_frame_id_;
+        last_completed_frame_id_ = 0;
+        return id;
+    }
+
     // Marks the whole surface dirty (a fresh surface has unknown contents).
     void mark_all_dirty() noexcept {
         MarkDirtyRect(Rect{0, 0, surface_.width(), surface_.height()});
@@ -820,6 +835,13 @@ class GraphicsPipeline {
     Rect frame_dirty_;
     uint64_t frames_completed_ = 0;
     uint64_t frame_marker_reject_count_ = 0;
+    // The frameID of the most recently completed Frame Marker, or 0 when no
+    // boundary has completed yet. [MS-RDPRFX] 2.2.3.1 obliges the client to
+    // acknowledge that id once it has presented the frame; the front-end reads
+    // it through last_completed_frame_id() and clears it with
+    // TakeCompletedFrameId(). Keeping the id here rather than in the front-end
+    // means the marker parser stays the only place that reads the wire.
+    uint32_t last_completed_frame_id_ = 0;
     bool has_pointer_ = false;
     uint16_t pointer_x_ = 0;
     uint16_t pointer_y_ = 0;

@@ -50,6 +50,10 @@ enum class ShareDataPduType : uint8_t {
     kArcStatus = 0x32,
     kStatusInfo = 0x36,
     kMonitorLayout = 0x37,
+    // [MS-RDPRFX] 2.2.3.1 TS_FRAME_ACKNOWLEDGE_PDU: the client's acknowledgement
+    // of a Surface Commands Frame Marker END. The server uses it to pace how
+    // many frames it keeps in flight.
+    kFrameAcknowledge = 0x38,
 };
 
 const char* to_string(ShareDataPduType type);

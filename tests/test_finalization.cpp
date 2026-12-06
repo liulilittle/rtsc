@@ -457,4 +457,42 @@ RTSC_TEST(share_data_pdus_reject_total_length_mismatch) {
     }
 }
 
+// [MS-RDPRFX] 2.2.3.1 TS_FRAME_ACKNOWLEDGE_PDU: "sent to the server whenever
+// the client receives a Frame Marker Command with the frameAction field set to
+// SURFACECMD_FRAMEACTION_END and it has finished processing this particular
+// frame". The server uses it to throttle how many frames it keeps in flight; a
+// client that never acknowledges can only be throttled by the server giving up
+// on frame pacing, which is what a user sees as the session stuttering while a
+// window is dragged. The body is a bare frameID (4 bytes) after the share data
+// header, and pduType2 is PDUTYPE2_FRAME_ACKNOWLEDGE (0x38).
+RTSC_TEST(frame_acknowledge_pdu_carries_the_frame_id) {
+    const auto wire = BuildFrameAcknowledgePdu(0x03EF, 0x000103EA, 0x11223344u);
+    CHECK_EQ(wire.size(), static_cast<size_t>(ShareDataHeader::kSize + 4));
+
+    ShareDataHeader header;
+    CHECK(ShareDataHeader::parse(wire.data(), wire.size(), header) == Status::Ok);
+    CHECK_EQ(static_cast<int>(header.stream_id), 0x01);
+    // Assert the wire byte, not the enum comparison: a duplicate enumerator
+    // value would make `header.pdu_type2 == kFrameAcknowledge` true for the
+    // wrong type. The field sits at 6 (share control) + 4 (share id)
+    // + 1 (pad1) + 1 (stream id) + 2 (uncompressedLength) = 14.
+    CHECK_EQ(static_cast<int>(wire[14]), 0x38);
+
+    // The trailing four bytes are the frame id, little endian, and nothing else.
+    const size_t at = ShareDataHeader::kSize;
+    CHECK_EQ(static_cast<uint32_t>(wire[at]), 0x44u);
+    CHECK_EQ(static_cast<uint32_t>(wire[at + 1]), 0x33u);
+    CHECK_EQ(static_cast<uint32_t>(wire[at + 2]), 0x22u);
+    CHECK_EQ(static_cast<uint32_t>(wire[at + 3]), 0x11u);
+}
+
+// 0xFFFFFFFF acknowledges every in-flight frame at once, which is the cheap way
+// out when several ENDs arrive between two presents.
+RTSC_TEST(frame_acknowledge_pdu_accepts_the_ack_all_id) {
+    const auto wire = BuildFrameAcknowledgePdu(0x03EF, 0x000103EA, 0xFFFFFFFFu);
+    const size_t at = ShareDataHeader::kSize;
+    CHECK_EQ(static_cast<uint32_t>(wire[at]), 0xFFu);
+    CHECK_EQ(static_cast<uint32_t>(wire[at + 3]), 0xFFu);
+}
+
 int main() { return rtsc::test::run_all("rtsc_finalization_tests"); }

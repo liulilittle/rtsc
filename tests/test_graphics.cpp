@@ -7904,6 +7904,42 @@ RTSC_TEST(graphics_frame_first_and_last_act_as_boundaries) {
     CHECK_EQ(g.frame_marker_reject_count(), static_cast<uint64_t>(0));
 }
 
+// The frameID of a completed Frame Marker must survive to the front-end so it
+// can send TS_FRAME_ACKNOWLEDGE_PDU ([MS-RDPRFX] 2.2.3.1). The marker carries
+// frameAction(2) + frameId(4); dropping the id leaves nothing to acknowledge
+// and the server can only pace frames by throttling the session.
+RTSC_TEST(graphics_frame_marker_keeps_the_frame_id_for_acknowledgement) {
+    GraphicsPipeline g(16, 16);
+    g.clear_dirty();
+    // No boundary has closed yet: nothing to acknowledge.
+    CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(0));
+
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionBegin, 0x11223344u)}),
+             0);
+    // A BEGIN alone must not produce an id: the frame is not complete.
+    CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(0));
+
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionEnd, 0x11223344u)}),
+             0);
+    CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(0x11223344u));
+
+    // Taking the id consumes it: one frame is acknowledged exactly once.
+    CHECK_EQ(g.TakeCompletedFrameId(), static_cast<uint32_t>(0x11223344u));
+    CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(0));
+
+    // A later frame replaces the pending id.
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionFirst, 7u)}), 0);
+    CHECK_EQ(PushSurfaceCommands(g, {FrameMarker(kFrameActionLast, 7u)}), 0);
+    CHECK_EQ(g.last_completed_frame_id(), static_cast<uint32_t>(7u));
+
+    // An END with no BEGIN is rejected, so it must not publish an id either.
+    GraphicsPipeline stray(16, 16);
+    stray.clear_dirty();
+    CHECK_EQ(PushSurfaceCommands(stray, {FrameMarker(kFrameActionEnd, 99u)}), 0);
+    CHECK_EQ(stray.frame_marker_reject_count(), static_cast<uint64_t>(1));
+    CHECK_EQ(stray.last_completed_frame_id(), static_cast<uint32_t>(0));
+}
+
 // The frame hold lives in the single publishing choke point, so an update type
 // that never knew about frames is held too. RDPGFX_SOLIDFILL paints the primary
 // surface through MarkTargetRectDirty; with a frame open its rectangle must be

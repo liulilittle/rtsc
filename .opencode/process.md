@@ -1157,3 +1157,29 @@ batch977（2026-11-08）远端指针"报了却没画"
   置位时跳过 8 字节头的分支。不宣告是安全的（服务端保留头部，走另一分支），
   仅每块多 8 字节。属带宽微优化，不是缺陷。
 [结论] capabilities.h 常量核对收口，无第三处编号错误。
+
+
+## Batch997 进度
+
+[方法] 核对“宣告能力 ⇒ 必须履行双向义务”。Surface Commands 的 Frame Marker END 有强制 ACK。
+[权威] [MS-RDPRFX] 2.2.3.1：客户端呈现完该帧后 MUST 发送 TS_FRAME_ACKNOWLEDGE_PDU；
+  服务器用它做窗口节流，否则“slows down its frame rate (or stops completely)”。
+[根因] graphics.cpp:992-997 解析 END 后丢弃 frameId；全仓库 grep 只命中 RDPGFX 管线
+  （rdpgfx_client.cpp:215，另一条 RTSC_ENABLE_GFX 路径），慢路径 Surface Commands 零 ACK。
+[修复] ShareDataPduType::kFrameAcknowledge=0x38；BuildFrameAcknowledgePdu；
+  ConnectionDriver::share_id()；GraphicsPipeline 记录 last_completed_frame_id_ +
+  TakeCompletedFrameId()；Client::SendFrameAcknowledge；FrameAcknowledgeCapabilitySet
+  （8 字节，计数默认 2）并宣告；主循环每帧呈现后 ACK。
+[红证] frame_acknowledge_pdu_carries_the_frame_id（wire[14]==0x38，尾部小端 frameID）；
+  frame_acknowledge_pdu_accepts_the_ack_all_id；
+  graphics_frame_marker_keeps_the_frame_id_for_acknowledgement（5 个分支）；
+  default_client_set_advertises_frame_acknowledge。
+[变异] 枚举改 0x39 → 1 红；TakeCompletedFrameId 不清空 → 1 红；移除能力集宣告 → 1 红。均恢复。
+[陷阱] 第一版红证用 `header.pdu_type2 == kFrameAcknowledge` 比较，把枚举改成重复值 0x37
+  后测试仍全绿（枚举重复使比较失效）。改为断言线上字节 wire[14]==0x38 后才抓到。
+[端到端] 合成服务端不发 Frame Marker：dirty 1920x1080 calls 1 无回归，无 ack 失败，out=0。
+[C0] ball.ps1 exit=0；ctest -j 8 117/117；graphics 191/8114、finalization 23/108、
+  capabilities 65/433。
+[格式] test_graphics.cpp / finalization.h / finalization.cpp 被 edit 改成纯 LF，
+  已整文件转回 CRLF（8029/0、160/0、284/0），`git diff --stat` 仍只显示新增行。
+[未验证] 真机上服务器是否因此提高帧率；maxUnacknowledgedFrameCount=2 的最优值。

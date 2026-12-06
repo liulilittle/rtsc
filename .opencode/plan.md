@@ -985,3 +985,56 @@ batch994/995 连续发现两处“能力位用错编号”。本轮把 `capabili
 
 ### 结论
 `capabilities.h` 的常量核对完毕，无第三处编号错误。
+
+
+## Batch997：Surface Commands 帧从不回 ACK，服务器只能整体降速 [x]
+
+### 起因
+batch994/995 修好能力位后，逐项核对“宣告了某个能力就必须履行对应义务”。
+Surface Commands 的 Frame Marker END 有强制义务：[MS-RDPRFX] 2.2.3.1 规定
+客户端在呈现该帧后**必须**发送 TS_FRAME_ACKNOWLEDGE_PDU。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`src/client/graphics.cpp:992-997` 解析 END 后只调用 `CloseFrame()`，
+  丢弃 `frameId`；全仓库 grep `FrameAcknowledge` 只命中 RDPGFX 管线
+  （`rdpgfx_client.cpp:215`，由 `RTSC_ENABLE_GFX` 启用的另一条路径），
+  慢路径 Surface Commands 完全没有 ACK。
+- 原因：实现了帧的**接收**语义（合并 dirty、延迟发布），没实现帧的**应答**语义。
+- 后果（规范原文）：服务器的 ACK 窗口机制无法工作，只能“slows down its frame
+  rate (or stops completely)”。用户可感知为拖动窗口时整体卡顿/掉帧。
+- 错误假设：以为“帧边界”只是客户端内部的重绘节流问题，与服务器节流无关。
+- 防再犯：宣告一个能力集后，必须逐条核对规范中该能力带来的**双向义务**。
+
+### 修复
+1. `ShareDataPduType::kFrameAcknowledge = 0x38`（PDUTYPE2_FRAME_ACKNOWLEDGE）。
+2. `BuildFrameAcknowledgePdu(pdu_source, share_id, frame_id)`：18 字节 share
+   data header + 4 字节 frameID。
+3. `ConnectionDriver::share_id()`：从 Demand Active 保存的 shareId 暴露出来。
+4. `GraphicsPipeline`：`CloseFrame` 成功时记录 `last_completed_frame_id_`，
+   新增 `last_completed_frame_id()` / `TakeCompletedFrameId()`（取走即清空，
+   保证一帧只确认一次）。
+5. `Client::SendFrameAcknowledge(transport, frame_id, error)`：shareId 为 0
+   时安全返回（无活动 share，服务器无从匹配）。
+6. `FrameAcknowledgeCapabilitySet`（8 字节，maxUnacknowledgedFrameCount 默认 2）
+   并在 `BuildDefaultClientCapabilities` 中宣告。
+7. 主循环：每帧呈现后取走 id 并 ACK；失败打印 `frame acknowledge failed`。
+
+### 验证
+- 红证 `frame_acknowledge_pdu_carries_the_frame_id`（协议字节：wire[14]==0x38，
+  尾部 4 字节小端 frameID）。
+- 红证 `frame_acknowledge_pdu_accepts_the_ack_all_id`（0xFFFFFFFF）。
+- 红证 `graphics_frame_marker_keeps_the_frame_id_for_acknowledgement`
+  （BEGIN 不产生 id、END 产生、取走即清、后续帧覆盖、无 BEGIN 的 END 不产生）。
+- 红证 `default_client_set_advertises_frame_acknowledge`（能力集存在、8 字节、
+  计数非 0、与 Surface Commands 并存）。
+- 变异：枚举值改 0x39 → 1 红；`TakeCompletedFrameId` 不清空 → 1 红；
+  移除能力集宣告 → 1 红。均已恢复。
+- 端到端（合成服务端，不发 Frame Marker）：`dirty 1920x1080 calls 1` 无回归，
+  无 `frame acknowledge failed`，`out_bytes=0`（无 id 可确认，正确）。
+- C0：`ball.ps1` exit=0；`ctest -j 8` 117/117；
+  graphics 191/8114、finalization 23/108、capabilities 65/433。
+
+### 未验证
+- 真实 Windows 主机上服务器是否因此提高帧率窗口。需要真机抓包确认
+  TS_FRAME_ACKNOWLEDGE_PDU 与后续帧间隔的关系。
+- `maxUnacknowledgedFrameCount = 2` 是保守提示值，最优值需实测。

@@ -843,8 +843,27 @@ CapabilitySet SurfaceCommandsCapabilitySet::encode() const {
     return MakeSet(CapabilityType::kSurfaceCommands, b);
 }
 
-// ---- Large Pointer --------------------------------------------------------
+// ---- Frame Acknowledge ----------------------------------------------------
 
+Status FrameAcknowledgeCapabilitySet::parse(
+    const CapabilitySet& set, FrameAcknowledgeCapabilitySet& out) {
+    out = FrameAcknowledgeCapabilitySet{};
+    if (const Status s = Expect(set, CapabilityType::kFrameAcknowledge);
+        s != Status::Ok) {
+        return s;
+    }
+    if (set.data.size() < 4) return Status::InvalidLength;
+    out.max_unacknowledged_frame_count = FieldU32(set, 0);
+    return Status::Ok;
+}
+
+CapabilitySet FrameAcknowledgeCapabilitySet::encode() const {
+    ByteWriter b;
+    b.u32le(max_unacknowledged_frame_count);
+    return MakeSet(CapabilityType::kFrameAcknowledge, b);
+}
+
+// ---- Large Pointer --------------------------------------------------------
 Status LargePointerCapabilitySet::parse(const CapabilitySet& set,
                                         LargePointerCapabilitySet& out) {
     out = LargePointerCapabilitySet{};
@@ -1019,6 +1038,11 @@ BitmapCacheRev2CapabilitySet rev2;
     // capability set the server never sends them (it would use the older
     // Update PDUs the NSCodec path already covers).
     sets.push_back(SurfaceCommandsCapabilitySet().encode());
+    // Frame Acknowledge ([MS-RDPRFX] 2.2.1.3): the client acknowledges every
+    // Surface Commands frame it presents, so it must advertise that it does.
+    // Without this set a server has no reason to expect an acknowledgement and
+    // can only pace frames by throttling the session.
+    sets.push_back(FrameAcknowledgeCapabilitySet().encode());
 
     // Large Pointer ([MS-RDPBCGR] 2.2.7.2.9): the pipeline decodes
     // TS_LARGEPOINTERATTRIBUTE and draws the cached pointer shape, so the set is

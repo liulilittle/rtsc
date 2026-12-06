@@ -210,6 +210,15 @@ class ConnectionDriver {
                 proto::InputCapabilitySet::kInputFlagFastPathInput2) != 0;
     }
 
+    // The shareId the server assigned in its Demand Active PDU
+    // ([MS-RDPBCGR] 2.2.1.13.1), or 0 before the session is active. Every
+    // client-to-server share data PDU must echo it; a client that sends 0 has
+    // its PDU rejected by the server's share check.
+    uint32_t share_id() const {
+        if (session_ == nullptr) return 0;
+        return session_->state().share_id;
+    }
+
     // Whether the server advertised INPUT_FLAG_MOUSEX (0x0004) in its Input
     // Capability Set. X1/X2 buttons exist only in the Extended Mouse Event, so a
     // server that did not set this flag cannot decode them; the encoder must drop

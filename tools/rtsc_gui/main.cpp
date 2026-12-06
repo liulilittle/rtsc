@@ -4706,6 +4706,23 @@ reconnecting = false;
                     frame_ring.erase(frame_ring.begin());
                 }
                 client.NoteFrame();
+                // [MS-RDPRFX] 2.2.3.1: once a Frame Marker frame has been
+                // presented, the client owes the server an acknowledgement for
+                // that frameID. The server uses the acknowledgements to decide
+                // how many frames it may keep in flight; a client that never
+                // answers leaves it with no choice but to throttle the whole
+                // session, which is what a user feels as a stuttering desktop.
+                // Taking the id clears it, so a frame is acknowledged once.
+                const uint32_t acked_frame_id =
+                    client.graphics().TakeCompletedFrameId();
+                if (acked_frame_id != 0) {
+                    std::string ack_error;
+                    if (!client.SendFrameAcknowledge(*transport, acked_frame_id,
+                                                     ack_error)) {
+                        std::printf("frame acknowledge failed: %s\n",
+                                    ack_error.c_str());
+                    }
+                }
             }
         }
 

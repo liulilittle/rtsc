@@ -1121,6 +1121,32 @@ RTSC_TEST(default_client_set_advertises_surface_commands) {
     CHECK(found);
 }
 
+// [MS-RDPRFX] 2.2.1.3 + 2.2.3.1: the client acknowledges every Surface Commands
+// frame it presents, so it must advertise TS_FRAME_ACKNOWLEDGE_CAPABILITYSET.
+// Sending acknowledgements without advertising them, or advertising with a zero
+// hint, leaves the server nothing to pace frames with.
+RTSC_TEST(default_client_set_advertises_frame_acknowledge) {
+    const auto sets = BuildDefaultClientCapabilities(1280, 1024, 32, false);
+    bool found = false;
+    for (const auto& set : sets) {
+        if (set.type != CapabilityType::kFrameAcknowledge) continue;
+        CHECK_EQ(set.wire_size(), static_cast<size_t>(8));
+        FrameAcknowledgeCapabilitySet ack;
+        CHECK(FrameAcknowledgeCapabilitySet::parse(set, ack) == Status::Ok);
+        // 0 is legal but useless: it only says "the client acknowledges frames".
+        CHECK(ack.max_unacknowledged_frame_count != 0);
+        found = true;
+    }
+    CHECK(found);
+    // And it must be advertised alongside the Surface Commands set that makes
+    // frame markers exist in the first place.
+    bool surface = false;
+    for (const auto& set : sets) {
+        if (set.type == CapabilityType::kSurfaceCommands) surface = true;
+    }
+    CHECK(surface);
+}
+
 // The encoded set is a fixed 12 bytes (4 header + cmdFlags + reserved).
 RTSC_TEST(surface_commands_encode_is_12_bytes) {
     SurfaceCommandsCapabilitySet sc;

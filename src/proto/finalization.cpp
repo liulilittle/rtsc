@@ -269,4 +269,16 @@ std::vector<uint8_t> BuildSlowPathDataPdu(uint16_t pdu_source, uint32_t share_id
     return w.take();
 }
 
+std::vector<uint8_t> BuildFrameAcknowledgePdu(uint16_t pdu_source,
+                                              uint32_t share_id,
+                                              uint32_t frame_id) {
+    // [MS-RDPRFX] 2.2.3.1: the body after the 18-byte share data header is the
+    // frameID alone, little endian.
+    ByteWriter body;
+    body.u32le(frame_id);
+    return BuildSlowPathDataPdu(pdu_source, share_id, 0x01,
+                                ShareDataPduType::kFrameAcknowledge,
+                                body.take());
+}
+
 }  // namespace rtsc::proto

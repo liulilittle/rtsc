@@ -991,10 +991,16 @@ int GraphicsPipeline::ApplySurfaceCommands(
                                action == proto::kFrameActionFirst;
             const bool closes = action == proto::kFrameActionEnd ||
                                 action == proto::kFrameActionLast;
+            // frameId follows frameAction: frameAction(2) + frameId(4).
+            const uint32_t frame_id =
+                static_cast<uint32_t>(cmd.data[2]) |
+                (static_cast<uint32_t>(cmd.data[3]) << 8) |
+                (static_cast<uint32_t>(cmd.data[4]) << 16) |
+                (static_cast<uint32_t>(cmd.data[5]) << 24);
             if (opens) {
                 OpenFrame();
             } else if (closes) {
-                CloseFrame();
+                if (CloseFrame()) last_completed_frame_id_ = frame_id;
             } else {
                 ++frame_marker_reject_count_;
             }

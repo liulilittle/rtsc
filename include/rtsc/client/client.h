@@ -249,6 +249,16 @@ class Client {
     // server's capability. Returns false with `error` set on a write failure.
     bool SendPauseKey(net::Transport& transport, std::string& error);
 
+    // Sends TS_FRAME_ACKNOWLEDGE_PDU ([MS-RDPRFX] 2.2.3.1) for a Frame Marker
+    // this client has finished presenting. The server uses the acknowledgement
+    // to pace how many frames it keeps in flight; without it the server can only
+    // throttle the session as a whole, which the operator sees as the desktop
+    // stuttering. `frame_id` is 0xFFFFFFFF to acknowledge every in-flight frame.
+    // Returns false with `error` set on a write failure; a PDU the security
+    // layer drops (no active share) is reported as success with nothing sent.
+    bool SendFrameAcknowledge(net::Transport& transport, uint32_t frame_id,
+                              std::string& error);
+
     ui::Surface& surface() { return graphics_.surface(); }
     GraphicsPipeline& graphics() { return graphics_; }
     bool active() const { return driver_.session_active(); }

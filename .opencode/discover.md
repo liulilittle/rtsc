@@ -1328,3 +1328,28 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
   真实客户端路径 capabilities.cpp:903 用的是字面量 0x0001，本来就对。
 [下一步] 修正常量后仍需验证服务端是否会因此切换输出路径——当前服务端 SendFrame
   仍走慢路径 bitmap（server.cpp:1919-1938），这是一件独立的事。
+
+
+## Batch997 失败与纠正档案
+
+[尝试] 用 `header.pdu_type2 == ShareDataPduType::kFrameAcknowledge` 作为红证断言，
+  再用「把枚举值改错」做变异验证。
+[错误] 变异（0x38 → 0x37，与 kMonitorLayout 重复）后测试**仍然全绿**。
+  枚举重复值时两侧读到同一个整数，`==` 永远成立——断言被枚举自身短路了。
+[下一步] 协议字段必须断言线上字节偏移与值（本例 wire[14]==0x38），不能断言枚举相等。
+
+[尝试] 第一次把 pduType2 的偏移算成 12（6 控制头 + 4 share_id + 1 pad1 + 1 stream_id）。
+[错误] 漏了 2 字节 uncompressedLength，实际偏移 14。测试报 got 4（那是
+  SharePduType::kData 的值），才定位到偏移错。
+[下一步] 结构体字段偏移必须对照 parse() 的读取顺序逐项累加，不能凭记忆。
+
+[尝试] 只实现 `GraphicsPipeline` 的帧 id 记录，就认为“ACK 已实现”。
+[错误] 主循环从未取走 id，`SendFrameAcknowledge` 没有任何调用者 —— 即 V8
+  「定义但产品代码零引用即未落地」。且 `FrameAcknowledgeCapabilitySet` 也未宣告，
+  服务器根本不会期待 ACK。
+[下一步] 新增协议动作必须核验三件事：能力宣告、发送路径、调用点；缺一即未落地。
+
+[尝试] 用 edit 工具修改 CRLF 文件（test_graphics.cpp 等）。
+[错误] 整文件被改成纯 LF：test_graphics.cpp 从 7993 CRLF 变 0 CRLF。
+  `git diff --stat` 仍只显示 36 行新增，说明内容没丢，但行尾被整体改写。
+[下一步] 编辑后必须核对 CRLF/LFonly 计数，与 HEAD 基线比对，必要时整文件转回。

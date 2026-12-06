@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "rtsc/proto/finalization.h"
 #include "rtsc/proto/input.h"
 #include "rtsc/proto/mcs.h"
 #include "rtsc/proto/output.h"
@@ -877,6 +878,21 @@ bool Client::SendPauseKey(net::Transport& transport, std::string& error) {
     const auto pdu = driver_.server_supports_fastpath_input()
                          ? proto::EncodeFastPathInputPdu(proto::EncodePauseKey())
                          : EncodeSlowPathPauseKey();
+    return SendPdu(transport, pdu, error);
+}
+
+bool Client::SendFrameAcknowledge(net::Transport& transport, uint32_t frame_id,
+                                std::string& error) {
+    // pduSource is the client's own MCS channel id, the same one every other
+    // client-to-server share PDU carries.
+    const uint32_t share_id = driver_.share_id();
+    if (share_id == 0) {
+        // No active share yet: there is nothing the server could match this
+        // acknowledgement against, and sending shareId 0 would be rejected.
+        return true;
+    }
+    const auto pdu = proto::BuildFrameAcknowledgePdu(
+        driver_.user_channel_id(), share_id, frame_id);
     return SendPdu(transport, pdu, error);
 }
 
