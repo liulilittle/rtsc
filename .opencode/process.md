@@ -1141,3 +1141,19 @@ batch977（2026-11-08）远端指针"报了却没画"
 [格式] capabilities.h / test_capabilities.cpp 改动前后均纯 CRLF（564/0、1268/0）。
 [技术细节] 常量断言在 /WX 下触发 C4127（常量条件），改用 volatile 局部变量承载。
 [未验证] 合成服务端宣告修正后客户端是否改走 fast-path（服务端仍走慢路径 bitmap）。
+
+
+## Batch996 进度
+
+[方法] V7 同型排查：把 capabilities.h 全部 static constexpr 协议常量逐组对照官方规范。
+[结果] 除 batch994（Surface Commands cmdFlags）与 batch995（General extraFlags）已修的两处，
+  其余全部正确：Order orderFlags/orderSupportExFlags、Input inputFlags、
+  BitmapCacheRev2 CacheFlags、Font、GlyphSupportLevel、LargePointer、Sound、位图压缩类型。
+[未覆盖] IME 组（0x00000001..0x00000080）未逐位核对，不影响渲染路径。
+[旁证复核] test_graphics.cpp:7828-7903 覆盖 FrameMarker 的 BEGIN/END 与 FIRST/LAST、
+  重开帧自动 CloseFrame 并发布、END 早于 BEGIN 拒绝计数 → batch994 的“协议边界优先”
+  有可靠底层支撑。
+[记录未改] 客户端未宣告 NO_BITMAP_COMPRESSION_HDR（0x0400），而 graphics.cpp:955 已实现
+  置位时跳过 8 字节头的分支。不宣告是安全的（服务端保留头部，走另一分支），
+  仅每块多 8 字节。属带宽微优化，不是缺陷。
+[结论] capabilities.h 常量核对收口，无第三处编号错误。

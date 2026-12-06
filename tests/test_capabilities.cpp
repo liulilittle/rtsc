@@ -372,6 +372,30 @@ RTSC_TEST(input_set_is_88_bytes_and_requires_scancodes) {
     CHECK_EQ(back.ime_file_name.size(), static_cast<size_t>(64));
 }
 
+RTSC_TEST(input_set_flags_use_the_specification_bits) {
+    // [MS-RDPBCGR] 2.2.7.1.6 inputFlags. Two neighbouring flags in this field
+    // have already been confused once each elsewhere in this header (the Surface
+    // Commands ids vs flags, and 0x0400 vs 0x0001 in extraFlags), so the input
+    // literals are pinned here as well. Read through volatile so /WX does not
+    // fold the comparison into a C4127 constant condition.
+    volatile uint32_t scancodes = InputCapabilitySet::kInputFlagScancodes;
+    volatile uint32_t mousex = InputCapabilitySet::kInputFlagMouseX;
+    volatile uint32_t fastpath = InputCapabilitySet::kInputFlagFastPathInput;
+    volatile uint32_t unicode = InputCapabilitySet::kInputFlagUnicode;
+    volatile uint32_t fastpath2 = InputCapabilitySet::kInputFlagFastPathInput2;
+    volatile uint32_t relative = InputCapabilitySet::kInputFlagMouseRelative;
+    volatile uint32_t hwheel = InputCapabilitySet::kInputFlagMouseHWheel;
+    volatile uint32_t qoe = InputCapabilitySet::kInputFlagQoeTimestamps;
+    CHECK_EQ(static_cast<unsigned long long>(scancodes), 0x1ull);
+    CHECK_EQ(static_cast<unsigned long long>(mousex), 0x4ull);
+    CHECK_EQ(static_cast<unsigned long long>(fastpath), 0x8ull);
+    CHECK_EQ(static_cast<unsigned long long>(unicode), 0x10ull);
+    CHECK_EQ(static_cast<unsigned long long>(fastpath2), 0x20ull);
+    CHECK_EQ(static_cast<unsigned long long>(relative), 0x80ull);
+    CHECK_EQ(static_cast<unsigned long long>(hwheel), 0x100ull);
+    CHECK_EQ(static_cast<unsigned long long>(qoe), 0x200ull);
+}
+
 RTSC_TEST(input_set_advertises_and_roundtrips_hwheel_flag) {
     // The client can emit PTRFLAGS_HWHEEL, so its own Input capability set must
     // claim INPUT_FLAG_MOUSE_HWHEEL (0x0100) and the parse must preserve it.

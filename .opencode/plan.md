@@ -946,3 +946,42 @@ batch994 修好 Surface Commands 能力位后，按“同类缺陷扫查”（V7
 - 合成服务端宣告修正后，客户端是否因此改走 fast-path 输出路径（服务端目前
   的 `SendFrame` 仍走慢路径 bitmap，见 server.cpp:1919-1938）。**未验证**，
   这是服务端输出侧的另一件事，不影响真机。
+
+
+## Batch996：协议常量全量核对（V7 同型排查收口）[x]
+
+### 起因
+batch994/995 连续发现两处“能力位用错编号”。本轮把 `capabilities.h` 里
+**全部** `static constexpr` 协议常量逐一对照官方规范核实，确认是否还有第三处。
+
+### 核对结果（逐组与权威对照）
+全部与规范一致，除 batch994/995 已修的两处：
+- General extraFlags：0x0001 / 0x0004 / 0x0010 / 0x0400 —— 已修（995）。
+- Surface Commands cmdFlags：0x0002 / 0x0010 / 0x0040 —— 已修（994）。
+- Order orderFlags：NEGOTIATEORDERSUPPORT 0x0002、ZEROBOUNDSDELTASUPPORT 0x0008、
+  COLORINDEXSUPPORT 0x0020（本文件未定义）、SOLIDPATTERNBRUSHONLY 0x0040 —— 正确。
+- orderSupportExFlags：CACHE_BITMAP_REV3 0x0002 —— 正确。
+- Input inputFlags：SCANCODES 0x0001、MOUSEX 0x0004、FASTPATH_INPUT 0x0008、
+  UNICODE 0x0010、FASTPATH_INPUT2 0x0020、MOUSE_RELATIVE 0x0080、
+  MOUSE_HWHEEL 0x0100、QOE_TIMESTAMPS 0x0200 —— 全部正确。
+- BitmapCacheRev2 CacheFlags：PERSISTENT_KEYS 0x0001、ALLOW_WAITING_LIST 0x0002 —— 正确。
+- Font fontSupportFlags：FONTSUPPORT_FONTLIST 0x0001 —— 正确。
+- GlyphSupportLevel：0x0000..0x0003 —— 正确（本客户端宣告 0，即不缓存字形）。
+- LargePointer：96x96 0x0001 —— 正确（未宣告 384x384 0x0002）。
+- Sound：SOUND_BEEPS_FLAG 0x0001 —— 正确。
+- 位图压缩类型 kNoComp/kComprSc/kComprCs8k：0/1/2 —— 正确。
+- IME 组（0x00000001..0x00000080）：未逐位核对，不影响渲染路径。**未验证**。
+
+### 另一项发现（未修改，仅记录）
+- 客户端未宣告 `NO_BITMAP_COMPRESSION_HDR`（0x0400），而 `graphics.cpp:955`
+  已实现"标志置位则跳过 8 字节 Compressed Data Header"的解析分支。
+- 不宣告是**安全的**（服务端会保留该头，解析走另一分支，结果相同），
+  只是每块多 8 字节。属于带宽微优化，不是缺陷，本轮不动。
+
+### 帧边界管线已有测试覆盖（复核，非新增）
+`test_graphics.cpp:7828-7903` 覆盖 BEGIN/END 与 FIRST/LAST 两种动作、
+重开帧时自动 CloseFrame 并发布、END 早于 BEGIN 时拒绝并计数。
+所以 batch994 的“协议边界优先”有可靠的底层支撑。
+
+### 结论
+`capabilities.h` 的常量核对完毕，无第三处编号错误。
