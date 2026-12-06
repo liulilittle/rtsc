@@ -2009,6 +2009,53 @@ const size_t send = src.find("client.SendInput(", call);
     CHECK(send == std::string::npos || cont < send);
 }
 
+// batch992: --ui-debug-port is an automated run: nobody is sitting in front of
+// the window to dismiss a modal box. A modal dialog that opens there blocks the
+// render loop for the rest of the run -- every later debug command answers
+// "a modal dialog is open", i.e. the whole session becomes unverifiable. The
+// save-as commands already gate their dialogs on ModalReportsAllowed(); the two
+// remaining modal entry points (help/about and connection info) were left
+// ungated, so injecting kCmdHelp in a --ui-debug-port run was a one-way trap.
+RTSC_TEST(gui_modal_dialogs_are_gated_for_automation) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_modal_dialogs_are_gated_for_automation",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+
+    // For each modal entry point, the call must sit inside a branch that also
+    // tests the automation gate. `call` is the dialog invocation; `gate` is the
+    // nearest ModalReportsAllowed() before it, and there must be no `continue`
+    // or closing brace boundary between them that would put them in different
+    // scopes.
+    struct ModalSite {
+        const char* name;
+        const char* call;
+    };
+    const ModalSite sites[] = {
+        {"help", "ShowHelpDialog("},
+        {"connection info", "ShowConnectionInfoDialog("},
+    };
+    for (const ModalSite& site : sites) {
+        const size_t call = src.find(site.call);
+        CHECK(call != std::string::npos);
+        if (call == std::string::npos) continue;
+        // The gate must appear before the call and within the same statement
+        // block (no `continue;` between them).
+        const size_t gate = src.rfind("ModalReportsAllowed()", call);
+        const bool gated = gate != std::string::npos;
+        CHECK(gated);
+        if (!gated) continue;
+        const size_t between_continue = src.find("continue;", gate);
+        const bool same_block =
+            between_continue == std::string::npos || between_continue > call;
+        CHECK(same_block);
+    }
+}
+
 // Under /multimon the front-end owns several Window objects sharing one RDP
 // session. The Win-key route and the fullscreen/smart-card menu ticks are
 // session-wide decisions, so the dispatch bank must broadcast them to every

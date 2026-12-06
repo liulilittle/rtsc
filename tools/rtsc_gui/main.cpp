@@ -4009,8 +4009,21 @@ reconnecting = false;
                 // about box and not a Windows Help viewer.
                 if (ev.kind == rtsc::ui::InputEvent::Kind::kUiCommand &&
                     ev.command == rtsc::ui::kCmdHelp) {
-                    rtsc::gui::ShowHelpDialog(windows[0]->native_handle(),
-                                              kVersion, &dbg_queue);
+                    // batch992: --ui-debug-port is an automated run with nobody
+                    // to dismiss a modal box, so opening one there would block
+                    // the render loop and turn every later debug command into
+                    // "a modal dialog is open" -- a one-way trap. The save-as
+                    // commands already gate on this; the two remaining modal
+                    // entry points now do too.
+                    if (rtsc::gui::ModalReportsAllowed()) {
+                        rtsc::gui::ShowHelpDialog(windows[0]->native_handle(),
+                                                  kVersion, &dbg_queue);
+                    } else {
+                        std::printf(
+                            "help: no dialog in automation mode "
+                            "(version %s)\n",
+                            kVersion);
+                    }
                     continue;
                 }
                 // Windows-key routing is a window-owner command the view menu
@@ -4282,8 +4295,23 @@ reconnecting = false;
                             input, std::time(nullptr));
                     };
 #if defined(_WIN32)
-                    rtsc::gui::ShowConnectionInfoDialog(
-                        windows[wi]->native_handle(), collect, &dbg_queue);
+                    // batch992: same automation gate as the help dialog. An
+                    // unwanted modal here also blocks the render loop for the
+                    // rest of an automated run.
+                    if (rtsc::gui::ModalReportsAllowed()) {
+                        rtsc::gui::ShowConnectionInfoDialog(
+                            windows[wi]->native_handle(), collect, &dbg_queue);
+                    } else {
+                        // Print the same facts the dialog would show, so an
+                        // automated run still gets an answer.
+                        const rtsc::client::SessionInfo info = collect();
+                        std::printf(
+                            "connection info: %s | session %s | %s | %s\n",
+                            info.remote_computer.c_str(),
+                            info.remote_session_type.c_str(),
+                            info.transport_protocol.c_str(),
+                            info.frame_rate.c_str());
+                    }
 #else
                     (void)collect;
                     std::printf("connection info: no dialog backend on this "

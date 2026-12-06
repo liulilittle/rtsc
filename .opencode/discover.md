@@ -1225,3 +1225,25 @@ tsc-recording-20261125-070809.(扩展名被截断),测试先失败才发现。[�
 
 [事实] 987/988 的帧闸门只覆盖 Fast-Path Frame Marker 与 RDPGFX START/END_FRAME；合成服务端两者都不发，默认走经典慢路径位图，无任何帧边界。
 [下一步] 若要在经典路径做真正的帧合并，需要一个可观测的“帧完整”判据（协议无此字段），或改为按时间窗口合并——两者都需真实会话取证。
+
+
+## Batch992 失败与纠正档案
+
+[尝试] 端到端只验证“命令注入返回 ok=True”就判定控件有效。
+[错误] `ok=True injected=1` 只说明事件进了窗口队列，不代表有可观察效果。HELP/CONNINFO 的 ok=True 之后紧接着所有命令都失败。
+[下一步] UI 控件验证必须“注入 → 读状态 → 判断状态真的变了”，而不是看注入回执。
+
+[尝试] 看到 `a modal dialog is open; only dialog commands are available` 就认为是 UI 卡死。
+[错误] 这是 batch986 的有意设计：模态时显式拒绝而非超时。真正的缺陷是“自动化模式下根本不该弹模态”。
+[下一步] 区分“诚实拒绝”与“设计错误”；判断标准是：该模态在无人值守场景是否应存在。
+
+[尝试] 在 CONNINFO 非模态分支里打印 `info.port` / `info.protocol` / `info.desktop_width` / `info.frames_per_second`。
+[错误] `SessionInfo` 里全是**已格式化的字符串**字段（`remote_computer`/`remote_session_type`/`transport_protocol`/`frame_rate`），没有这些数值字段。编造接口。
+[下一步] 引用结构体字段前必须先读其定义；编译能抓住，但不应靠编译器抓。
+
+[尝试] 复用 `.opencode/backups/main.b990.*` 的旧备份名做新备份。
+[错误] 会覆盖上一批次的可回溯证据。
+[下一步] 备份文件名必须带当前批次号与时间戳（`main.b992.cpp.<ts>`）。
+
+[事实] 12 个 UI 命令已有接线与实现（main.cpp + window_win32.cpp 均有引用），缺的是逐个“效果”验证。
+[下一步] SEND_CTRL_ALT_DEL(19)/SEND_PAUSE(22)/DISCONNECT(26) 需要真实服务端确认远端行为，合成服务端只能确认“已发送”。

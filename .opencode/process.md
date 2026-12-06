@@ -1060,3 +1060,17 @@ batch977（2026-11-08）远端指针"报了却没画"
 [C0] ball.ps1 exit=0 无 error/warning；ctest 117/117。
 [修正] discover.md 缺结尾换行导致 `agent_memory_files_stay_valid_utf8` 红；已补。
 [未验证] 撕裂真正机制。
+
+
+## Batch992 进度
+
+[方法] 用 `/debug` 注入 12 个 uicommand，逐个读 `state` 对比，验证“UI 模式控件必须有效果”。
+[结果-正常] FIT(14) fit=true；SMART(15) fit 翻转；FULL(16) fullscreen 翻转两次；SCARD(18) smart_card false；WINKEY(25) 0→1→2→0 四态循环；ZOOM 预设(3) 生效。
+[结果-缺陷] CONNINFO(17)、HELP(21) 之后调试通道被拒：`a modal dialog is open; only dialog commands are available`。
+[根因] 两处直接调用模态对话框，未过 `ModalReportsAllowed()`；`--ui-debug-port` 下无人关闭 → 永久锁死。
+[修复] 两处改为闸门保护；自动化时 HELP 打印版本、CONNINFO 打印 SessionInfo 摘要（只用真实字符串字段）。
+[红证] `gui_modal_dialogs_are_gated_for_automation`：修复前 2 断言红。
+[端到端] 修复后注入 HELP → `ping`/`state` 恢复正常（ok=True zoom=1），日志 `help: no dialog in automation mode (version rtsc_gui 0.1.0)`。
+[变异] `if (true)` 替掉闸门 → 1 断言红；恢复后绿。
+[C0] ball.ps1 exit=0；ctest 117/117。
+[未验证] SEND_CTRL_ALT_DEL(19)/SEND_PAUSE(22)/DISCONNECT(26) 的远端效果（需真实服务端）；撕裂真因。

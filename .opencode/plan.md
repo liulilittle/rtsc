@@ -743,3 +743,40 @@ batch984(2026-11-08)：大剪贴板 + 死 socket 导致 UI 帧率 694→1.1
 下一步：
 1. 撕裂真正机制未定位——需在可达的真实 RDP 主机上用 `--ui-debug-port` 观察 `present`/`dirty` 时序，或复现“远端窗口拖动”的连续更新流。**未验证**。
 2. `/multimon` 端到端（合成服务端仅单显示器）。**未验证**。
+
+
+## Batch992：自动化模式下帮助/连接信息对话框会卡死整条调试通道 [x]
+
+### 起因
+逐项端到端验证“所有 UI 模式控件必须有效果”：用 `/debug` 注入 12 个 uicommand 并读 `state` 对比。
+结果：FIT(14)/SMART(15)/FULL(16)/SCARD(18)/WINKEY(25 四态循环)/缩放预设 全部状态真实改变；
+CONNINFO(17) 与 HELP(21) 之后调试通道被阻塞。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`main.cpp` 的 `ShowHelpDialog(...)` 与 `ShowConnectionInfoDialog(...)` 直接调用，未过闸门。
+- 原因：两个对话框内部持有模态消息循环（`PeekMessageW` + `DrainCommands` + `Sleep(10)`），并在期间对队列里的一切命令回 `"a modal dialog is open; only dialog commands are available"`。
+- 原意图（batch986）：模态时不伪装超时，显式拒绝——这本身是对的。
+- 错误假设：以为“有内部 drain 就够了”。在 `--ui-debug-port` 自动化运行里根本没人关闭对话框，所以拒绝是**永久**的：注入 HELP 即把整条调试通道单向锁死。
+- 防再犯：`--ui-debug-port` 的语义是“无人值守”，而 989 已确立“自动化不许弹模态”。所有模态入口必须共用 `ModalReportsAllowed()` 闸门，而不是各自实现 drain。
+
+### 修复
+两处调用改为 `ModalReportsAllowed() ? <对话框> : <非模态输出>`：
+- HELP：打印 `help: no dialog in automation mode (version …)`。
+- CONNINFO：调用 `collect()` 后打印 `connection info: <remote> | <session type> | <protocol> | <fps>`（只用 `SessionInfo` 真实存在的字符串字段）。
+交互式（无 debug 端口）行为不变。
+
+### 验证
+- 红证 `gui_modal_dialogs_are_gated_for_automation`（源码结构断言：每个模态调用点前必须有 `ModalReportsAllowed()` 且同一语句块内无 `continue` 分隔）。修复前 2 断言红，修复后绿。
+- 端到端：`--ui-debug-port` 下注入 HELP 后，`ping` 与 `state` 均恢复（`ok=True zoom=1`），日志出现 `help: no dialog in automation mode`。
+- 变异：`if (ModalReportsAllowed())` → `if (true)` 使红证变红（1 断言）；恢复后绿。
+- C0：`ball.ps1` exit=0 无 error/warning；`ctest -j 8` 117/117。
+
+### 12 个 UI 命令端到端实测结果
+FIT/SMART/FULL/SCARD/WINKEY(4 循环)/ZOOM 预设：状态真实改变，`ok=True`。
+CONNINFO/HELP：修复后不再阻塞，改为输出文本。
+SAVE_SCREENSHOT(23)/SAVE_CONNECTION_FILE(24)：989 已验证自动化下走 `DefaultSavePath` 并落盘。
+SEND_CTRL_ALT_DEL(19)/SEND_PAUSE(22)/DISCONNECT(26)：发送/关闭路径，需要真实服务端确认远端效果，**未验证**。
+
+下一步：
+1. 撕裂真因仍未定位（需真实主机）。
+2. SEND_CTRL_ALT_DEL / SEND_PAUSE 的远端效果未验证。
