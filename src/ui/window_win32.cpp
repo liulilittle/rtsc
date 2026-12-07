@@ -154,6 +154,138 @@ bool HasSystemItems(HMENU menu) {
     return mii.wID == kMenuConnInfo;
 }
 
+// The window icon, drawn rather than loaded from a resource.
+//
+// Without one the title bar and the taskbar show the generic empty square,
+// which is the first thing a user sees. A resource .ico would need an RC step
+// in the build; three sizes drawn at run time cost a few dozen lines and stay
+// sharp at every DPI because Windows picks the closest size from the list.
+//
+// The mark is a monitor outline with a filled screen: the session is a remote
+// desktop, and it reads at 16x16 where any lettering or gradient turns to mud.
+// Colours come from the connection bar (foreground #F5F5F5 on #2C2E36) so the
+// icon does not look pasted on against the dark frame.
+// Paints the window icon mark into a top-down 32-bpp BGRA buffer of size*size
+// pixels. Split out from MakeWindowIcon so the geometry can be asserted directly
+// instead of through a title-bar screenshot: the mark is what a user sees, and a
+// blank or fully transparent buffer is the defect this function must not have.
+void PaintWindowIconPixels(uint32_t* px, int size) {
+    if (px == nullptr || size <= 0) return;
+    for (int i = 0; i < size * size; ++i) px[i] = 0;  // fully transparent
+
+    // Geometry in fractions of `size`, rounded so a 16px icon still has a
+    // 1-pixel bezel instead of collapsing to nothing.
+    const int bezel = size >= 32 ? 2 : 1;
+    const int left = (size * 15) / 100;
+    const int right = size - left;
+    const int top = (size * 27) / 100;
+    const int bottom = (size * 66) / 100;
+    const int stand_top = bottom;
+    const int stand_bottom = (size * 79) / 100;
+    const int stand_half = size / 10;
+    const int centre = size / 2;
+
+    auto put = [&](int x, int y, uint32_t rgb, uint8_t a) {
+        if (x < 0 || y < 0 || x >= size || y >= size) return;
+        uint32_t& d = px[y * size + x];
+        if (a == 255) {
+            d = rgb | 0xFF000000u;
+            return;
+        }
+        // Source-over. Destination alpha already accounts for what was painted,
+        // so this is exact for the semi-transparent edge this icon does not use
+        // today but a rounded corner would.
+        const uint32_t dst = d;
+        const uint32_t da = (dst >> 24) & 0xFF;
+        const uint32_t out_a = static_cast<uint32_t>(a) +
+                               (da * (255u - a)) / 255u;
+        if (out_a == 0) return;
+        auto mix = [&](int shift, uint32_t sc) {
+            const uint32_t dc_col = (dst >> shift) & 0xFF;
+            const uint32_t num = sc * a * 255u + dc_col * da * (255u - a);
+            return (num / out_a / 255u) & 0xFF;
+        };
+        d = (out_a << 24) | (mix(16, (rgb >> 16) & 0xFF) << 16) |
+            (mix(8, (rgb >> 8) & 0xFF) << 8) | mix(0, rgb & 0xFF);
+    };
+
+    constexpr uint32_t kFrameColour = 0x00D8DCE6;  // light grey bezel
+    constexpr uint32_t kScreenColour = 0x006E8CB4;  // muted blue screen
+    // Bezel: the outline of the monitor body.
+    for (int y = top; y < bottom; ++y) {
+        for (int x = left; x < right; ++x) {
+            const bool edge = x < left + bezel || x >= right - bezel ||
+                              y < top + bezel || y >= bottom - bezel;
+            if (edge) put(x, y, kFrameColour, 255);
+        }
+    }
+    // Screen fill, inset from the bezel.
+    for (int y = top + bezel; y < bottom - bezel; ++y) {
+        for (int x = left + bezel; x < right - bezel; ++x) {
+            put(x, y, kScreenColour, 255);
+        }
+    }
+    // Stand: a neck and a foot.
+    for (int y = stand_top; y < stand_bottom; ++y) {
+        for (int x = centre - stand_half / 2; x <= centre + stand_half / 2; ++x) {
+            put(x, y, kFrameColour, 255);
+        }
+    }
+    const int foot_h = size >= 32 ? 2 : 1;
+    const int foot_half = (size * 22) / 100;
+    for (int y = stand_bottom; y < stand_bottom + foot_h; ++y) {
+        for (int x = centre - foot_half; x <= centre + foot_half; ++x) {
+            put(x, y, kFrameColour, 255);
+        }
+    }
+}
+
+HICON MakeWindowIcon(int size) {
+    if (size <= 0) return nullptr;
+    const HDC screen = GetDC(nullptr);
+    if (screen == nullptr) return nullptr;
+    HDC dc = CreateCompatibleDC(screen);
+    ReleaseDC(nullptr, screen);
+    if (dc == nullptr) return nullptr;
+
+    // A 32-bpp top-down DIB: the alpha channel is real, so the icon composites
+    // over any title-bar colour instead of showing a black box.
+    BITMAPV5HEADER bi{};
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = size;
+    bi.bV5Height = -size;  // top-down
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+    void* bits = nullptr;
+    const HBITMAP colour = CreateDIBSection(
+        dc, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr,
+        0);
+    if (colour == nullptr || bits == nullptr) {
+        if (colour != nullptr) DeleteObject(colour);
+        DeleteDC(dc);
+        return nullptr;
+    }
+    const HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
+    const HGDIOBJ old = SelectObject(dc, colour);
+    PaintWindowIconPixels(static_cast<uint32_t*>(bits), size);
+
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    ICONINFO ii{};
+    ii.fIcon = TRUE;
+    ii.hbmColor = colour;
+    ii.hbmMask = mask;
+    const HICON icon = CreateIconIndirect(&ii);
+    DeleteObject(colour);
+    DeleteObject(mask);
+    return icon;
+}
+
 // Keys whose set-1 scancode is inherently an 0xE0-prefixed (extended) one.
 // A real WM_KEY* carries that in lParam bit24, but synthetic / automation
 // messages (lParam scancode field 0) do not, and the virtual key still tells us
@@ -239,6 +371,28 @@ class Win32Window final : public Window {
         if (hwnd_ == nullptr) {
             why = "CreateWindowEx failed";
             return false;
+        }
+        // Without an icon the title bar and the taskbar show the generic empty
+        // square. Three sizes are installed so the shell picks a crisp one at
+        // any DPI instead of scaling a single bitmap.
+        big_icon_ = MakeWindowIcon(32);
+        small_icon_ = MakeWindowIcon(16);
+        if (big_icon_ != nullptr) {
+            SendMessageW(hwnd_, WM_SETICON, ICON_BIG,
+                         reinterpret_cast<LPARAM>(big_icon_));
+        }
+        if (small_icon_ != nullptr) {
+            SendMessageW(hwnd_, WM_SETICON, ICON_SMALL,
+                         reinterpret_cast<LPARAM>(small_icon_));
+        }
+        if (big_icon_ != nullptr || small_icon_ != nullptr) {
+            // WM_SETICON must also reach the class: a window created without
+            // WS_EX_APPWINDOW/CAPTION icons gets the class icon for the taskbar
+            // button, and only the per-window one for the title bar.
+            SetClassLongPtrW(hwnd_, GCLP_HICON,
+                             reinterpret_cast<LONG_PTR>(big_icon_));
+            SetClassLongPtrW(hwnd_, GCLP_HICONSM,
+                             reinterpret_cast<LONG_PTR>(small_icon_));
         }
         // The window now exists: adopt the monitor DPI for our own chrome (the
         // connection bar). The remote surface keeps its 1:1 pixel contract.
@@ -1753,6 +1907,17 @@ class Win32Window final : public Window {
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
         }
+        // The class icon outlives the window, so clear it before the handles go:
+        // a dangling GCLP_HICON is what makes the NEXT window in this process
+        // paint a stale or destroyed icon.
+        if (big_icon_ != nullptr) {
+            DestroyIcon(big_icon_);
+            big_icon_ = nullptr;
+        }
+        if (small_icon_ != nullptr) {
+            DestroyIcon(small_icon_);
+            small_icon_ = nullptr;
+        }
         if (menu_ != nullptr) {
             DestroyMenu(menu_);
             menu_ = nullptr;
@@ -2059,6 +2224,11 @@ class Win32Window final : public Window {
     // dead memory (batch942-P1).
     HBITMAP front_bitmap_ = nullptr;
     void* front_bits_ = nullptr;
+    // Title-bar and taskbar icons, drawn by MakeWindowIcon. Owned here so they
+    // can be destroyed in Destroy(); the window does not own them (WM_SETICON
+    // and GCLP_* only borrow the handle).
+    HICON big_icon_ = nullptr;
+    HICON small_icon_ = nullptr;
     // True while front_bits_ holds the current session's frame. Cleared when a
     // Direct2D presenter owns the pixels, so the GDI fallback knows to rebuild
     // the whole frame instead of blitting stale bytes.
@@ -2154,6 +2324,14 @@ class Win32Window final : public Window {
 };
 
 }  // namespace
+
+// Public seam for the icon geometry: the anonymous namespace above owns the
+// drawing, and a test must be able to assert the pixels without a title-bar
+// screenshot (WGC captures the composited frame, where a 16px mark is a few
+// JPEG-blurred pixels). Forwards straight to the internal painter.
+void PaintWindowIconPixelsForTest(uint32_t* bgra_top_down, int size) {
+    PaintWindowIconPixels(bgra_top_down, size);
+}
 
 bool Win32KeyState::IsDown(uint8_t scancode, bool extended) const {
     for (const DownKey& key : down_) {

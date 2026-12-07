@@ -449,4 +449,10 @@ std::unique_ptr<Window> CreateWindow(uint16_t width, uint16_t height,
 // never reach the input encoder (EncodeInput turns it into nothing).
 void ToggleFullscreen(const std::vector<std::unique_ptr<Window>>& windows);
 
+// Test seam for the window icon geometry. Paints the mark into a top-down
+// 32-bpp BGRA buffer of `size` * `size` pixels. Exposed because a 16px icon
+// cannot be judged from a WGC screenshot (JPEG blur), while a blank icon is
+// exactly what the title bar shows when the geometry collapses.
+void PaintWindowIconPixelsForTest(uint32_t* bgra_top_down, int size);
+
 }  // namespace rtsc::ui

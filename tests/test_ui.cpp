@@ -19,6 +19,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -5922,4 +5923,79 @@ RTSC_TEST(connection_bar_paints_the_verified_glyphs) {
         if (still_there) std::printf("      %s is still painted\n", gone);
         CHECK(!still_there);
     }
+}
+
+RTSC_TEST(window_win32_title_bar_icon_is_drawn_not_blank) {
+    // The window had no icon at all: LoadIcon, WM_SETICON and GCLP_HICON did
+    // not appear anywhere in the project, so the title bar and the taskbar
+    // showed the generic empty square. This asserts the drawn mark itself, not
+    // a screenshot: WGC captures the composited frame, where a 16px mark is a
+    // handful of JPEG-blurred pixels and a blank one is indistinguishable from
+    // a dark one.
+    //
+    // Geometry requirements, in the order a viewer notices them:
+    //   1. the buffer is not blank (a blank icon is the reported defect);
+    //   2. the mark is centred, not pushed into a corner;
+    //   3. it has transparent margins, so it does not read as a solid block;
+    //   4. it survives at 16px, the title-bar size, not only at 32px.
+    for (const int size : {16, 32}) {
+        std::vector<uint32_t> px(static_cast<size_t>(size) * size, 0xAABBCCDDu);
+        rtsc::ui::PaintWindowIconPixelsForTest(px.data(), size);
+
+        int opaque = 0;
+        int transparent = 0;
+        int min_x = size, max_x = -1, min_y = size, max_y = -1;
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const uint32_t p = px[static_cast<size_t>(y) * size + x];
+                if ((p >> 24) == 0) {
+                    ++transparent;
+                    continue;
+                }
+                ++opaque;
+                if (x < min_x) min_x = x;
+                if (x > max_x) max_x = x;
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+            }
+        }
+        if (opaque == 0) {
+            std::printf("      size=%d: the icon buffer is blank\n", size);
+        }
+        CHECK(opaque > 0);
+
+        // A mark that fills the whole square is a block, not an icon: the shell
+        // draws it on a title bar where the surrounding pixels must show
+        // through.
+        CHECK(transparent > 0);
+
+        // Centred: the mark's bounding box must straddle the middle on both
+        // axes. Off-centre geometry is what a wrong fraction produces.
+        if (opaque > 0) {
+            const int cx = (min_x + max_x) / 2;
+            const int cy = (min_y + max_y) / 2;
+            const int tol = size / 8;
+            CHECK(cx >= size / 2 - tol && cx <= size / 2 + tol);
+            CHECK(cy >= size / 2 - tol && cy <= size / 2 + tol);
+        }
+
+        // Two colours, not one: the bezel and the screen are what make it read
+        // as a monitor. One flat colour would be an unidentifiable blob.
+        std::set<uint32_t> colours;
+        for (uint32_t p : px) {
+            if ((p >> 24) != 0) colours.insert(p & 0x00FFFFFFu);
+        }
+        if (colours.size() < 2) {
+            std::printf("      size=%d: distinct colours = %zu (want >= 2)\n",
+                        size, colours.size());
+        }
+        CHECK(colours.size() >= 2);
+    }
+
+    // A zero or negative size must be refused rather than writing out of
+    // bounds; the guard is the only thing between a bad caller and a crash.
+    std::vector<uint32_t> tiny(4, 0x11223344u);
+    rtsc::ui::PaintWindowIconPixelsForTest(tiny.data(), 0);
+    for (uint32_t p : tiny) CHECK(p == 0x11223344u);
+    rtsc::ui::PaintWindowIconPixelsForTest(nullptr, 32);
 }
