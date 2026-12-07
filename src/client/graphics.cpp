@@ -934,7 +934,9 @@ bool GraphicsPipeline::ApplyBitmapRect(const proto::BitmapData& rect) {
     const uint8_t* stream = rect.bitmap_data.data();
     size_t stream_size = rect.bitmap_data.size();
 
-    proto::DecodedBitmap decoded;
+    // Reuse the member buffer: this function runs once per rectangle and a full
+    // repaint is hundreds of them (see decoded_scratch_ in the header).
+    proto::DecodedBitmap& decoded = decoded_scratch_;
     proto::Status st = proto::Status::InvalidField;
 
     if ((rect.flags & proto::kBitmapCompression) == 0) {

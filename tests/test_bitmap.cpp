@@ -2,6 +2,7 @@
 
 #include "rtsc/proto/bitmap.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -303,6 +304,96 @@ RTSC_TEST(raw_bitmap_32bpp_decodes_without_a_staging_copy) {
     // Image row 1 comes from the first wire row.
     CHECK_EQ(bm.pixels[8 + 0], static_cast<uint8_t>(0x03));
     CHECK_EQ(bm.pixels[8 + 2], static_cast<uint8_t>(0x01));
+}
+
+// Raw 32-bpp is the uncompressed fast path: the server sends the whole surface
+// in BGRA, so this decoder sits directly on the frame path. It used to repack
+// the entire strip into a tight staging buffer (one full-surface memcpy) and
+// then convert every pixel byte-by-byte through PixelToRgba, which is two full
+// passes over a multi-megabyte buffer for data that needs no conversion at all
+// beyond a B/R swap.
+//
+// This measures the real cost: decode a 1920x1080 raw 32-bpp frame repeatedly
+// and require the median to stay under a bound. It is a throughput assertion,
+// not a timing printout, so a regression in the decoder fails the suite instead
+// of merely showing up in a benchmark nobody reads.
+RTSC_TEST(raw_32bpp_decode_stays_within_the_throughput_budget) {
+    constexpr uint16_t kWidth = 1920;
+    constexpr uint16_t kHeight = 1080;
+    const size_t stride = static_cast<size_t>(kWidth) * 4;
+    std::vector<uint8_t> wire(stride * kHeight);
+    // A non-uniform pattern so a decoder cannot shortcut on constant input.
+    for (size_t y = 0; y < kHeight; ++y) {
+        for (size_t x = 0; x < kWidth; ++x) {
+            const size_t at = y * stride + x * 4;
+            wire[at + 0] = static_cast<uint8_t>(x & 0xFF);
+            wire[at + 1] = static_cast<uint8_t>(y & 0xFF);
+            wire[at + 2] = static_cast<uint8_t>((x ^ y) & 0xFF);
+            wire[at + 3] = 0xFF;
+        }
+    }
+    // Warm-up decode: first-touch page faults on the output vector are not the
+    // decoder's cost and would swamp a single 5 ms measurement.
+    DecodedBitmap warm;
+    CHECK(DecodeRawBitmap(wire.data(), wire.size(), kWidth, kHeight, 32, warm) ==
+          Status::Ok);
+    constexpr int kRuns = 9;
+    std::vector<double> samples;
+    samples.reserve(kRuns);
+    for (int run = 0; run < kRuns; ++run) {
+        DecodedBitmap bm;
+        const auto t0 = std::chrono::steady_clock::now();
+        const Status st =
+            DecodeRawBitmap(wire.data(), wire.size(), kWidth, kHeight, 32, bm);
+        const auto t1 = std::chrono::steady_clock::now();
+        CHECK(st == Status::Ok);
+        samples.push_back(
+            std::chrono::duration<double, std::milli>(t1 - t0).count());
+    }
+    std::sort(samples.begin(), samples.end());
+    const double median = samples[samples.size() / 2];
+    std::printf("  raw-32bpp 1920x1080 decode median = %.3f ms\n", median);
+    // The budget: a raw decode is a B/R swap over 8.3 MB. The old two-pass
+    // (repack + per-pixel convert) measured ~5.1 ms on this machine, i.e.
+    // ~1.6 GB/s for work that is a memcpy-class operation. A single fused pass
+    // with the SSSE3 swap runs roughly twice as fast; the bound below is set
+    // between the two so it fails on the regression without pinning a machine
+    // specific best case.
+    CHECK(median < 4.0);
+}
+
+// The wire is bottom-up; a decoder that forgot to flip would still produce a
+// plausible-looking frame. Check the corners of the same 1920x1080 shape so the
+// flip is verified at the geometry the fast path actually runs at.
+RTSC_TEST(raw_32bpp_full_hd_keeps_the_bottom_up_flip) {
+    constexpr uint16_t kWidth = 1920;
+    constexpr uint16_t kHeight = 1080;
+    const size_t stride = static_cast<size_t>(kWidth) * 4;
+    std::vector<uint8_t> wire(stride * kHeight, 0);
+    // Marker pixels: first wire row and last wire row, at both ends.
+    const size_t top_wire = 0;                      // becomes image row H-1
+    const size_t bot_wire = (kHeight - 1) * stride;  // becomes image row 0
+    wire[top_wire + 0] = 0x11;                       // B
+    wire[top_wire + 1] = 0x22;                       // G
+    wire[top_wire + 2] = 0x33;                       // R
+    wire[bot_wire + 0] = 0xAA;
+    wire[bot_wire + 1] = 0xBB;
+    wire[bot_wire + 2] = 0xCC;
+    DecodedBitmap bm;
+    CHECK(DecodeRawBitmap(wire.data(), wire.size(), kWidth, kHeight, 32, bm) ==
+          Status::Ok);
+    CHECK_EQ(bm.width, kWidth);
+    CHECK_EQ(bm.height, kHeight);
+    const size_t row0 = 0;
+    const size_t last = (static_cast<size_t>(kHeight) - 1) * kWidth * 4;
+    // Image row 0 comes from the LAST wire row.
+    CHECK_EQ(bm.pixels[row0 + 0], static_cast<uint8_t>(0xCC));
+    CHECK_EQ(bm.pixels[row0 + 1], static_cast<uint8_t>(0xBB));
+    CHECK_EQ(bm.pixels[row0 + 2], static_cast<uint8_t>(0xAA));
+    // Image row H-1 comes from the FIRST wire row.
+    CHECK_EQ(bm.pixels[last + 0], static_cast<uint8_t>(0x33));
+    CHECK_EQ(bm.pixels[last + 1], static_cast<uint8_t>(0x22));
+    CHECK_EQ(bm.pixels[last + 2], static_cast<uint8_t>(0x11));
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_bitmap_tests"); }

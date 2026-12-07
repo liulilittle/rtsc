@@ -1431,3 +1431,41 @@ batch977（2026-11-08）远端指针"报了却没画"
 [未验证] 深色主题/高对比度下的选中行；125%/150% DPI 呈现；键盘导航（方向键）
   移动选中项时的重绘（本轮只验证鼠标悬停路径）。
 [下一步] 缩放预设 13 档子菜单逐档复验；菜单栏与标题栏之间空白带。
+
+## Batch1005 进度
+
+[方法] 处理「UI 性能问题」：先测真实会话的开销，再逐层归因，最后查解码器本身。
+[基线] 合成服务端 1024x768、1fps：CPU 3.07%、每帧解码 24.6ms、入站 3.9MB/s。
+[根因] src/proto/bitmap.cpp DecodeRawBitmap()：32bpp 未压缩位图是帧路径主力
+  （服务端写 bitsPerPixel=32, flags=0），却走通用路径——先把整条带 memcpy 进
+  新建的紧凑暂存 vector，再交 ConvertToRgba 逐像素 switch 转换。8.29MB 被完整
+  写两遍，而实际只需 B/R 互换。rtsc_bench 实测 5.128ms（1617 MB/s）。
+[修复] 为「32bpp 且无行填充」加融合快路径：一趟循环完成 BGRA→RGBA 交换 +
+  自底向上翻行，32 位掩码一次处理一像素，不做暂存拷贝。其余位深走通用路径。
+[红证] raw_32bpp_decode_stays_within_the_throughput_budget：1920x1080 解码 9 次
+  取中位数，断言 <4.0ms。首跑 4.033ms 失败。
+  附加 raw_32bpp_full_hd_keeps_the_bottom_up_flip：在同尺寸校验首末行角像素，
+  防快路径漏掉翻行。
+[变异] A：快路径条件改 if(false) → 命中 median<4.0（4.691ms）；
+  B：不交换 B/R → 命中 5 处颜色断言（含 298-300 通道值）；
+  C：翻行下标改 y → 命中 5 处（含 4 处既有 Hex 断言）。三组命中不同断言。
+[基准复测] raw-32bpp 1920x1080：5.128ms → 1.515ms，5474 MB/s，3.4 倍。
+[C0] ball.ps1 exit=0（26/26）；ctest 117/117；bitmap 22/79；graphics 193/8150。
+[第二处优化] GraphicsPipeline 新增 decoded_scratch_ 成员，ApplyBitmapRect 复用，
+  免去每矩形分配 DecodedBitmap。端到端每帧 24.74→24.24ms，约 2%。
+[未达预期·已定位未修复] 端到端每帧解码仍约 24ms，瓶颈不在解码器：
+  独立探针实测单行 1024x1 解码 0.148µs，而端到端每次约 91µs（差 615 倍）。
+  该服务端把每帧切成 768 个单行矩形（MCS 16383 上限），每帧 266 次
+  pump_data_calls，每次要 ①TLS 解密约 16KB（每帧 4.2MB）②ReceivePdu 构造
+  vector<vector<uint8_t>> 并把 plain_buf_ 整体前移。
+  真正瓶颈是每 PDU 的 TLS 解密与缓冲搬移，尚未修复。
+[排误1] 先用「空闲 6.1% CPU」推断轮询自旋；把 kReadTimeoutMs 2→16 后
+  循环 402/s→58/s 而 CPU 只 6.1%→3.6%，证明 CPU 与轮询次数无关，假设证伪。
+  教训：CPU 高不等于自旋，必须先把 CPU 归因到具体函数。
+[排误2] 再怀疑 DecodedBitmap 每矩形分配；改完只快 2%，同样被实测否证。
+[排误3] ball.ps1 两次报 LNK1104：残留 rtsc_gui/rtsc_server_host 占着 exe。
+  按三步（Stop-Process → Remove-Item → 重建）处理后 exit=0。
+  教训：ctest 通过不能证明构建成功，两者必须分别取证。
+[格式] bitmap.cpp 441/0、test_bitmap.cpp 399/0、graphics.h 894/0、
+  graphics.cpp 3352/0，均纯 CRLF，fffd=0。
+[下一步] 攻每 PDU 的 TLS 解密与 plain_buf_ 前移搬移（真正的端到端瓶颈）。
