@@ -2646,7 +2646,88 @@ RTSC_TEST(gui_owner_draw_does_not_double_count_the_system_check_width) {
     CHECK(draw_body.find("LabelInset(") != std::string::npos);
 }
 
+// Batch1002: the view state drives TWO HMENUs -- the menu bar (GetMenu, built
+// by BuildMenus) and the title-bar system menu (GetSystemMenu, extended by
+// BuildSystemMenu). Both are assembled by AppendViewCommands and both must be
+// retitled/re-ticked by UpdateMenuState.
+//
+// It used to keep ONE pointer per role (zoom_label_, smart_sizing_item_, ...)
+// and AppendViewCommands ASSIGNED those pointers, so the second call --
+// BuildSystemMenu, which runs after BuildMenus in Start() -- stole them. From
+// then on the update only ever reached the system-menu copy, and the bar kept
+// its build-time text and its zero ticks. Observed 1:1 on a live session:
+// state.zoom was 1.75 while the bar still read the 100% label, and smart_card
+// was true with an empty check column.
+//
+// The tick flag lives in a record private to window_win32.cpp, so this test
+// pins the two structural facts that make the bug impossible: the per-role
+// collections are APPENDED to (never assigned), and UpdateMenuState visits
+// every element of each collection.
+RTSC_TEST(gui_every_view_menu_copy_tracks_the_live_state) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("gui_every_view_menu_copy_tracks_the_live_state",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    if (src.empty()) {
+        SkipTest("gui_every_view_menu_copy_tracks_the_live_state",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    // Two copies exist: the bar's view popup and the system menu's block.
+    CHECK(src.find("AppendViewCommands(view, zoom)") != std::string::npos);
+    CHECK(src.find("AppendViewCommands(sys, zoom_menu_sys_)") !=
+          std::string::npos);
+
+    const size_t append_start = src.find("void AppendViewCommands(");
+    CHECK(append_start != std::string::npos);
+    if (append_start == std::string::npos) return;
+    const size_t append_end = src.find("void BuildMenus()", append_start);
+    CHECK(append_end != std::string::npos);
+    if (append_end == std::string::npos) return;
+    const std::string append_body =
+        src.substr(append_start, append_end - append_start);
+    // 1. Per-role collections, appended to on every call.
+    CHECK(append_body.find("zoom_labels_.push_back") != std::string::npos);
+    CHECK(append_body.find("fullscreen_items_.push_back") != std::string::npos);
+    CHECK(append_body.find("smart_sizing_items_.push_back") !=
+          std::string::npos);
+    CHECK(append_body.find("smart_card_items_.push_back") != std::string::npos);
+    CHECK(append_body.find("win_key_items_.push_back") != std::string::npos);
+    // The single-pointer assignment is exactly what lost the bar's records.
+    CHECK(append_body.find("zoom_label_ =") == std::string::npos);
+    CHECK(append_body.find("smart_sizing_item_ =") == std::string::npos);
+    CHECK(append_body.find("smart_card_item_ =") == std::string::npos);
+    CHECK(append_body.find("win_key_item_ =") == std::string::npos);
+
+    const size_t update_start = src.find("void UpdateMenuState()");
+    CHECK(update_start != std::string::npos);
+    if (update_start == std::string::npos) return;
+    const size_t update_end = src.find("bool HandleCommand(", update_start);
+    CHECK(update_end != std::string::npos);
+    if (update_end == std::string::npos) return;
+    const std::string update_body =
+        src.substr(update_start, update_end - update_start);
+    // 2. Every copy is visited. The label retitle has to be a collection loop
+    // too: an owner-drawn item cannot be retitled through the menu API, so the
+    // records are the only path to the text.
+    CHECK(update_body.find("for (MenuItem* item : zoom_labels_)") !=
+          std::string::npos);
+    CHECK(update_body.find("for (MenuItem* item : fullscreen_items_)") !=
+          std::string::npos);
+    CHECK(update_body.find("for (MenuItem* item : smart_sizing_items_)") !=
+          std::string::npos);
+    CHECK(update_body.find("for (MenuItem* item : smart_card_items_)") !=
+          std::string::npos);
+    CHECK(update_body.find("for (MenuItem* item : win_key_items_)") !=
+          std::string::npos);
+}
+
 RTSC_TEST(gui_menu_owner_draw_carries_the_checked_state) {
+
     std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
     if (!in) {
         SkipTest("gui_menu_owner_draw_carries_the_checked_state",

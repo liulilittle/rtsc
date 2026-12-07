@@ -1267,3 +1267,69 @@ batch1000 修好系统菜单配色后，1:1 像素测量发现菜单栏版面过
 ### 下一阶段
 - 菜单栏与标题栏之间的纯色空白带（y=30..45 无分隔线）。
 - 全屏连接条（顶部按钮条）的几何与配色。
+
+
+## Batch1002：顶部菜单栏的缩放标签和勾选不跟随状态 [x]
+
+### 起因
+batch1001 修好菜单项宽度后，用 1:1 截图检查菜单栏，发现两个可复现的症状：
+- `state.zoom` 为 1.75，菜单栏「查看」里的缩放项仍显示 `缩放(Z)(100%)`。
+- `state.smart_card` 为 true，`重定向智能卡(D)` 左侧的勾选列是空的。
+
+### 根因（定位行 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`src/ui/window_win32.cpp` `AppendViewCommands()`（原 1273 行）与
+  `UpdateMenuState()`（原 1566 行）。
+- `AppendViewCommands` 被调用**两次**：`BuildMenus()` 建顶部菜单栏，
+  `BuildSystemMenu()` 建标题栏系统菜单。
+- 函数体里写的是 `zoom_label_ = NewMenuItem(...)`、
+  `smart_sizing_item_ = AppendOwnedItem(...)` —— **赋值**，不是追加。
+- 因此第二次调用（系统菜单）把第一次（菜单栏）的指针全部覆盖掉。
+  `UpdateMenuState` 只认这些单指针，于是只更新了系统菜单那份记录，
+  菜单栏那份从建好起就再没被改过。
+- 原意图：一份状态驱动所有菜单副本。
+- 错误假设：以为「菜单项记录」只有一个实例。实际每个 HMENU 各有一份。
+- 防再犯：**同一份状态要驱动 N 个容器时，角色必须用集合而不是单指针**；
+  写入方用 append，更新方用 for-each。单指针只能跟一个容器。
+
+### 修复
+- 五个角色由单指针改为集合：
+  `zoom_labels_`、`fullscreen_items_`、`smart_sizing_items_`、
+  `smart_card_items_`、`win_key_items_`（均为 `std::vector<MenuItem*>`）。
+- `AppendViewCommands`：局部变量 + `push_back`，不再赋值成员。
+- `UpdateMenuState`：五个 `for (MenuItem* item : ...)` 循环；
+  缩放文本与 Windows 键文本各只构造一次，循环内复用。
+
+### 验证
+- 红证 `gui_every_view_menu_copy_tracks_the_live_state`：
+  断言 `AppendViewCommands` 使用 `push_back` 且不含单指针赋值，
+  `UpdateMenuState` 五个角色都是集合循环。
+  首跑 `14 failed checks`，且只此一个测试失败。
+- 变异 A：把 `smart_card_items_` 循环换成提前 return → 1 红。
+- 变异 B：把 `smart_sizing_items_.push_back` 改回单指针赋值 → 3 红。
+  两者命中不同断言，说明结构与行为两条都被锁住。恢复后全绿。
+- 端到端（真实窗口 + 合成服务端，1:1 截图）：
+  - 注入 cmd6 → `state.zoom=1.75`；菜单栏显示 `缩放(Z)(175%)`。
+  - `state.smart_card=true` → `重定向智能卡(D)` 有勾选标记。
+  - 系统菜单同样显示 `缩放(Z)(175%)` 与勾选，两份副本都跟随状态。
+- C0：`ball.ps1` exit=0（26/26）；`ctest -j 8` 117/117；ui 167/1027。
+
+### 排误（本轮，已纠正）
+用 `Get-Content -Raw` 读 `tests/test_ui.cpp` 再 `WriteAllText` 写回，
+把 UTF-8 中文全部按 GBK 解码损坏。`git status` 立即暴露，
+从备份 `test_ui.cpp.20261207_083303` 恢复并核对字节一致后重做。
+**教训：改含非 ASCII 的文件只能用带显式编码的字节级读写，
+禁止 `Get-Content -Raw` + `WriteAllText` 组合。**
+
+### 另一个排误
+恢复变异后 ninja 报 "no work to do"：`Copy-Item` 保留了旧时间戳，
+比变异后的 .obj 还早，增量构建直接复用变异体。必须显式
+`(Get-Item $f).LastWriteTime = Get-Date` 强制重编，否则会拿变异体当基线。
+
+### 未验证
+- 深色主题 / 高对比度模式下的勾选标记可见性。
+- 125%/150% DPI 下勾选标记与文字的间距（几何已按 DPI 缩放，未目视）。
+- 缩放预设子菜单（13 档）的勾选跟随：同一集合机制覆盖，未逐档截图。
+
+### 下一阶段
+- 全屏连接条（顶部按钮条）的几何与配色。
+- 菜单栏与标题栏之间的空白带（y=30..45 无分隔线）。

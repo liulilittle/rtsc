@@ -1270,27 +1270,37 @@ class Win32Window final : public Window {
     }
 
     // Appends the zoom popup and the view commands to `menu`.
+    //
+    // This runs twice: once for the menu bar (BuildMenus) and once for the
+    // title-bar system menu (BuildSystemMenu). Each copy owns its own
+    // MenuItem records, so every role keeps a COLLECTION and this function
+    // appends to it. It used to assign one pointer per role, which made the
+    // second call steal the first call's records: UpdateMenuState then only
+    // reached the system-menu copy, and the bar kept its build-time label and
+    // its zero ticks (measured on a live session: state.zoom 1.75 while the bar
+    // still read the 100% text, smart_card true with an empty check column).
     void AppendViewCommands(HMENU menu, HMENU zoom) {
         if (menu == nullptr) return;
-        zoom_label_ = NewMenuItem(
+        MenuItem* zoom_label = NewMenuItem(
             ToWide(std::string("缩放(Z)(") +
                    ZoomMenuText(view_state_.zoom, view_state_.fit) + ")"));
+        zoom_labels_.push_back(zoom_label);
         AppendMenuW(menu, MF_POPUP | MF_OWNERDRAW,
                     reinterpret_cast<UINT_PTR>(zoom),
-                    reinterpret_cast<LPCWSTR>(zoom_label_));
+                    reinterpret_cast<LPCWSTR>(zoom_label));
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        fullscreen_item_ =
-            AppendOwnedItem(menu, kMenuFullscreen, L"全屏(F)");
-        smart_sizing_item_ =
-            AppendOwnedItem(menu, kMenuSmartSizing, L"智能调整大小(A)");
+        fullscreen_items_.push_back(
+            AppendOwnedItem(menu, kMenuFullscreen, L"全屏(F)"));
+        smart_sizing_items_.push_back(
+            AppendOwnedItem(menu, kMenuSmartSizing, L"智能调整大小(A)"));
         AppendOwnedItem(menu, kMenuConnInfo, L"连接信息(C)");
         AppendOwnedItem(menu, kMenuSaveScreenshot, L"保存截图(S)...");
         AppendOwnedItem(menu, kMenuSaveConnectionFile, L"保存连接文件(C)...");
-        smart_card_item_ =
-            AppendOwnedItem(menu, kMenuSmartCard, L"重定向智能卡(D)");
-        win_key_item_ = AppendOwnedItem(
+        smart_card_items_.push_back(
+            AppendOwnedItem(menu, kMenuSmartCard, L"重定向智能卡(D)"));
+        win_key_items_.push_back(AppendOwnedItem(
             menu, kMenuWinKey,
-            ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)]));
+            ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)])));
     }
 
     void BuildMenus() {
@@ -1563,29 +1573,35 @@ class Win32Window final : public Window {
     }
 
     // Retitles the "缩放(Z)(N%)" entries and re-ticks the checkable items.
-        void UpdateMenuState() {
+    void UpdateMenuState() {
         const int current = ZoomPresetIndex(view_state_.zoom);
         const bool tick_zoom = !view_state_.fit;
         // CheckMenuItem has no visible effect on an owner-drawn item and
         // SetMenuItemInfo cannot retitle one, so both the label and the tick
         // live in the item records and the bar is then asked to redraw.
-        if (zoom_label_ != nullptr) {
-            zoom_label_->label = ToWide(
-                std::string("缩放(Z)(") +
-                ZoomMenuText(view_state_.zoom, view_state_.fit) + ")");
+        //
+        // Every role is a collection because the menu bar and the system menu
+        // each hold their own copy of these commands; a single pointer per role
+        // updated whichever copy was appended last and left the other stale.
+        const std::wstring zoom_text = ToWide(
+            std::string("缩放(Z)(") +
+            ZoomMenuText(view_state_.zoom, view_state_.fit) + ")");
+        for (MenuItem* item : zoom_labels_) {
+            if (item != nullptr) item->label = zoom_text;
         }
-        if (fullscreen_item_ != nullptr) {
-            fullscreen_item_->checked = view_state_.fullscreen;
+        for (MenuItem* item : fullscreen_items_) {
+            if (item != nullptr) item->checked = view_state_.fullscreen;
         }
-        if (smart_sizing_item_ != nullptr) {
-            smart_sizing_item_->checked = view_state_.fit;
+        for (MenuItem* item : smart_sizing_items_) {
+            if (item != nullptr) item->checked = view_state_.fit;
         }
-        if (smart_card_item_ != nullptr) {
-            smart_card_item_->checked = view_state_.smart_card;
+        for (MenuItem* item : smart_card_items_) {
+            if (item != nullptr) item->checked = view_state_.smart_card;
         }
-        if (win_key_item_ != nullptr) {
-            win_key_item_->label =
-                ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)]);
+        const std::wstring win_key_text =
+            ToWide(kWinKeyLabels[static_cast<size_t>(win_key_mode_)]);
+        for (MenuItem* item : win_key_items_) {
+            if (item != nullptr) item->label = win_key_text;
         }
         for (MenuItem* item : zoom_preset_items_) {
             if (item == nullptr) continue;
@@ -2062,11 +2078,17 @@ class Win32Window final : public Window {
     // Live records UpdateMenuState retitles or ticks. The zoom popup is built
     // twice (bar and system menu), so its presets are listed once and each
     // record's tick follows the view state wherever it is shown.
-    MenuItem* zoom_label_ = nullptr;
-    MenuItem* fullscreen_item_ = nullptr;
-    MenuItem* smart_sizing_item_ = nullptr;
-    MenuItem* smart_card_item_ = nullptr;
-    MenuItem* win_key_item_ = nullptr;
+    //
+    // The view commands below are COLLECTIONS for the same reason: the bar's
+    // 查看 popup and the system menu's block are separate HMENUs with separate
+    // records, and a single pointer per role could only ever track one of them
+    // (AppendViewCommands appended both, so the last call won and the bar went
+    // stale).
+    std::vector<MenuItem*> zoom_labels_;
+    std::vector<MenuItem*> fullscreen_items_;
+    std::vector<MenuItem*> smart_sizing_items_;
+    std::vector<MenuItem*> smart_card_items_;
+    std::vector<MenuItem*> win_key_items_;
     std::vector<MenuItem*> zoom_preset_items_;
 
     HMENU menu_ = nullptr;         // top menu bar
