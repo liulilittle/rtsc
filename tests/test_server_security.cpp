@@ -717,7 +717,121 @@ RTSC_TEST(tls_server_regression_coalesced_first_record_no_stall) {
     // review's job.
     if (got_challenge) std::printf("  drain: challenge surfaced after coalesced record\n");
     CHECK(got_challenge);
-}
 #endif  // defined(RTSC_TLS_OPENSSL)
+
+// The picture boundary. Without a Frame Marker the client can only guess that
+// a picture ended from socket quiescence, and a guess that fires between two
+// band PDUs puts the top of the new frame over the bottom of the old one -- the
+// drag tear. This drives the real client against the in-tree server over TLS
+// and asserts that every presented picture was closed by an END marker: the
+// pipeline reports `frames_completed()` only for a frame it saw BEGIN and END
+// around, so a non-zero count with matching ids is the wire-level proof.
+RTSC_TEST(server_frames_are_bounded_by_frame_markers) {
+    if (rtsc::tls::EnumerateTlsBackends().empty()) {
+        std::printf("  skipped: no platform TLS backend (need SChannel or RTSC_TLS_OPENSSL)\n");
+        return;
+    }
+    rtsc::server::ServerConfig scfg;
+    scfg.port = 0;
+    scfg.desktop_width = 64;
+    scfg.desktop_height = 48;
+    scfg.enable_enhanced_security = true;
+    scfg.tls_config.cert_policy = rtsc::tls::CertPolicy::kInsecure;
+    scfg.credssp_version = 6;
+    scfg.credential_lookup = Lookup;
+    auto source = rtsc::server::MakeTestPatternSource();
+    rtsc::server::RdpServer server(scfg);
+    server.SetDesktopSource(source.get());
+    std::string error;
+    CHECK(server.Start(error));
+    const uint16_t port = server.bound_port();
+    std::thread runner([&server]() { server.Run(); });
+
+    rtsc::proto::ConnectMachine::Config mcfg;
+    mcfg.cookie = "Cookie: mstshash=rtsc";
+    mcfg.requested_protocols =
+        rtsc::proto::kProtocolSsl | rtsc::proto::kProtocolHybrid;
+    mcfg.desktop_width = 64;
+    mcfg.desktop_height = 48;
+    mcfg.client_name = "RTSC";
+    mcfg.channel_names = {"rdpdr", "cliprdr", "rdpsnd"};
+    mcfg.encryption_methods = 0;
+
+    rtsc::proto::ConnectMachine::Credentials creds;
+    creds.domain = "NTDEV";
+    creds.user_name = "rtsc";
+    creds.password = "password";
+
+    rtsc::security::Config secfg;
+    secfg.tls_config.peer_host = "127.0.0.1";
+    secfg.tls_config.cert_policy = rtsc::tls::CertPolicy::kInsecure;
+    secfg.credssp_version = 6;
+    secfg.credentials.domain = "NTDEV";
+    secfg.credentials.user = "rtsc";
+    secfg.credentials.password = "password";
+
+    rtsc::security::ConnectionDriver driver(mcfg, creds, secfg);
+    rtsc::client::Client client(std::move(driver), 64, 48);
+
+    std::string cerr;
+    auto transport = rtsc::net::ConnectTcp("127.0.0.1", port, cerr);
+    CHECK(transport != nullptr);
+    if (transport != nullptr) {
+        CHECK(client.Connect(*transport, error));
+        CHECK(client.active());
+
+        // Pump until two complete pictures have been bounded. The server
+        // refreshes once a second, so 5 s covers several frames.
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (client.graphics().frames_completed() < 2 &&
+               std::chrono::steady_clock::now() < deadline) {
+            if (!client.Pump(*transport, error)) break;
+        }
+        if (client.graphics().frames_completed() < 2) {
+            std::printf("  frames_completed=%llu error=%s\n",
+                        static_cast<unsigned long long>(
+                            client.graphics().frames_completed()),
+                        error.c_str());
+        }
+        // Two distinct pictures means the markers are actually arriving and
+        // CloseFrame is publishing: a single END without a BEGIN would leave the
+        // counter at zero, and half-framed pictures would never publish.
+        // Every completed picture names its frameId. The server must hand out
+        // strictly increasing ids: a client that sees the same id twice cannot
+        // tell a fresh picture from a replay, and a wrap back to 1 without the
+        // range having been exhausted would reorder frames. At least two ids are
+        // collected here so the ORDER is observable, not just the count.
+        std::vector<uint32_t> ids;
+        for (uint32_t id = client.graphics().TakeCompletedFrameId(); id != 0;
+             id = client.graphics().TakeCompletedFrameId()) {
+            ids.push_back(id);
+        }
+        if (ids.size() < 2) {
+            std::printf("  completed frame ids=%zu (want >= 2)\n", ids.size());
+        }
+        CHECK(ids.size() >= 2);
+        for (size_t i = 1; i < ids.size(); ++i) {
+            CHECK(ids[i] > ids[i - 1]);
+        }
+        for (uint32_t id : ids) {
+            CHECK(id != 0);
+            CHECK(id != 0xFFFFFFFFu);
+        }
+        CHECK(client.graphics().frames_completed() >= 2);
+        // An open frame is mid-picture, so presenting it is the tear. A drain
+        // that finished must leave no frame open.
+        CHECK(!client.graphics().frame_open());
+        // Nothing was rejected: a malformed marker would have counted here
+        // instead of completing a frame.
+        CHECK(client.graphics().frame_marker_reject_count() == 0);
+        transport->Close();
+    }
+
+    server.Stop();
+    runner.join();
+}
+
+
 
 int main() { return rtsc::test::run_all("rtsc_server_security_tests"); }

@@ -1469,3 +1469,42 @@ batch977（2026-11-08）远端指针"报了却没画"
 [格式] bitmap.cpp 441/0、test_bitmap.cpp 399/0、graphics.h 894/0、
   graphics.cpp 3352/0，均纯 CRLF，fffd=0。
 [下一步] 攻每 PDU 的 TLS 解密与 plain_buf_ 前移搬移（真正的端到端瓶颈）。
+
+## Batch1006 进度
+
+[起因] 用户主诉「拖动远程桌面里的窗口，屏幕撕裂」。前几轮全在客户端加补救，
+  本轮改查服务端有没有发帧边界。
+[发现1] src/server/server.cpp BuildServerCapabilities() 构造全部能力集，唯独
+  没有 Surface Commands（0x001C）→ 服务端从不发 Frame Marker →
+  客户端 frames_completed() 恒 0 → 只能退回 idle_drain_streak>=2 的双静默猜测。
+  一帧 538 个 PDU（1080p 实测），中间任何 socket 枯竭都被误判成「帧结束」，
+  上半屏新帧压下半屏旧帧 = 用户说的撕裂。
+[修复] ① BuildServerCapabilities 增加 SurfaceCommandsCapabilitySet
+  ② Confirm Active 解析记录客户端是否回显（surface_commands_agreed_）
+  ③ 新增 SendFrameMarker(action, frameId) 构造 fast-path SURFCMDS
+  ④ SendFrame() 在位图循环前后各发 BEGIN / END
+  ⑤ 新增 SendRawFastPath()：fast-path 不是 MCS Send Data，不能套 TPKT
+  ⑥ 守卫 framing = surface_commands_agreed_ && secure_
+[红证] server_frames_are_bounded_by_frame_markers（test_server_security.cpp）
+  真实 Client 连真实 RdpServer（TLS），断言 frames_completed>=2、!frame_open()、
+  reject==0、id 严格递增且非 0/0xFFFFFFFF。首跑 2 处失败。
+[变异] A framing 恒 false → 命中 frames_completed>=2（实测 0）
+  B END 改成 BEGIN → 命中 !frame_open()
+  C advance_frame_id 不递增 → 首版测试仍绿（假测试），改断言 id 序列后命中
+[端到端] 1024x768 TLS：fast=58/58 fp_parse_fail=0、surfcmd_reject=0、
+  lossless 1:1 bit-exact、28 帧渲染对应 29 组边界。
+[C0] ball.ps1 exit=0（19/19）；ctest -j 8 117/117；server 65/729；server_security 10/96
+[格式] server.cpp 3422/0、test_server.cpp 5256/0、test_server_security.cpp 837/0，
+  纯 CRLF，fffd=0，last=0x0A
+[排误1] 上一轮断言「瓶颈是 TLS 解密」。实测：TLS 21µs/PDU，RC4 93.5µs/PDU；
+  --no-enhanced 走 RC4 根本没有 TLS。纠正 plan1005 的错误结论。
+[排误2] 把 fast-path PDU 包进 SendRawUserData（MCS Send Data）→ 客户端按 TPKT
+  解析失败丢弃。fast-path 与 slow-path 是两条独立封装。
+[排误3] TS_FP_UPDATE.size 写成 +2 → 越界读，fp_parse_fail=4、renders=1。
+[排误4] FastPathLength 算成「只算 update」→ 它从 PDU 起点算起（含 action 与
+  长度字段本身）。同一个 PDU 有三个长度字段，必须逐个核对。
+[排误5] 守卫写成 !encrypted_ → RC4 关闭加密时不成立；正确判据是 secure_。
+[未验证] 真实 Windows 主机（mstsc 对端）是否接受新增能力集与 Marker：
+  本机 TermService 已停止且启动会踢掉当前会话。合成会话只证明编码正确。
+  深色主题/非 96 DPI/multimon 仍无硬件证据。
+[下一步] 真机撕裂验证仍是最大缺口；其余见 plan.md 未验证项。

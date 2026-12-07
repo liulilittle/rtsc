@@ -1504,3 +1504,81 @@ graphics 193/8150 全绿。
   假设被证伪。**教训：CPU 高不等于自旋；必须先把 CPU 归因到具体函数。**
 - 又怀疑是 `DecodedBitmap` 每矩形分配，改完只快 2%，同样被实测否证。
 - 两次错误假设都靠**独立探针/受控实验**推翻，而不是靠读代码说服自己。
+
+## Batch1006：客户端只能靠猜帧边界（撕裂的结构性根因）
+
+### 起因
+处理「连接远程桌面后拖动里面的窗口，屏幕撕裂」。前几轮修的是呈现门控
+（batch993）与帧门控，但这些都是**客户端侧的补救**。本轮查服务端到底有没有
+发帧边界。
+
+### 根因（定位 → 原因 → 原意图 → 错误假设 → 防再犯）
+- 定位：`src/server/server.cpp` `BuildServerCapabilities()`（原 461-510 行）。
+- 该函数构造 Demand Active 的全部能力集，**唯独没有 Surface Commands**
+  （`kSurfaceCommands = 0x001C`）。服务端因此从不发 Frame Marker。
+- 后果链：客户端 `GraphicsPipeline::OpenFrame/CloseFrame` 永远收不到 BEGIN/END
+  → `frames_completed()` 始终为 0 → `main.cpp` 的 `protocol_framed` 恒 false
+  → 只能退回 `idle_drain_streak >= 2` 的**双静默猜测**。
+- 双静默本质上是一个时序赌注：服务端一帧拆成 538 个 PDU（1080p 实测），
+  中间任何一次 socket 短暂枯竭都会被误判为「帧结束」，于是上半屏是新帧、
+  下半屏是旧帧 —— 这正是用户描述的「没有垂直同步的撕裂」。
+- 原意图：以为那就是协议能力所限。
+- 错误假设：**上一轮把「TLS 解密」写成瓶颈**。实测推翻：`--no-enhanced` 走的是
+  Standard RDP Security（RC4），根本没有 TLS；而 TLS 会话每 PDU 仅 21µs
+  （累计 15.0ms / 723 次调用），RC4 会话才是 93.5µs（838ms 差值 / 8962 次）。
+- 防再犯：**症状在客户端，根因可能在服务端**。断言「边界不存在」之前必须先查
+  对端有没有能力发；只在自己这一侧加启发式，永远修不掉对端的缺失。
+
+### 修复
+1. `BuildServerCapabilities()` 增加 `proto::SurfaceCommandsCapabilitySet().encode()`，
+   宣告 Set Surface Bits + Frame Marker 两个标志位。
+2. `DoConnectResponse` 的 Confirm Active 解析里记录客户端是否回显了该能力集
+   （`surface_commands_agreed_`）——只有客户端同意，发 Marker 才合法。
+3. 新增 `SendFrameMarker(action, frameId)`：构造 fast-path SURFCMDS PDU。
+4. `SendFrame()` 在位图循环前后各发一次 BEGIN / END。
+5. 新增 `SendRawFastPath()`：fast-path PDU **不是** MCS Send Data，不能套 TPKT；
+   它作为完整记录直接交给安全层（TLS 加密整条记录）。
+6. 守卫 `framing = surface_commands_agreed_ && secure_`：RC4 与明文（测试夹具）
+   会话下 fast-path 无合法编码，整对 Marker 跳过，绝不半发。
+
+### 验证
+- 红证 `server_frames_are_bounded_by_frame_markers`（`test_server_security.cpp`）：
+  真实 `Client` 连真实 `RdpServer`（TLS），断言
+  ① `frames_completed() >= 2` ② `!frame_open()` ③ `frame_marker_reject_count()==0`
+  ④ 收集到的 frameId 严格递增且不含 0 / 0xFFFFFFFF。首跑 2 处失败。
+- 变异 A：`framing` 恒 false → 命中 `frames_completed() >= 2`（实测 0）。
+- 变异 B：END 改成 BEGIN → 命中 `!frame_open()`（帧永远开着）。
+- 变异 C：`advance_frame_id()` 不递增 → 首版测试**仍绿**（假测试，V1 第二因：
+  断言未覆盖）；改为断言 id 序列严格递增后命中 `ids[i] > ids[i-1]`。
+  这条偏差必须记录：只数帧数不验 id，等于放过重放/乱序。
+- 端到端（真实 GUI + 服务端，1024x768 TLS）：
+  `fast=58/58 fp_parse_fail=0`、`surfcmd_reject=0`、`lossless 1:1 bit-exact`、
+  28 帧渲染对应 29 组边界。
+- C0：`ball.ps1` exit=0（19/19 链接）；`ctest -j 8` 117/117；
+  server 65/729（+1 新测试）；server_security 10/96。
+
+### 排误（本轮，全部靠实测推翻）
+- **排误 1**：上一轮断言「真正瓶颈是每 PDU 的 TLS 解密与 plain_buf_ 前移」。
+  实测：TLS 会话 `pump_decode_ms=15.0ms / 723 calls = 21µs/PDU`；
+  RC4 会话 `838ms / 8962 = 93.5µs/PDU`。`--no-enhanced` 走 RC4，不存在的 TLS
+  被我写成了瓶颈。**教训：先确认加密类型，再谈解密开销。**
+- **排误 2**：把 fast-path PDU 包进 `SendRawUserData`（MCS Send Data）。
+  客户端只按 TPKT/MCS 解析，裸 fast-path 被丢弃。**教训：fast-path 与 slow-path
+  是两条独立的线上封装，不能互相承载。**
+- **排误 3**：`TS_FP_UPDATE.size` 写成了 `surfcmd.size()+2`。
+  `ParseUpdate` 里 `pos` 已越过 2 字节长度字段，再 `assign(data+pos, data+pos+len)`
+  就会越界读。实测 `fp_parse_fail=4`、`renders=1`。
+  **教训：写长度字段前先读解析器的 offset 序列，不要凭「包含头部」直觉。**
+- **排误 4**：`FastPathLength` 我又算成「只算 update 部分」。它从 PDU 起点算起
+  （含 action 字节与长度字段本身）。**教训：同一个 PDU 里有三个长度字段
+  （action/length、update size、surfcmd 隐含长度），必须逐个核对语义。**
+- **排误 5**：首版守卫写成 `!encrypted_`，结果 RC4 关闭加密时不成立。正确判据是
+  `secure_`（是否走外部安全层/TLS）。**教训：否定式守卫容易把「没有加密」与
+  「有安全层」混为一谈。**
+
+### 未验证
+- 真实 Windows 主机（mstsc 对端）是否接受本服务端新增的能力集与 Marker：
+  本机 `TermService` 已停止，且启动会踢掉当前会话。合成会话只证明编码正确。
+- 客户端在**收到** Marker 后的呈现时序（`may_present` 走 `protocol_ready` 分支）
+  已由 batch993 的静态证据覆盖，但未在真实拖动窗口场景下观测。
+- 深色主题 / 高对比度、非 96 DPI、`/multimon` 仍无硬件证据。

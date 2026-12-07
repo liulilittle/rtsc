@@ -49,6 +49,7 @@
 #include "rtsc/proto/rdp_neg.h"
 #include "rtsc/proto/rdpdr.h"
 #include "rtsc/proto/share.h"
+#include "rtsc/proto/surface.h"
 #include "rtsc/proto/tpkt.h"
 #include "rtsc/server/desktop_input.h"
 #include "rtsc/server/server.h"
@@ -188,6 +189,10 @@ struct HandshakeResult {
     // Input Capability Set advertised by the server's Demand Active (P-9).
     bool got_input_caps = false;
     uint16_t input_flags = 0;
+    // Surface Commands ([MS-RDPBCGR] 2.2.7.2.10): the server must advertise
+    // the set, and its Frame Marker bit, or it may not send a picture boundary.
+    bool advertised_surface_commands = false;
+    bool advertised_frame_marker = false;
     bool got_bitmap = false;
     uint16_t bitmap_width = 0;
     uint16_t bitmap_height = 0;
@@ -416,6 +421,20 @@ HandshakeResult DriveToActive(uint16_t port, bool send_input = false,
         }
     }
     r.got_demand_active = true;
+    // Surface Commands must be advertised, or the server may not send a Frame
+    // Marker at all ([MS-RDPBCGR] 2.2.7.2.10) and the client is left guessing
+    // the picture boundary. Recorded here so the marker test can assert both
+    // halves of the contract on one handshake.
+    r.advertised_surface_commands =
+        da.capabilities.has(CapabilityType::kSurfaceCommands);
+    if (const auto* sc = da.capabilities.find(CapabilityType::kSurfaceCommands)) {
+        SurfaceCommandsCapabilitySet s;
+        if (SurfaceCommandsCapabilitySet::parse(*sc, s) == Status::Ok) {
+            r.advertised_frame_marker =
+                (s.cmd_flags & SurfaceCommandsCapabilitySet::kCmdFlagFrameMarker) !=
+                0;
+        }
+    }
     if (da.capabilities.sets.empty()) {
         r.error = "demand active carried no capabilities";
         return r;
@@ -5234,5 +5253,4 @@ RTSC_TEST(server_ignores_a_compressed_refresh_rect) {
     server.Stop();
     runner.join();
 }
-
 int main() { return rtsc::test::run_all("rtsc_server_tests"); }

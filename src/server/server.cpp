@@ -61,6 +61,7 @@
 #include "rtsc/proto/rdp_neg.h"
 #include "rtsc/proto/session_setup.h"
 #include "rtsc/proto/share.h"
+#include "rtsc/proto/surface.h"
 #include "rtsc/proto/tpkt.h"
 #include "rtsc/proto/x224.h"
 #include "rtsc/server/desktop_input.h"
@@ -505,6 +506,15 @@ std::vector<proto::CapabilitySet> BuildServerCapabilities(uint16_t width,
 
     proto::InputCapabilitySet input;
     sets.push_back(input.encode());
+
+    // Surface Commands ([MS-RDPBCGR] 2.2.7.2.10): without this set the server
+    // may not send a Frame Marker, so the client has no picture boundary and
+    // has to guess one from socket quiescence. That guess is what a drag tear
+    // is made of -- the client presents a picture whose lower half is still the
+    // previous one. Advertising the set is what lets the Frame Marker below be
+    // legal; a client that does not advertise it back gets no markers (see
+    // surface_commands_agreed_).
+    sets.push_back(proto::SurfaceCommandsCapabilitySet().encode());
 
     return sets;
 }
@@ -1204,9 +1214,75 @@ class RdpSession {
         return !frame.empty() && Send(frame);
     }
 
+    // Sends a fast-path output PDU. A fast-path PDU is a complete wire record
+    // on its own: it is not TPKT-framed and not carried in an MCS Send Data, so
+    // it cannot go through SendMcsUserData. Under TLS the security layer
+    // encrypts the record; under Standard RDP Security (RC4) a fast-path update
+    // has no security header at all, so the session layer cannot protect it and
+    // the caller must not use this route.
+    bool SendRawFastPath(const std::vector<uint8_t>& pdu) {
+        if (pdu.empty()) return false;
+        if (encrypted_) return false;  // no legal encryption for a bare fast-path
+        const auto out = secure_ && sec_ ? sec_->SendPdu(pdu) : pdu;
+        return !out.empty() && transport_->Write(out.data(), out.size());
+    }
+
+    // Frame ids must strictly increase so the client can order frames, and must
+    // stay clear of the two reserved values: 0 names no frame and 0xFFFFFFFF
+    // means "all frames in flight" ([MS-RDPRFX] 2.2.3.1). Wrapping back to 1 is
+    // the only safe successor to the top of the range.
+    void advance_frame_id() {
+        ++next_frame_id_;
+        if (next_frame_id_ == 0 || next_frame_id_ == 0xFFFFFFFFu) next_frame_id_ = 1;
+    }
+
     // The I/O-channel form of SendMcsUserData (graphics / share PDUs).
     bool SendRawUserData(const std::vector<uint8_t>& user_data) {
         return SendMcsUserData(io_channel_, user_data);
+    }
+
+    // TS_SURFCMD_FRAMEACTION ([MS-RDPBCGR] 2.2.9.2.3): cmdType(2) +
+    // frameAction(2) + frameId(4). Sent as a fast-path SURFCMDS update, which
+    // is the only route a Frame Marker has -- the slow-path share data PDUs
+    // this session otherwise uses carry bitmaps only.
+    bool SendFrameMarker(uint16_t action, uint32_t frame_id) {
+        ByteWriter cmd;
+        cmd.u16le(proto::kFrameMarker);
+        cmd.u16le(action);
+        cmd.u32le(frame_id);
+        const std::vector<uint8_t> surfcmd = cmd.take();
+
+        // TS_FP_UPDATE: updateHeader(1) + size(2) + updateData. `size` counts
+        // the updateData ONLY: ParseUpdate reads the 2-byte field, then does
+        // `out.data.assign(data + pos, data + pos + len)` with pos already past
+        // the field. Writing surfcmd.size() + 2 here made every marker read two
+        // bytes past the end and the whole PDU fail to parse (measured:
+        // fp_parse_fail=4, renders=1).
+        ByteWriter upd;
+        upd.u8(static_cast<uint8_t>(proto::FastPathUpdateCode::kSurfaceCommands));
+        upd.u16le(static_cast<uint16_t>(surfcmd.size()));
+        upd.bytes(surfcmd.data(), surfcmd.size());
+        const std::vector<uint8_t> update = upd.take();
+
+        // TS_FP_ACTION_HEADER: action/flags(1) + length(1..2). The length value
+        // spans from the START of the PDU: FastPathOutputPdu::parse walks
+        //     pos = 1 + len_bytes;  while (pos < len.value)
+        // so it must include the action byte and the length field itself, i.e.
+        // 1 + (1 or 2) + update bytes.
+        ByteWriter pdu;
+        pdu.u8(0x00);  // action = fast-path output, flags = 0
+        proto::FastPathLength len;
+        len.value = 2 + update.size();  // 1 action + 1 length byte + update
+        if (len.value > proto::FastPathLength::kMax) return false;
+        len.write(pdu);
+        pdu.bytes(update.data(), update.size());
+        const auto wire = pdu.take();
+
+        // A fast-path PDU is NOT an MCS Send Data: wrapping it in one would make
+        // the client try to parse it as a TPKT/MCS frame and drop it. It goes on
+        // the wire as-is; on a TLS session SendRawFastPath hands it to the
+        // security layer, which encrypts the whole record.
+        return SendRawFastPath(wire);
     }
 
     // A licensing PDU carries its own Basic security header (SEC_LICENSE_PKT),
@@ -1762,6 +1838,24 @@ class RdpSession {
                     Status::Ok) {
                     return false;
                 }
+                // The client echoes the sets it accepts. A Frame Marker is only
+                // legal when the client advertised Surface Commands, so latch
+                // what it actually agreed to instead of assuming our own
+                // Advertisement was accepted.
+                for (const auto& set : ca.capabilities.sets) {
+                    if (set.type != proto::CapabilityType::kSurfaceCommands) {
+                        continue;
+                    }
+                    proto::SurfaceCommandsCapabilitySet sc;
+                    if (proto::SurfaceCommandsCapabilitySet::parse(set, sc) !=
+                        Status::Ok) {
+                        continue;
+                    }
+                    surface_commands_agreed_ =
+                        (sc.cmd_flags &
+                         proto::SurfaceCommandsCapabilitySet::kCmdFlagFrameMarker) !=
+                        0;
+                }
                 got_confirm = true;
                 continue;
             }
@@ -1911,6 +2005,20 @@ class RdpSession {
         const uint16_t band = static_cast<uint16_t>(
             std::min<size_t>(max_rows, desktop_height_));
 
+        // Open the frame before the first rectangle. A Frame Marker is only
+        // legal when the client advertised Surface Commands, and only an
+        // external-security (TLS) session can carry one: a fast-path PDU has no
+        // Standard RDP Security header, so under RC4 -- or under plaintext, the
+        // in-tree test fixtures' mode -- the marker has no legal encoding and
+        // `framing` stays false. The picture then arrives unframed, exactly as
+        // it did before this boundary existed, and a TPKT-only reader is never
+        // handed a bare fast-path record.
+        const bool framing = surface_commands_agreed_ && secure_;
+        if (framing &&
+            !SendFrameMarker(proto::kFrameActionBegin, next_frame_id_)) {
+            return false;
+        }
+
         // uint32_t, not uint16_t: a uint16_t row counter wrapped back to zero
         // when desktop_height_ was close to 65535 and `band` was even, which
         // made the loop infinite (SendFrame never returned and the session
@@ -1936,6 +2044,17 @@ class RdpSession {
                     payload.take());
                 if (!SendRawUserData(share)) return false;
             }
+        }
+        // The picture is complete. Closing the frame is what lets the client
+        // present it: until the END lands, every rectangle above is withheld
+        // from the dirty set, so a client never shows the top of this frame
+        // over the bottom of the previous one. Skipped exactly when the BEGIN
+        // was, so a frame is never half-framed.
+        if (framing) {
+            if (!SendFrameMarker(proto::kFrameActionEnd, next_frame_id_)) {
+                return false;
+            }
+            advance_frame_id();
         }
         return true;
     }
@@ -2493,6 +2612,16 @@ class RdpSession {
     // client did not advertise it, in which case no dynamic channel exists and
     // RDPGFX / Display Control / URBDRC are all disabled for this session.
     uint16_t drdynvc_channel_id_ = 0;
+
+    // Set when the client's Confirm Active echoed Surface Commands with the
+    // Frame Marker bit. Only then is a Frame Marker legal ([MS-RDPBCGR]
+    // 2.2.7.2.10 + 2.2.9.2.3), and only then does the client have a picture
+    // boundary to present on.
+    bool surface_commands_agreed_ = false;
+    // frameId for the next Frame Marker. Frame ids must increase so the client
+    // can tell a reordered frame from a fresh one; 0xFFFFFFFF is the protocol's
+    // "all in flight" value and is never a valid id, and 0 names no frame.
+    uint32_t next_frame_id_ = 1;
 
     uint32_t chosen_method_ = 0;
     uint32_t encryption_level_ = 0;
