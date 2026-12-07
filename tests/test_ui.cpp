@@ -5116,6 +5116,27 @@ RTSC_TEST(window_win32_connection_bar_has_hover_feedback) {
     const double rest = lc > lh ? lc : lh;
     const double hover = lc > lh ? lh : lc;
     CHECK((rest + 0.05) / (hover + 0.05) >= 3.0);
+    // The hover plate must also keep the GLYPH readable. Asserting only
+    // "hover differs from rest" let a hover tone that swallows the glyph pass:
+    // #8C8C8C plates the button so brightly that the #EBEBEB glyph drops from
+    // 12.04:1 to 2.82:1, i.e. hovering made the icon HARDER to see -- the exact
+    // opposite of what hover feedback is for. WCAG 1.4.11 puts non-text UI
+    // contrast at 3:1, so that floor applies to the glyph on BOTH plates.
+    //
+    // Compare against the hover tone itself, not through the rest/hover
+    // normalisation above: that pair is symmetric for the plate-versus-plate
+    // check but it loses which one is the hover state, and a glyph check
+    // written against it silently measures the resting plate instead.
+    double glyph = 0.0;
+    CHECK(rgb3("SetTextColor(dc, RGB(", glyph));
+    const double glyph_on_rest =
+        glyph > lc ? (glyph + 0.05) / (lc + 0.05)
+                   : (lc + 0.05) / (glyph + 0.05);
+    const double glyph_on_hover =
+        glyph > lh ? (glyph + 0.05) / (lh + 0.05)
+                   : (lh + 0.05) / (glyph + 0.05);
+    CHECK(glyph_on_rest >= 3.0);
+    CHECK(glyph_on_hover >= 3.0);
 #else
     SkipTest("window_win32_connection_bar_has_hover_feedback", "requires _WIN32");
 #endif

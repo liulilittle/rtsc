@@ -273,10 +273,18 @@ class Win32Window final : public Window {
         // the control is identifiable without a loud box, and brightening the
         // plate turned the strip into a row of blocks. What was missing is the
         // state change: WCAG requires 3:1 between a control and its hover
-        // state, and the bar had no hover state at all. #8C8C8C is 4.27:1
-        // against this resting tone.
+        // state, and the bar had no hover state at all.
+        //
+        // The hover tone has a second job: the glyph is drawn in #EBEBEB on
+        // whatever plate is current, so a plate bright enough to satisfy the
+        // 3:1 state change can bury the glyph. #8C8C8C did exactly that --
+        // 4.27:1 against the resting plate but only 2.82:1 under the glyph,
+        // below WCAG 1.4.11's 3:1 for non-text UI: hovering made the icon
+        // harder to see than leaving it alone. #828282 is the brightest value
+        // that keeps the glyph at or above 3:1 (3.22:1) while still moving
+        // 3.74:1 away from the resting plate.
         bar_button_fill_ = CreateSolidBrush(RGB(0x2A, 0x2A, 0x2A));
-        bar_button_hover_ = CreateSolidBrush(RGB(0x8C, 0x8C, 0x8C));
+        bar_button_hover_ = CreateSolidBrush(RGB(0x82, 0x82, 0x82));
         if (bar_background_ == nullptr || bar_button_fill_ == nullptr) {
             why = "CreateSolidBrush failed";
             return false;
