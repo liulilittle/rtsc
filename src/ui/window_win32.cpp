@@ -1381,7 +1381,15 @@ class Win32Window final : public Window {
     static constexpr COLORREF MenuDisabledText() {
         return RGB(0x8A, 0x8C, 0x94);
     }
-    static constexpr COLORREF MenuHot() { return RGB(0x2C, 0x2E, 0x36); }
+    // The row under the pointer. WCAG 1.4.11 asks for 3:1 between a control and
+    // its state, and the #2C2E36 this used to be measured 1.22:1 against the
+    // #1E1F24 plate -- a pointer moving down the menu had no visible feedback
+    // at all. #666E80 clears that bar at 3.22:1 while still holding the label
+    // at 4.69:1, which is the other half of the same problem: an accent chosen
+    // only for the 3:1 state change can wash out #F5F5F5 text (batch1003 hit
+    // exactly that on the connection bar). The band that satisfies both at once
+    // is narrow -- luminance 0.1415 to 0.1640 -- and this tone sits inside it.
+    static constexpr COLORREF MenuHot() { return RGB(0x66, 0x6E, 0x80); }
     static constexpr const wchar_t* kMenuTick = L"\u2713";
 
     // One owner-drawn entry. The HMENU stores this pointer as its item data, so

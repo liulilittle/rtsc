@@ -2425,7 +2425,86 @@ RTSC_TEST(gui_menu_bar_paints_the_dark_surface) {
 // DC and read the pixels back. The two things the user sees -- the #1E1F24
 // plate and light labels instead of the system's black glyphs -- become
 // measurable facts here.
+// The selected (hot) row of every owner-drawn popup was painted #2C2E36 against
+// the #1E1F24 plate: 1.22:1, which is invisible. A pointer moving down a menu
+// therefore produced no visible feedback at all -- the row it was on looked
+// exactly like the eleven rows it was not on. WCAG 1.4.11 puts a non-text state
+// change at 3:1.
+//
+// The hot tone also has to keep the label readable: an accent bright enough to
+// clear 3:1 can wash out #F5F5F5 text, which is the same trap batch1003 hit on
+// the connection bar. Both constraints are asserted here so neither can be
+// satisfied at the other's expense.
+//
+// The tones are read out of the source rather than hard-coded, because the
+// point is the shipped pairing, not a particular hex value.
+RTSC_TEST(gui_menu_selected_row_is_distinguishable_and_keeps_its_label) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("gui_menu_selected_row_is_distinguishable_and_keeps_its_label",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    if (src.empty()) {
+        SkipTest("gui_menu_selected_row_is_distinguishable_and_keeps_its_label",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const auto relative_luminance = [&](const char* fn, double& lum) {
+        const size_t at = src.find(fn);
+        if (at == std::string::npos) return false;
+        const size_t open = src.find("RGB(", at);
+        if (open == std::string::npos) return false;
+        const size_t end = src.find(')', open);
+        if (end == std::string::npos) return false;
+        const std::string args = src.substr(open + 4, end - open - 4);
+        int comp[3] = {-1, -1, -1};
+        int n = 0;
+        size_t pos = 0;
+        while (n < 3 && pos < args.size()) {
+            const size_t comma = args.find(',', pos);
+            const std::string piece =
+                args.substr(pos, comma == std::string::npos
+                                     ? std::string::npos
+                                     : comma - pos);
+            comp[n++] = static_cast<int>(std::strtol(piece.c_str(), nullptr, 0));
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        if (n < 3 || comp[0] < 0 || comp[1] < 0 || comp[2] < 0) return false;
+        const auto channel = [](int v) {
+            const double c = static_cast<double>(v) / 255.0;
+            return c <= 0.04045 ? c / 12.92
+                                : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        lum = 0.2126 * channel(comp[0]) + 0.7152 * channel(comp[1]) +
+              0.0722 * channel(comp[2]);
+        return true;
+    };
+    double surface = 0.0, hot = 0.0, text = 0.0;
+    CHECK(relative_luminance("MenuSurface()", surface));
+    CHECK(relative_luminance("MenuHot()", hot));
+    CHECK(relative_luminance("MenuText()", text));
+    if (surface <= 0.0 || hot <= 0.0 || text <= 0.0) return;
+    // 1. The pointer must be able to tell which row it is on.
+    const double state_change =
+        hot > surface ? (hot + 0.05) / (surface + 0.05)
+                      : (surface + 0.05) / (hot + 0.05);
+    CHECK(state_change >= 3.0);
+    // 2. ...without losing the label it is pointing at.
+    const double label_on_hot =
+        text > hot ? (text + 0.05) / (hot + 0.05)
+                   : (hot + 0.05) / (text + 0.05);
+    CHECK(label_on_hot >= 4.5);
+    // 3. The hot tone must stay below the label's own brightness, or the row
+    // would read as an inverted (unselected-looking) chip.
+    CHECK(hot < text);
+}
+
 RTSC_TEST(gui_menu_owner_draw_paints_the_plate_and_light_text) {
+
 #if defined(_WIN32)
     std::string why;
     auto w = CreateWindow(64, 64, "win32", why);
