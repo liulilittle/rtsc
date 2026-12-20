@@ -535,4 +535,15 @@ int ReconnectSchedule::NextDelayMs() {
     return delay > kMaxDelayMs ? kMaxDelayMs : delay;
 }
 
+void ReconnectSchedule::Reset(bool stable) {
+    if (stable || attempts_ == 0) {
+        attempts_ = 0;
+        return;
+    }
+    // Unstable reset: the just-ended session was dropped quickly. Keep the
+    // attempts already consumed so the schedule still reaches exhaustion
+    // instead of being clamped back below kMaxAttempts; the next delay stays
+    // a real backoff because attempts_ >= 1.
+}
+
 }  // namespace rtsc::client

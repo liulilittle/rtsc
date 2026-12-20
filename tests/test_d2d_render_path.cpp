@@ -140,14 +140,15 @@ RTSC_TEST(d2d_renderer_selection_accepts_only_d2d) {
 }
 
 // The environment fallback is what the window backend actually reads; an
-// unset variable must select GDI (the default), never Direct2D.
-RTSC_TEST(d2d_renderer_from_environment_defaults_to_gdi) {
+// unset variable must select D2D (the default), and only the explicit "gdi"
+// token opts back out to the GDI fallback.
+RTSC_TEST(d2d_renderer_from_environment_defaults_to_d2d) {
     using win32::Renderer;
     using win32::RendererFromEnvironment;
 #if defined(_MSC_VER)
     ScopedEnv env("RTSC_RENDER");
     env.Set(nullptr);
-    CHECK(RendererFromEnvironment() == Renderer::kGdi);
+    CHECK(RendererFromEnvironment() == Renderer::kD2d);
     env.Set("d2d");
     CHECK(RendererFromEnvironment() == Renderer::kD2d);
     env.Set("gdi");
@@ -278,6 +279,38 @@ RTSC_TEST(win32_d2d_presenter_uses_r8g8b8a8_and_dirty_uploads) {
     // A full upload must also happen when the first update is partial, so the
     // untracked remainder of the bitmap is never displayed.
     CHECK(Contains(src, "needs_full_upload_"));
+}
+
+// batch942-V4 known gap: RepaintStaged carries a frame-skip short circuit.
+// WM_PAINT can fire repeatedly while a remote window is dragged, and the
+// staged rect is the whole surface. Without the guard every paint re-uploads
+// the entire bitmap with CopyFromMemory even when the frame is already staged,
+// which is pure work paid on each mouse-move message. The guard must require
+// BOTH that a frame exists and that a full upload is not pending, and it must
+// short-circuit BEFORE Upload. A one-sided guard would either show a stale
+// frame after a device loss (ignoring needs_full_upload_) or skip the first
+// upload (ignoring has_frame_).
+RTSC_TEST(win32_d2d_repaint_staged_skips_upload_when_frame_is_current) {
+    const std::string src = ReadSource("src/ui/window_win32_d2d.cpp");
+    CHECK(!src.empty());
+    if (src.empty()) return;
+
+    const std::string body =
+        FunctionBody(src, "bool D2dPresenter::RepaintStaged(",
+                     "bool D2dPresenter::Repaint(");
+    CHECK(!body.empty());
+    if (body.empty()) return;
+
+    const size_t guard = body.find("if (has_frame_ && !needs_full_upload_)");
+    CHECK(guard != std::string::npos);
+    if (guard == std::string::npos) return;
+    const size_t ret = body.find("return true;", guard);
+    CHECK(ret != std::string::npos);
+    if (ret == std::string::npos) return;
+    const size_t upload = body.find("Upload(surface, whole)");
+    CHECK(upload != std::string::npos);
+    // The skip must happen before the upload, not after it.
+    CHECK(ret < upload);
 }
 
 // batch942-V2: with PRESENT_OPTIONS_NONE every EndDraw waits for the display

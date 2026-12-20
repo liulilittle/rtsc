@@ -7,6 +7,7 @@
 #include "rtsc/ui/window.h"
 #if defined(_WIN32)
 #include "connection_bar_glyphs.h"
+#include "menu_tick_glyph.h"
 #include "win32_frame_theme.h"
 #endif
 
@@ -575,6 +576,45 @@ RTSC_TEST(window_win32_esc_exits_fullscreen) {
     PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
     CHECK(w->PollEvent(ev));  // dispatches the posted message
     CHECK(ev.kind == InputEvent::Kind::kUiCommand);
+    CHECK_EQ(ev.command, rtsc::ui::kCmdToggleFullscreen);
+    w->Close();
+    CHECK(w->closed());
+#endif
+}
+
+// F11 is the mstsc fullscreen toggle. It must raise kCmdToggleFullscreen in
+// both directions (enter and leave) and must never be forwarded to the remote:
+// the remote would otherwise receive a bare F11 keypress. Missing this handler
+// made F11 a silent no-op.
+RTSC_TEST(window_win32_f11_toggles_fullscreen) {
+#if defined(_WIN32)
+    std::string why;
+    auto w = CreateWindow(64, 64, "win32", why);
+    if (w == nullptr) {
+        SkipTest("window_win32_f11_toggles_fullscreen", why);
+        return;
+    }
+    HWND hwnd = static_cast<HWND>(w->native_handle());
+    CHECK(hwnd != nullptr);
+    if (hwnd == nullptr) {
+        w->Close();
+        return;
+    }
+    InputEvent ev;
+    // F11 down must raise the fullscreen toggle command and be consumed.
+    PostMessageW(hwnd, WM_KEYDOWN, VK_F11, 0);
+    bool saw_command = false;
+    while (w->PollEvent(ev)) {
+        if (ev.kind == InputEvent::Kind::kUiCommand) {
+            saw_command = true;
+            break;
+        }
+    }
+    CHECK(saw_command);
+    if (!saw_command) {
+        w->Close();
+        return;
+    }
     CHECK_EQ(ev.command, rtsc::ui::kCmdToggleFullscreen);
     w->Close();
     CHECK(w->closed());
@@ -1898,16 +1938,16 @@ RTSC_TEST(gui_dispatch_explicitly_consumes_connection_info_command) {
     const std::string src((std::istreambuf_iterator<char>(in)),
                           std::istreambuf_iterator<char>());
     const size_t cmd = src.find("kCmdConnectionInfo");
-    const size_t call = src.find("ShowConnectionInfoDialog(");
+    const size_t call = src.find("OpenConnectionInfoDialog(");
     const size_t collect = src.find("CollectSessionInfo(");
     const size_t cont = src.find("continue", call);
     CHECK(cmd != std::string::npos);
     CHECK(call != std::string::npos);
-    // The dialog is modal and parented to the session window that raised it,
-    // so the first argument must be the real HWND (a nullptr parent skips
-    // EnableWindow(parent) and CenterOnParent entirely, leaving the session
-    // window live during the modal loop and dropping centred placement).
-    CHECK(src.find("ShowConnectionInfoDialog(nullptr") == std::string::npos);
+    // The dialog is modeless and parented to the session window that raised
+    // it, so the first argument must be the real HWND (a nullptr parent would
+    // skip CentreOnParent entirely). The render loop pumps it every iteration,
+    // so a null/first-call guard is not a modal trap.
+    CHECK(src.find("OpenConnectionInfoDialog(nullptr") == std::string::npos);
     CHECK(src.find("windows[wi]->native_handle()") != std::string::npos);
     CHECK(collect != std::string::npos);
     CHECK(cont != std::string::npos);
@@ -1998,7 +2038,7 @@ RTSC_TEST(gui_dispatch_explicitly_consumes_help_command) {
     const std::string src((std::istreambuf_iterator<char>(in)),
                           std::istreambuf_iterator<char>());
     const size_t cmd = src.find("kCmdHelp");
-    const size_t call = src.find("ShowHelpDialog(");
+    const size_t call = src.find("OpenHelpDialog(");
     CHECK(cmd != std::string::npos);
     CHECK(call != std::string::npos);
     CHECK(cmd < call);  // the command gates the dialog call
@@ -2037,8 +2077,8 @@ RTSC_TEST(gui_modal_dialogs_are_gated_for_automation) {
         const char* call;
     };
     const ModalSite sites[] = {
-        {"help", "ShowHelpDialog("},
-        {"connection info", "ShowConnectionInfoDialog("},
+        {"help", "OpenHelpDialog("},
+        {"connection info", "OpenConnectionInfoDialog("},
     };
     for (const ModalSite& site : sites) {
         const size_t call = src.find(site.call);
@@ -2104,6 +2144,41 @@ RTSC_TEST(gui_presents_only_after_the_picture_is_whole) {
     CHECK(s.find("const bool blockable = !(protocol_ready || whole_by_heuristic);") !=
           std::string::npos);
     CHECK(s.find("blockable && ++present_starve_streak >= kStarvePresentAfter") !=
+          std::string::npos);
+}
+
+// D6: a protocol frame that is still open is mid-picture by definition, yet
+// only the `protocol_ready` branch consulted `frame_open()`. The heuristic
+// (whole_by_heuristic) and the starve escape (starved_for_present) both
+// presented while the frame was open: over a slow link a drain that stops on
+// its budget without the socket ever going quiet (reached_idle=false) guesses
+// wrong, the 120-cycle starve window opens, and "new frame's top over the old
+// frame's bottom" is the horizontal tear. The pipeline holds the dirty region
+// back, but the heuristic escape publishes exactly what the dirty gate was
+// built to suppress. So the `may_present` verdict itself must hard-block an
+// open frame -- every escape route, not just the protocol_ready branch.
+RTSC_TEST(gui_never_presents_while_a_protocol_frame_is_open) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_never_presents_while_a_protocol_frame_is_open",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    // The frame gate must cover every present decision. The verdict is the
+    // single consumer of `protocol_ready` / `whole_by_heuristic` /
+    // `starved_for_present`, so the gate must sit on that assignment, not only
+    // inside the protocol_ready branch. The gated tail must still carry the
+    // whole 3-way verdict -- every escape route, not just one of them.
+    CHECK(s.find("may_present =\n            !client.graphics().frame_open() &&\n            (protocol_ready || whole_by_heuristic || starved_for_present)") !=
+          std::string::npos);
+    // The open-frame block must be counted separately from a plain withheld
+    // present, so an operator can tell "the gate is holding a torn frame" from
+    // "nothing arrived to present". The counter is exposed on the debug
+    // snapshot and referenced at the present gate (not merely declared).
+    CHECK(s.find("++frame_open_block_count") != std::string::npos);
+    CHECK(s.find("snap.frame_open_block_count = frame_open_block_count") !=
           std::string::npos);
 }
 
@@ -3894,6 +3969,53 @@ RTSC_TEST(win32_pin_click_invalidates_the_connection_bar) {
     CHECK(pin_block.find("InvalidateBar();") != std::string::npos);
 }
 
+RTSC_TEST(win32_session_window_takes_foreground_after_show) {
+    // The connection dialog is ownerless (parent=nullptr), so its teardown
+    // cannot hand the foreground back to us, and the session window is created
+    // fresh afterwards. Without an explicit best-effort SetForegroundWindow at
+    // startup the window can stay behind the previous foreground application;
+    // the user's first physical mouse click then lands in that application
+    // instead of the remote surface ("mouse does not work"). Assert the focus
+    // hand-off sits right after ShowWindow in the window start path.
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("win32_session_window_takes_foreground_after_show",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t show = src.find("ShowWindow(hwnd_, SW_SHOW);");
+    CHECK(show != std::string::npos);
+    if (show == std::string::npos) return;
+    // Scan line by line so a comment such as "// SetForegroundWindow(hwnd_);"
+    // cannot satisfy the assertion. Only a real statement line counts: after
+    // trimming leading whitespace the line must START with the call token.
+    const std::string call = "SetForegroundWindow(hwnd_);";
+    size_t focus = std::string::npos;
+    size_t cursor = show;
+    while (cursor < src.size()) {
+        const size_t eol = src.find('\n', cursor);
+        const size_t end = eol == std::string::npos ? src.size() : eol;
+        const std::string line = src.substr(cursor, end - cursor);
+        const size_t first = line.find_first_not_of(" \t\r");
+        if (first != std::string::npos &&
+            line.compare(first, call.size(), call) == 0) {
+            focus = cursor + first;
+            break;
+        }
+        if (eol == std::string::npos) break;
+        cursor = eol + 1;
+    }
+    CHECK(focus != std::string::npos);
+    if (focus == std::string::npos) return;
+    // Must be in the startup window, not hundreds of lines away in another
+    // handler: the focus call belongs before ApplyDarkFrame/AddClipboard.
+    const size_t apply = src.find("ApplyDarkFrame();", show);
+    CHECK(apply != std::string::npos);
+    CHECK(focus < apply);
+}
+
 RTSC_TEST(gui_multimon_rebuild_replays_session_ui_state) {
     // /multimon replaces the single window with one per monitor, destroying the
     // original window in the process. The session-level UI state set on the
@@ -3946,6 +4068,35 @@ RTSC_TEST(gui_debug_snapshot_makes_input_forwarded_observable) {
     // The counter is fed by the window path, not the CDP input queue
     // (input_sends counts both); the two counters must stay distinct.
     CHECK(src.find("unsigned input_forwarded = 0;") != std::string::npos);
+}
+
+// batch1048 defect1: the reconnect backoff sleeps in 250 ms slices for up to
+// 15 s while a debug command enqueued by /debug sits in dbg_queue with a 5 s
+// timeout. The only drain was at the top of the render loop, which does not run
+// during backoff, so the command timed out with "ui thread did not answer"
+// instead of an actionable "busy". Each backoff slice must service the queue
+// with an explicit busy reply. This cannot swallow a real kCmdDisconnect: that
+// travels through the window PollEvent path in the same slice, not dbg_queue.
+RTSC_TEST(gui_backoff_slices_answer_debug_queue_with_busy) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_backoff_slices_answer_debug_queue_with_busy",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t loop = src.find("for (int waited = 0; waited < delay_ms; waited += 250)");
+    CHECK(loop != std::string::npos);
+    if (loop == std::string::npos) return;
+    // Bound the slice loop: from its header to the first sleep at the end of
+    // the slice body. The drain must live INSIDE this region.
+    const size_t sleep = src.find("sleep_for", loop);
+    CHECK(sleep != std::string::npos);
+    if (sleep == std::string::npos) return;
+    const std::string slice = src.substr(loop, sleep - loop);
+    CHECK(slice.find("dbg_queue.AnswerAllWith") != std::string::npos);
+    CHECK(slice.find("busy: reconnecting") != std::string::npos);
 }
 
 RTSC_TEST(gui_recorder_outlives_the_microphone_setup_block) {
@@ -4163,6 +4314,42 @@ RTSC_TEST(gui_reconnect_backoff_pumps_window_messages_before_close_check) {
     CHECK(poll < close_check);
 }
 
+// Batch1030: the reconnect backoff window pumps PollEvent but drops every
+// event that is not WM_CLOSE. A menu click during a 15 s backoff (断开,
+// fullscreen, ...) is PollEvent'd out and then discarded, so the operator sees
+// "menu does nothing / the program is stuck" exactly while reconnecting.
+// The backoff loop must also honour kCmdDisconnect (close the session, never
+// ignore the operator's explicit disconnect) and forward every other command
+// instead of dropping it.
+RTSC_TEST(gui_reconnect_backoff_forwards_the_disconnect_command) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_backoff_forwards_the_disconnect_command",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t wait = src.find("reconnect: waiting %d ms before attempt");
+    if (wait == std::string::npos) {
+        SkipTest("gui_reconnect_backoff_forwards_the_disconnect_command",
+                 "no reconnect wait marker");
+        return;
+    }
+    const size_t block_end =
+        src.find("for (int waited", wait) != std::string::npos
+            ? src.find("if (all_closed()) break;", wait)
+            : src.find("reconnecting = true;", wait);
+    CHECK(block_end != std::string::npos);
+    if (block_end == std::string::npos) return;
+    const std::string block = src.substr(wait, block_end - wait);
+    // The backoff loop must handle both a native close and the operator's
+    // explicit "disconnect" menu command; neither may be silently dropped.
+    CHECK(block.find("kClose") != std::string::npos);
+    CHECK(block.find("kCmdDisconnect") != std::string::npos);
+    CHECK(block.find("kUiCommand") != std::string::npos);
+}
+
 RTSC_TEST(gui_clipboard_toggle_uses_correct_equals_index) {
     // --clipboard= is 11 chars before the '='; a[9] was 'b' so with_value was
     // always false and every --clipboard=true parsed as --no-clipboard. The
@@ -4361,10 +4548,16 @@ RTSC_TEST(gui_usage_documents_every_parsed_option) {
 // transport is established but handshake-less, and Client::Pump answers a
 // silent peer with true forever -- continuing would orbit a zombie session
 // that can never recover (the transport-rebuild branch above already breaks).
-RTSC_TEST(gui_reconnect_failure_ends_the_session_loop) {
+// Batch1034: a failed reconnect must NOT end the session loop. Ending it on
+// the first failed attempt made a brief server outage (or a kicked session)
+// look like "the program died / resume is stuck": the window vanished instead
+// of retrying. The schedule already bounds the attempts (NextDelayMs < 0 ends
+// the loop), so a single failure must drop the half-handshake transport and
+// continue back to the backoff, which counts the attempt and retries.
+RTSC_TEST(gui_reconnect_failure_retries_instead_of_exiting) {
     std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
     if (!in) {
-        SkipTest("gui_reconnect_failure_ends_the_session_loop",
+        SkipTest("gui_reconnect_failure_retries_instead_of_exiting",
                  "cannot open tools/rtsc_gui/main.cpp");
         return;
     }
@@ -4373,15 +4566,100 @@ RTSC_TEST(gui_reconnect_failure_ends_the_session_loop) {
     const size_t pos = s.find("reconnect: failed");
     CHECK(pos != std::string::npos);
     if (pos == std::string::npos) return;
-    // Bounded by the next known anchor instead of a fixed character window:
-    // the failure branch legitimately grew (it now also shows a message box),
-    // and a hard-coded 800-char slice cut "break;" out of the sample.
     const size_t next = s.find("\"reconnect: success", pos);
     CHECK(next != std::string::npos);
     const size_t end = (next == std::string::npos) ? s.size() : next;
     const std::string block = s.substr(pos, end - pos);
-    CHECK(block.find("break;") != std::string::npos);
-    CHECK(block.find("continue;") == std::string::npos);
+    CHECK(block.find("continue;") != std::string::npos);
+    CHECK(block.find("break;") == std::string::npos);
+}
+
+// Batch1034 (same-type sweep): the transport-rebuild failure above the
+// Reconnect call ends the session loop the same way. Measured on a killed
+// test-pattern server: "reconnect: waiting 0 ms ... transport rebuild failed
+// ... connect failed" and the process exited on attempt 1. The loop-top
+// null-transport guard (pumped = -1) makes this retry safe: the next pass
+// re-enters the backoff with a longer delay; NextDelayMs < 0 still ends it.
+RTSC_TEST(gui_reconnect_rebuild_failure_retries_instead_of_exiting) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_rebuild_failure_retries_instead_of_exiting",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t pos = s.find("reconnect: transport rebuild failed");
+    CHECK(pos != std::string::npos);
+    if (pos == std::string::npos) return;
+    const size_t next = s.find("if (!client.Reconnect(", pos);
+    CHECK(next != std::string::npos);
+    const size_t end = (next == std::string::npos) ? s.size() : next;
+    const std::string block = s.substr(pos, end - pos);
+    CHECK(block.find("continue;") != std::string::npos);
+    CHECK(block.find("break;") == std::string::npos);
+}
+
+// Batch1034 (same-type, measured): the backoff Reset runs on EVERY pumped<0
+// pass, including the null-transport self-retry passes added by the rebuild
+// retry above. Once the session has been up >= kReconnectStableThreshold,
+// Reset(true) zeroes attempts_ every pass, so NextDelayMs returns 0 forever:
+// the loop busy-spins (delay 0, "attempt 1" forever, window Responding=False)
+// and never reaches exhaustion. Measured on a killed test-pattern peer:
+// delays 0,1000,2000,4000,8000 then 0,0,0... The Reset (a session-lifetime
+// judgement: was THIS session long-lived?) belongs only to a real disconnect
+// (a transport existed); self-retry passes must not reset the counter.
+RTSC_TEST(gui_reconnect_reset_skips_self_retry_passes) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_reset_skips_self_retry_passes",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t pos = s.find("reconnect_schedule.Reset(");
+    CHECK(pos != std::string::npos);
+    if (pos == std::string::npos) return;
+    // The guard precedes the call: window starts a little before it.
+    const size_t begin = pos > 400 ? pos - 400 : 0;
+    const size_t next = s.find("autoreconnection enabled", pos);
+    const size_t end = (next == std::string::npos) ? s.size() : next;
+    const std::string block = s.substr(begin, end - begin);
+    CHECK(block.find("if (transport != nullptr)") != std::string::npos);
+}
+
+// Batch1034 (same-type, measured crash): guarding only PumpDrain was not
+// enough -- the pending-input flush above it dereferences *transport
+// unconditionally (SendInput -> transport Write). After a failed rebuild sets
+// transport to null and continues, the next pass crashes there (0xC0000005,
+// null vtable deref). Every *transport use in the render loop must sit under
+// the same null guard; the flush simply keeps its events queued.
+RTSC_TEST(gui_render_loop_guards_every_transport_use) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_render_loop_guards_every_transport_use",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string s((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    const size_t send = s.find("client.SendInput(*transport");
+    CHECK(send != std::string::npos);
+    if (send == std::string::npos) return;
+    const size_t begin = send > 600 ? send - 600 : 0;
+    const std::string block = s.substr(begin, send - begin);
+    CHECK(block.find("transport != nullptr") != std::string::npos);
+    // The PumpDrain call below the flush is the second dereference in this
+    // loop; it needs the same guard (a mutation that flipped it to if(true)
+    // crashed in Client::Pump's transport.Read).
+    const size_t drain = s.find("client.PumpDrain(*transport", send);
+    CHECK(drain != std::string::npos);
+    if (drain != std::string::npos) {
+        const size_t dbegin = drain > 300 ? drain - 300 : 0;
+        const std::string dblock = s.substr(dbegin, drain - dbegin);
+        CHECK(dblock.find("if (transport != nullptr)") != std::string::npos);
+    }
 }
 
 // batch823-P1b: a failed connect must show a modal error box, so the failure
@@ -5925,6 +6203,68 @@ RTSC_TEST(connection_bar_paints_the_verified_glyphs) {
     }
 }
 
+// batch1049: the owner-drawn menu's checked items must carry a tick glyph that
+// exists in the font the menu actually uses. Win32Window::MenuFont() is
+// GetStockObject(DEFAULT_GUI_FONT); GDI renders a code point the face does not
+// carry as a tofu box. The original kMenuTick was U+2713, which GetGlyphIndicesW
+// reports MISSING (0xFFFF) in that stock font on this machine, so every checked
+// item (fullscreen, smart sizing, smart card, current zoom preset) looked
+// unchanged after a click -- the "menu does nothing" report. The test asks the
+// real stock font rather than trusting a table, exactly as batch975 does for
+// the connection bar.
+RTSC_TEST(menu_tick_glyph_exists_in_the_menu_font) {
+#if defined(_WIN32)
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (dc == nullptr) {
+        SkipTest("menu_tick_glyph_exists_in_the_menu_font", "no DC");
+        return;
+    }
+    // The same font Win32Window::MenuFont() returns: the DEFAULT_GUI_FONT stock
+    // object, not a font the test creates with a guessed face.
+    HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+    if (font == nullptr) {
+        DeleteDC(dc);
+        SkipTest("menu_tick_glyph_exists_in_the_menu_font", "no font");
+        return;
+    }
+    HGDIOBJ previous = SelectObject(dc, font);
+    const wchar_t one[2] = {rtsc::ui::kMenuTickGlyph[0], 0};
+    WORD index = 0;
+    GetGlyphIndicesW(dc, one, 1, &index, GGI_MARK_NONEXISTING_GLYPHS);
+    if (index == 0xFFFF) {
+        std::printf("      menu tick: U+%04X is MISSING from DEFAULT_GUI_FONT\n",
+                    static_cast<unsigned>(one[0]));
+    }
+    SelectObject(dc, previous);
+    DeleteDC(dc);
+    CHECK(index != 0xFFFF);
+#else
+    SkipTest("menu_tick_glyph_exists_in_the_menu_font", "requires _WIN32");
+#endif
+}
+
+// The menu must paint that constant, not its own inline copy: a constant is
+// only worth verifying if the paint routine uses it. The old inline U+2713
+// must be gone too, or removing the constant would silently regress.
+RTSC_TEST(menu_paints_the_verified_tick_glyph) {
+    std::ifstream in(RTSC_SOURCE_DIR "/src/ui/window_win32.cpp");
+    if (!in) {
+        SkipTest("menu_tick_glyph_painted_from_constant",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("#include \"menu_tick_glyph.h\"") != std::string::npos);
+    CHECK(src.find("kMenuTickGlyph") != std::string::npos);
+    // The missing code point must be gone from the paint routine.
+    for (const char* gone : {"\\u2713"}) {
+        const bool still_there = src.find(gone) != std::string::npos;
+        if (still_there) std::printf("      %s is still painted\n", gone);
+        CHECK(!still_there);
+    }
+}
+
 RTSC_TEST(window_win32_title_bar_icon_is_drawn_not_blank) {
     // The window had no icon at all: LoadIcon, WM_SETICON and GCLP_HICON did
     // not appear anywhere in the project, so the title bar and the taskbar
@@ -5999,3 +6339,312 @@ RTSC_TEST(window_win32_title_bar_icon_is_drawn_not_blank) {
     for (uint32_t p : tiny) CHECK(p == 0x11223344u);
     rtsc::ui::PaintWindowIconPixelsForTest(nullptr, 32);
 }
+
+// The window menu's "fit to window" / smart-sizing items raise kCmdFit /
+// kCmdToggleSmartSizing. ApplyZoomInput only mutates the local ZoomState; the
+// graphics pipeline is updated by the single shared "consumed" tail in
+// main.cpp. A dedicated branch that calls ApplyZoomInput and then `continue`s
+// skips that tail, so the menu item ticks but the picture never changes -- a
+// silent no-op that batch1009 introduced. The command must instead reach the
+// shared tail: no dedicated early-continue branch for these two commands, and
+// the tail's set_zoom/set_fit/set_pan writes must be present.
+RTSC_TEST(main_gui_fit_commands_reach_the_shared_consumed_tail) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("main_gui_fit_commands_reach_the_shared_consumed_tail",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // The two commands are consumed by ApplyZoomInput's kUiCommand arm in the
+    // shared tail, which runs for every non-wheel event. There must be no
+    // dedicated branch that mentions either command before that tail.
+    const size_t consumed = src.find("bool consumed = false;");
+    CHECK(consumed != std::string::npos);
+    if (consumed == std::string::npos) return;
+    const std::string before = src.substr(0, consumed);
+    const bool early_fit =
+        before.find("ev.command == rtsc::ui::kCmdFit") != std::string::npos;
+    const bool early_smart = before.find(
+        "ev.command == rtsc::ui::kCmdToggleSmartSizing") != std::string::npos;
+    if (early_fit) std::printf("      early kCmdFit branch bypasses the tail\n");
+    if (early_smart)
+        std::printf("      early kCmdToggleSmartSizing branch bypasses the tail\n");
+    CHECK(!early_fit);
+    CHECK(!early_smart);
+    // The tail must really write the view state.
+    CHECK(src.find("client.graphics().set_fit(zs.fit);") != std::string::npos);
+    CHECK(src.find("client.graphics().set_zoom(zs.zoom);") != std::string::npos);
+    CHECK(src.find("client.graphics().set_pan(zs.pan_x, zs.pan_y);") !=
+          std::string::npos);
+}
+
+RTSC_TEST(main_gui_smart_sizing_command_reaches_the_shared_consumed_tail) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("main_gui_smart_sizing_command_reaches_the_shared_consumed_tail",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t consumed = src.find("bool consumed = false;");
+    CHECK(consumed != std::string::npos);
+    if (consumed == std::string::npos) return;
+    const std::string before = src.substr(0, consumed);
+    CHECK(before.find("ev.command == rtsc::ui::kCmdToggleSmartSizing") ==
+          std::string::npos);
+    // The shared tail consumes every non-wheel UI command, so fit and the
+    // smart-sizing toggle are handled there without a dedicated branch.
+    const size_t tail = src.find("} else if (ev.kind != rtsc::ui::InputEvent::Kind::kMouseWheel)",
+                                 consumed);
+    CHECK(tail != std::string::npos);
+    CHECK(tail < src.find("client.graphics().set_fit(zs.fit);", consumed));
+}
+
+// Regression guard for "click View > Fullscreen exits the process": the
+// fullscreen toggle must be applied from a deferred self-message pumped later
+// in the main loop, NOT synchronously inside the WM_COMMAND dispatch stack.
+// Clicking a TrackPopupMenu item dispatches WM_COMMAND while the popup is still
+// active; doing SetMenu(nullptr)+WS_POPUP there re-enters the menu/window
+// message machinery and can land the window on WM_CLOSE. F11/ESC/restore-button
+// raise the same command, so they automatically share the deferred path.
+RTSC_TEST(main_gui_fullscreen_toggle_is_deferred_off_the_command_dispatch_stack) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/tools/rtsc_gui/main.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("main_gui_fullscreen_toggle_is_deferred_off_the_command_dispatch_stack",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t at = src.find("ev.command == rtsc::ui::kCmdToggleFullscreen");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t next_cmd = src.find("if (ev.kind ==", at + 10);
+    const std::string body =
+        next_cmd == std::string::npos ? src.substr(at)
+                                      : src.substr(at, next_cmd - at);
+    // The handler must POST a deferred application message and must NOT call
+    // ToggleFullscreen synchronously in the WM_COMMAND path. view_dirty is
+    // consolidated in ApplyDeferredFullscreenToggle (checked separately).
+    CHECK(body.find("PostDeferredFullscreenToggle") != std::string::npos);
+    CHECK(body.find("rtsc::ui::ToggleFullscreen(windows)") == std::string::npos);
+}
+
+// The deferred self-message must actually land back on the shared fullscreen
+// helper, and the helper must consolidate menu state / view invalidation there.
+RTSC_TEST(main_gui_deferred_fullscreen_toggle_applies_the_shared_helper) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/tools/rtsc_gui/main.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("main_gui_deferred_fullscreen_toggle_applies_the_shared_helper",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t at = src.find("void ApplyDeferredFullscreenToggle(");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("\n}", at);
+    const std::string body =
+        end == std::string::npos ? src.substr(at) : src.substr(at, end - at);
+    CHECK(body.find("rtsc::ui::ToggleFullscreen(windows)") != std::string::npos);
+    CHECK(body.find("SetViewMenuState(menu_state)") != std::string::npos);
+    CHECK(body.find("view_dirty = true;") != std::string::npos);
+}
+
+// The Win32 backend must expose a deferred-toggle self-message pump that is
+// invoked from the main loop's per-window PollEvent, so the posted message is
+// drained on a later iteration rather than inside WM_COMMAND dispatch.
+RTSC_TEST(win32_backend_pumps_deferred_fullscreen_self_message) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/src/ui/window_win32.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("win32_backend_pumps_deferred_fullscreen_self_message",
+                 "cannot open src/ui/window_win32.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    CHECK(src.find("kDeferredFullscreenToggle") != std::string::npos);
+    CHECK(src.find("RequestFullscreenToggle") != std::string::npos);
+    const size_t poll = src.find("bool PollEvent(InputEvent& out)");
+    CHECK(poll != std::string::npos);
+    if (poll == std::string::npos) return;
+    const size_t end = src.find("\n    }", poll);
+    const std::string body =
+        end == std::string::npos ? src.substr(poll) : src.substr(poll, end - poll);
+    // PollEvent drains the self-message; the pending flag is set by the
+    // WndProc's kDeferredFullscreenToggle case, which PollEvent dispatches.
+    CHECK(body.find("PeekMessageW") != std::string::npos);
+    CHECK(body.find("DispatchMessageW") != std::string::npos);
+    // The self-message case must INCREMENT a count (not set a bool flag), so
+    // N requests dispatched in one frame survive as N separate toggles.
+    const size_t native = src.find("case kDeferredFullscreenToggle:");
+    CHECK(native != std::string::npos);
+    if (native == std::string::npos) return;
+    const size_t nend = src.find("\n    }", native);
+    const std::string nbody =
+        nend == std::string::npos ? src.substr(native)
+                                  : src.substr(native, nend - native);
+    CHECK(nbody.find("++fullscreen_toggle_count_") != std::string::npos);
+    // The pump must return the count and reset it to zero, so a drained
+    // request is never applied twice and none leak into the next frame.
+    const size_t pump = src.find("int PumpFullscreenToggleRequest()");
+    CHECK(pump != std::string::npos);
+    if (pump == std::string::npos) return;
+    const size_t pend = src.find("\n    }", pump);
+    const std::string pbody =
+        pend == std::string::npos ? src.substr(pump)
+                                  : src.substr(pump, pend - pump);
+    CHECK(pbody.find("fullscreen_toggle_count_ = 0") != std::string::npos);
+    CHECK(pbody.find("return count") != std::string::npos);
+    CHECK(src.find("int fullscreen_toggle_count_ = 0;") != std::string::npos);
+    // D-4: Close must reset the pending count.
+    const size_t close = src.find("void Close() override");
+    CHECK(close != std::string::npos);
+    if (close == std::string::npos) return;
+    const size_t cend = src.find("\n    }", close);
+    const std::string cbody =
+        cend == std::string::npos ? src.substr(close)
+                                  : src.substr(close, cend - close);
+    CHECK(cbody.find("fullscreen_toggle_count_ = 0") != std::string::npos);
+}
+
+// N drained deferred requests must produce N fullscreen toggles, so two rapid
+// F11/ESC commands in one frame return to the original windowed state (D-1).
+// The count pump must be summed and applied in a per-request loop, not folded
+// into a single bool "due" gate that would coalesce them.
+RTSC_TEST(main_gui_fullscreen_toggle_applies_one_toggle_per_pending_request) {
+    std::ifstream in(std::string(RTSC_SOURCE_DIR) + "/tools/rtsc_gui/main.cpp",
+                     std::ios::binary);
+    if (!in) {
+        SkipTest("main_gui_fullscreen_toggle_applies_one_toggle_per_pending_request",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t at = src.find("int fullscreen_toggles_due = 0;");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("// A window resize invalidates", at);
+    const std::string body =
+        end == std::string::npos ? src.substr(at) : src.substr(at, end - at);
+    CHECK(body.find("PumpFullscreenToggleRequest()") != std::string::npos);
+    CHECK(body.find("fullscreen_toggles_due +=") != std::string::npos);
+    CHECK(body.find("i < fullscreen_toggles_due") != std::string::npos);
+    CHECK(body.find("ApplyDeferredFullscreenToggle(windows, menu_state, "
+                    "view_dirty)") != std::string::npos);
+}
+
+RTSC_TEST(main_gui_fullscreen_toggle_invalidates_the_view) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("main_gui_fullscreen_toggle_invalidates_the_view",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    // The fullscreen toggle invalidates the view from the deferred helper
+    // (ApplyDeferredFullscreenToggle), not from the command handler itself.
+    const size_t at = src.find("void ApplyDeferredFullscreenToggle(");
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const size_t end = src.find("\n}", at);
+    const std::string body =
+        end == std::string::npos ? src.substr(at) : src.substr(at, end - at);
+    CHECK(body.find("view_dirty = true;") != std::string::npos);
+}
+
+RTSC_TEST(main_gui_certificate_failure_explains_the_tls_insecure_remedy) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("main_gui_certificate_failure_explains_the_tls_insecure_remedy",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t helper = src.find("ConnectionFailureDetail");
+    CHECK(helper != std::string::npos);
+    if (helper == std::string::npos) return;
+    const std::string body = src.substr(helper, 900);
+    CHECK(body.find("certificate chain rejected") != std::string::npos);
+    CHECK(body.find("tls_insecure") != std::string::npos);
+    CHECK(body.find("--tls-insecure") != std::string::npos);
+    // Both the transport-level and the Client::Connect failure paths must use
+    // the helper, not the raw error string.
+    size_t uses = 0;
+    for (size_t at = src.find("ConnectionFailureDetail(error)");
+         at != std::string::npos;
+         at = src.find("ConnectionFailureDetail(error)", at + 1)) {
+        ++uses;
+    }
+    CHECK(uses >= 2);
+}
+
+RTSC_TEST(gui_reconnect_stops_on_terminal_server_error) {
+    std::ifstream in(RTSC_SOURCE_DIR "/tools/rtsc_gui/main.cpp");
+    if (!in) {
+        SkipTest("gui_reconnect_stops_on_terminal_server_error",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    const std::string src((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    const size_t begin = src.find("if (pumped < 0)");
+    CHECK(begin != std::string::npos);
+    if (begin == std::string::npos) return;
+    const size_t end = src.find("autoreconnection enabled", begin);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    const std::string block = src.substr(begin, end - begin);
+    CHECK(block.find("SetErrorInfoStopsReconnect(") != std::string::npos);
+    CHECK(block.find("reconnect: not retried") != std::string::npos);
+    CHECK(block.find("kDisconnected") != std::string::npos);
+    CHECK(block.find("break;") != std::string::npos);
+    // The guard must reference the protocol classifier inside an
+    // error-info test, not stop every has_error_info() disconnect, and it
+    // must run before the reconnect schedule consumes an attempt.
+    const size_t stop = block.find("reconnect: not retried");
+    CHECK(stop != std::string::npos);
+    if (stop == std::string::npos) return;
+    const size_t guard = block.rfind("has_error_info()", stop);
+    const size_t classifier = block.rfind("SetErrorInfoStopsReconnect(", stop);
+    CHECK(guard != std::string::npos);
+    CHECK(classifier != std::string::npos && classifier < stop);
+    CHECK(guard < classifier);
+    CHECK(block.find("break;", stop) != std::string::npos);
+    const size_t delay = src.find("reconnect_schedule.NextDelayMs()");
+    CHECK(delay != std::string::npos);
+    CHECK(begin + classifier < delay);
+
+    std::ifstream share_in(RTSC_SOURCE_DIR "/src/proto/share.cpp");
+    if (!share_in) {
+        SkipTest("gui_reconnect_stops_on_terminal_server_error",
+                 "cannot open src/proto/share.cpp");
+        return;
+    }
+    const std::string share((std::istreambuf_iterator<char>(share_in)),
+                            std::istreambuf_iterator<char>());
+    const size_t fn = share.find("bool SetErrorInfoStopsReconnect(");
+    CHECK(fn != std::string::npos);
+    if (fn == std::string::npos) return;
+    const size_t fn_end = share.find("\n}", fn);
+    CHECK(fn_end != std::string::npos);
+    if (fn_end == std::string::npos) return;
+    const std::string body = share.substr(fn, fn_end - fn);
+    CHECK(body.find("case 0x0000112F:") != std::string::npos);
+    CHECK(body.find("return true;") != std::string::npos);
+    CHECK(body.find("default: return false;") != std::string::npos);
+    CHECK(share.find("--bpp=24") != std::string::npos);
+}
+
+
+

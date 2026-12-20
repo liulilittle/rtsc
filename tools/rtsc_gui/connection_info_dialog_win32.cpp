@@ -40,7 +40,7 @@ HBRUSH SharedSurfaceBrush() {
 // many scaled pixels.
 // Base (96-DPI) metrics. The members below scale them to the monitor DPI.
 constexpr int kClientWidthBase = 460;
-constexpr int kFullClientHeightBase = 360;
+constexpr int kFullClientHeightBase = 400;
 constexpr int kCollapsedClientHeightBase = 124;
 constexpr int kButtonBottomGapBase = 36;
 constexpr int kDetailTopBase = 88;
@@ -126,6 +126,8 @@ class ConnInfoDialog {
         return true;
     }
 
+    void* native_handle() const { return reinterpret_cast<void*>(hwnd_); }
+
     void ApplyDarkFrame() {
         const BOOL dark = TRUE;
         // Best effort: the attribute is missing before Windows 10 1809.
@@ -136,32 +138,28 @@ class ConnInfoDialog {
                               sizeof(corner));
     }
 
-    void RunModal() {
-        if (parent_ != nullptr) EnableWindow(parent_, FALSE);
+    // Modeless: shows the window and returns immediately. The main loop then
+    // calls Pump(). This is what keeps the session live (network pump, render,
+    // automation commands) while the box is open -- the modal version froze the
+    // whole client for exactly as long as the dialog stayed up.
+    void Show() {
         ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
+    }
+
+    // Drives one frame of the modeless dialog: dispatch queued messages and
+    // answer debug commands. Returns false once the dialog was dismissed; the
+    // owner must then Destroy(). Must not block: a frame of network/rendering
+    // is waiting behind it.
+    bool Pump() {
         MSG msg;
-        // PeekMessageW (not GetMessageW) so the loop keeps running when no
-        // window message is pending: the debug command queue is drained every
-        // iteration. With GetMessageW the whole in-process debug channel went
-        // dark for as long as this dialog was modal.
-        while (!done_) {
-            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-                if (IsDialogMessageW(hwnd_, &msg)) continue;
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            DrainCommands();
-            // Yield between iterations. max(10 ms, the live-stats timer) keeps
-            // the loop from spinning the CPU while still waking often enough to
-            // answer a queued command promptly; the WM_TIMER that refreshes the
-            // numbers still fires on its own 1000 ms cadence.
-            if (!done_) ::Sleep(10);
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (IsDialogMessageW(hwnd_, &msg)) continue;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
-        if (parent_ != nullptr) {
-            EnableWindow(parent_, TRUE);
-            SetForegroundWindow(parent_);
-        }
+        DrainCommands();
+        return !done_;
     }
 
     void SetCommands(rtsc::debug::PendingCommandQueue* commands) {
@@ -245,11 +243,20 @@ class ConnInfoDialog {
                 return reinterpret_cast<LRESULT>(SharedSurfaceBrush());
             }
             case WM_CTLCOLORBTN: {
-                // Only the surround is ours; the button glyph stays dark so it
-                // contrasts with the light system button face.
+                // The BS_GROUPBOX section frames are BUTTON controls too; they
+                // respond to WM_CTLCOLORBTN (owner-draw push buttons instead use
+                // WM_DRAWITEM). Return the dark brush so the frames stay on the
+                // #1E1F24 surface instead of the system light button face.
                 HDC dc = reinterpret_cast<HDC>(wp);
                 SetBkColor(dc, RGB(0x1E, 0x1F, 0x24));
                 return reinterpret_cast<LRESULT>(SharedSurfaceBrush());
+            }
+            case WM_DRAWITEM: {
+                // Both buttons are BS_OWNERDRAW so they inherit the dark plate
+                // instead of the system light button face. Draw them here.
+                const auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+                if (dis != nullptr) DrawButton(*dis);
+                return TRUE;
             }
             case WM_CLOSE:
                 done_ = true;
@@ -304,6 +311,42 @@ class ConnInfoDialog {
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    // Draws either button as part of the dark plate: surface-coloured fill, a
+    // subtle rounded border, and light text. Pressed/focused states are derived
+    // from the item state so the control still reads as a native button.
+    void DrawButton(const DRAWITEMSTRUCT& dis) const {
+        HDC dc = dis.hDC;
+        FillRect(dc, &dis.rcItem, SharedSurfaceBrush());
+        const bool pressed = (dis.itemState & ODS_SELECTED) != 0;
+        RECT box = dis.rcItem;
+        InflateRect(&box, -1, -1);
+        HBRUSH fill = CreateSolidBrush(
+            pressed ? RGB(0x33, 0x36, 0x40) : RGB(0x2A, 0x2C, 0x34));
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(0x55, 0x59, 0x63));
+        const HGDIOBJ old_brush = SelectObject(dc, fill);
+        const HGDIOBJ old_pen = SelectObject(dc, pen);
+        RoundRect(dc, box.left, box.top, box.right, box.bottom, 6, 6);
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
+        DeleteObject(fill);
+        DeleteObject(pen);
+
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(0xF5, 0xF5, 0xF5));
+        const HGDIOBJ old_font =
+            SelectObject(dc, ui_font_ != nullptr ? ui_font_
+                                                 : GetStockObject(DEFAULT_GUI_FONT));
+        wchar_t label[64] = {};
+        GetWindowTextW(dis.hwndItem, label, 64);
+        DrawTextW(dc, label, -1, &box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, old_font);
+        if ((dis.itemState & ODS_FOCUS) != 0) {
+            RECT focus = box;
+            InflateRect(&focus, -4, -4);
+            DrawFocusRect(dc, &focus);
+        }
+    }
+
     void CreateControls() {
         HINSTANCE inst = GetModuleHandleW(nullptr);
         // Native STATIC/BUTTON paint their own text, so the stock 96-DPI font
@@ -347,20 +390,20 @@ class ConnInfoDialog {
         static_ctl(kIdTimestamp, L"", Sx(12), Sx(40), Sx(428), Sx(20), false);
         static_ctl(kIdActivity, L"", Sx(12), Sx(64), Sx(428), Sx(20), false);
 
-        // [Client details]
-        group(L"[Client details]", Sx(8), kDetailTopFn(), Sx(428), Sx(56));
+        // Client section
+        group(L"\u5BA2\u6237\u7AEF", Sx(8), kDetailTopFn(), Sx(428), Sx(56));
         static_ctl(kIdClientVersion, L"", Sx(16), kDetailTopFn() + Sx(18), Sx(412), Sx(20), true);
         static_ctl(kIdLocalOs, L"", Sx(16), kDetailTopFn() + Sx(38), Sx(412), Sx(20), true);
 
-        // [Network details]
-        group(L"[Network details]", Sx(8), kDetailTopFn() + Sx(64), Sx(428), Sx(96));
+        // Network section
+        group(L"\u7F51\u7EDC", Sx(8), kDetailTopFn() + Sx(64), Sx(428), Sx(96));
         static_ctl(kIdProtocol, L"", Sx(16), kDetailTopFn() + Sx(82), Sx(412), Sx(20), true);
         static_ctl(kIdRtt, L"", Sx(16), kDetailTopFn() + Sx(102), Sx(412), Sx(20), true);
         static_ctl(kIdBandwidth, L"", Sx(16), kDetailTopFn() + Sx(122), Sx(412), Sx(20), true);
         static_ctl(kIdFrameRate, L"", Sx(16), kDetailTopFn() + Sx(142), Sx(412), Sx(20), true);
 
-        // [Remote computer details]
-        group(L"[Remote computer details]", Sx(8), kDetailTopFn() + Sx(168), Sx(428), Sx(76));
+        // Remote computer section
+        group(L"\u8FDC\u7A0B\u8BA1\u7B97\u673A", Sx(8), kDetailTopFn() + Sx(168), Sx(428), Sx(76));
         static_ctl(kIdSessionType, L"", Sx(16), kDetailTopFn() + Sx(186), Sx(412), Sx(20), true);
         static_ctl(kIdGatewayName, L"", Sx(16), kDetailTopFn() + Sx(206), Sx(412), Sx(20), true);
         static_ctl(kIdGatewayMethod, L"", Sx(16), kDetailTopFn() + Sx(226), Sx(412), Sx(20), true);
@@ -368,16 +411,19 @@ class ConnInfoDialog {
 
         details_button_ = apply_font(CreateWindowExW(
             0, L"BUTTON", L"隐藏详细信息(D)",
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, Sx(8),
+            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP, Sx(8),
             kFullClientHeightFn() - kButtonBottomGapFn(), Sx(140), Sx(24), hwnd_,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdToggleDetails)),
             inst, nullptr));
         ok_button_ = apply_font(CreateWindowExW(0, L"BUTTON", L"确定",
-                        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
+                        WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                         kClientWidthFn() - Sx(92), kFullClientHeightFn() - kButtonBottomGapFn(), Sx(80),
                         Sx(24), hwnd_,
                         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdOk)),
                         inst, nullptr));
+        // An owner-draw button carries no BS_DEFPUSHBUTTON style, so the dialog
+        // manager needs the default id set explicitly for Enter to confirm.
+        SendMessageW(hwnd_, DM_SETDEFID, kIdOk, 0);
     }
 
     void ApplyInfo(const SessionInfo& si) {
@@ -445,15 +491,44 @@ class ConnInfoDialog {
 
 }  // namespace
 
-void ShowConnectionInfoDialog(
+void* OpenConnectionInfoDialog(
     void* parent, const std::function<rtsc::client::SessionInfo()>& collect,
     rtsc::debug::PendingCommandQueue* commands) {
-    ConnInfoDialog dlg;
-    if (!dlg.Create(parent, collect)) {
-        return;
+    ConnInfoDialog* dlg = new ConnInfoDialog();
+    if (!dlg->Create(parent, collect)) {
+        delete dlg;
+        return nullptr;
     }
-    dlg.SetCommands(commands);
-    dlg.RunModal();
+    dlg->SetCommands(commands);
+    dlg->Show();
+    return dlg->native_handle();
+}
+
+bool PumpConnectionInfoDialog(void* handle) {
+    if (handle == nullptr) return false;
+    ConnInfoDialog* self = nullptr;
+    // The WM_NCCREATE handler stored the instance in GWLP_USERDATA; a valid
+    // dialog handle always has it. Read it back through the window so the same
+    // lookup the WndProc uses cannot disagree.
+    const HWND hwnd = static_cast<HWND>(handle);
+    self = reinterpret_cast<ConnInfoDialog*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self == nullptr) return false;
+    return self->Pump();
+}
+
+void CloseConnectionInfoDialog(void* handle) {
+    if (handle == nullptr) return;
+    ConnInfoDialog* self = nullptr;
+    const HWND hwnd = static_cast<HWND>(handle);
+    self = reinterpret_cast<ConnInfoDialog*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self == nullptr) return;
+    // The window may already be gone (WM_CLOSE destroyed it): only destroy
+    // again while it still exists, then release the instance. The WM_DESTROY
+    // handler kills the refresh timer, so no repaint touches self after this.
+    if (IsWindow(hwnd)) DestroyWindow(hwnd);
+    delete self;
 }
 
 }  // namespace rtsc::gui

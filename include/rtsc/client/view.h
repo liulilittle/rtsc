@@ -274,7 +274,15 @@ class ReconnectSchedule {
     // Attempts made so far (the counter Reset() clears).
     unsigned attempts() const { return attempts_; }
 
-    void Reset() { attempts_ = 0; }
+    // Resets the backoff counter. `stable` describes the session that just
+    // ended: true (the default) means it ran long enough to count as a clean
+    // drop, so the next reconnect starts over at 0 ms. false means the session
+    // was rejected within moments of connecting -- a server that drops every
+    // session must not be hammered with 0 ms reconnect storms, because each
+    // attempt lands a fresh session on the peer and fills its console slots.
+    // An unstable reset keeps the counter high enough that the next delay is a
+    // meaningful backoff, never immediate.
+    void Reset(bool stable = true);
 
  private:
     unsigned attempts_ = 0;

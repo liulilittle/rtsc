@@ -177,6 +177,8 @@ std::string ExecuteGuiCommand(const DebugSnapshot& s, const std::string& json_bo
         r += ",\"pan_y\":" + std::to_string(s.pan_y);
         r += ",\"frames_rendered\":" + std::to_string(s.frames_rendered);
         r += ",\"loop_iterations\":" + std::to_string(s.loop_iterations);
+        r += ",\"frame_open_block_count\":" +
+             std::to_string(s.frame_open_block_count);
         r += ",\"inbound_bytes_total\":" + std::to_string(s.inbound_bytes_total);
         r += ",\"pump_decode_ms\":" + std::to_string(s.pump_decode_ms);
         r += ",\"pump_data_calls\":" + std::to_string(s.pump_data_calls);
@@ -185,6 +187,7 @@ std::string ExecuteGuiCommand(const DebugSnapshot& s, const std::string& json_bo
         r += ",\"read_calls\":" + std::to_string(s.read_calls);
         r += ",\"input_events_sent\":" + std::to_string(s.input_events_sent);
         r += ",\"input_forwarded\":" + std::to_string(s.input_forwarded);
+        r += ",\"fastpath_input_supported\":" + Bool(s.fastpath_input_supported);
         // batch526: gated input drops, so a non-zero count is distinguishable
         // from "the user did not press anything".
         r += ",\"input_dropped_hwheel\":" +

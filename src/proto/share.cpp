@@ -392,7 +392,39 @@ const char* SetErrorInfoText(uint32_t error_info) {
         case 0x00000018: return "the remote CSRSS process crashed";
         case 0x00000019: return "the remote server is shutting down";
         case 0x0000001A: return "the remote server is rebooting";
+        // 0x0000112F = ERRINFO_GRAPHICSSUBSYSTEMFAILED ([MS-RDPBCGR]
+        // 2.2.5.1.1 RDP-specific code): "The server-side graphics subsystem is
+        // in an error state and unable to continue graphics encoding." The
+        // server disconnects after sending it (3.3.5.7.1). Reporting it as
+        // "unknown error" left users with an unexplained disconnect.
+        case 0x000010C9:
+            // [MS-RDPBCGR] 2.2.5.1.1 RDP-specific code: the server rejected an
+            // unknown pduType2 field in a received Share Data Header.
+            return "the server rejected an unknown share-data PDU type";
+        case 0x000010CA:
+            // [MS-RDPBCGR] 2.2.5.1.1 RDP-specific code: the server rejected an
+            // unknown pduType field in a received Share Control Header.
+            return "the server rejected an unknown share-control PDU type";
+        case 0x0000112F:
+            return "graphics subsystem failed on the server";
         default: return "unknown error";
+    }
+}
+
+bool SetErrorInfoStopsReconnect(uint32_t error_info) {
+    switch (error_info) {
+        case 0x0000112F: return true;
+        default: return false;
+    }
+}
+
+const char* SetErrorInfoReconnectAdvice(uint32_t error_info) {
+    switch (error_info) {
+        case 0x0000112F:
+            return "the server's graphics subsystem rejected this session; "
+                   "it will reject a retry. Try --bpp=24, or disable "
+                   "RemoteFX/GFX on the server";
+        default: return "";
     }
 }
 

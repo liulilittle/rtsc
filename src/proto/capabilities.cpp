@@ -792,10 +792,15 @@ CapabilitySet MakeNscodecCapabilitySet() {
     // [MS-RDPBCGR] 2.2.7.2.10.1.1: when the GUID is CODEC_GUID_NSCODEC the
     // codecID MUST be 0x01 (and 0x01 MUST NOT be used by any other codec).
     nscodec.codec_id = 0x01;
-    // TS_NSCODEC_CAPABILITYSET ([MS-RDPNSC] 2.2.1): fAllowDynamicFidelity(1) +
-    // fAllowSubsampling(1) + colorLossLevel(1). The client supports lossy
-    // compression and chroma subsampling, and accepts the full 1..7 CLL range.
-    nscodec.properties = {0x01, 0x01, 0x07};
+    // TS_NSCODEC_CAPABILITYSET ([MS-RDPNSC] 2.2.1): property byte 0 is
+    // fAllowDynamicFidelity, byte 1 is fAllowSubsampling, byte 2 is
+    // colorLossLevel. Declare fAllowDynamicFidelity=FALSE (0x00): this keeps
+    // the legal conservative capability (no dynamic-fidelity lossy mode) while
+    // retaining fAllowSubsampling=TRUE (0x01) and colorLossLevel=7. Together
+    // with SurfaceCommands SetSurfaceBits (0x02) the old fAllowDynamicFidelity=1
+    // declaration made a Windows Hyper-V server's graphics encoding path fail
+    // and disconnect with ERRINFO_GRAPHICSSUBSYSTEMFAILED on 32bpp sessions.
+    nscodec.properties = {0x00, 0x01, 0x07};
     codecs.codecs.push_back(std::move(nscodec));
 
     ByteWriter b;

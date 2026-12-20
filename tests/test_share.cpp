@@ -519,6 +519,30 @@ RTSC_TEST(set_error_info_text_is_readable) {
           std::string("the remote server is rebooting"));
     CHECK(rtsc::proto::SetErrorInfoText(0xDEADBEEF) ==
           std::string("unknown error"));
+    CHECK(rtsc::proto::SetErrorInfoText(0x0000112F) ==
+          std::string("graphics subsystem failed on the server"));
+    CHECK(rtsc::proto::SetErrorInfoText(0x000010C9) ==
+          std::string(
+              "the server rejected an unknown share-data PDU type"));
+    CHECK(rtsc::proto::SetErrorInfoText(0x000010CA) ==
+          std::string(
+              "the server rejected an unknown share-control PDU type"));
+}
+
+RTSC_TEST(set_error_info_0x112f_stops_reconnect) {
+    CHECK(rtsc::proto::SetErrorInfoStopsReconnect(0x0000112F));
+    CHECK(!rtsc::proto::SetErrorInfoStopsReconnect(0x00000000));
+    CHECK(!rtsc::proto::SetErrorInfoStopsReconnect(0x00000003));
+    CHECK(!rtsc::proto::SetErrorInfoStopsReconnect(0x00000005));
+    CHECK(!rtsc::proto::SetErrorInfoStopsReconnect(0x0000001A));
+    CHECK(!rtsc::proto::SetErrorInfoStopsReconnect(0x000010E2));
+    CHECK(!rtsc::proto::SetErrorInfoStopsReconnect(0xDEADBEEF));
+    const std::string advice =
+        rtsc::proto::SetErrorInfoReconnectAdvice(0x0000112F);
+    CHECK(advice.find("--bpp=24") != std::string::npos);
+    CHECK(advice.find("graphics") != std::string::npos);
+    CHECK(std::string(rtsc::proto::SetErrorInfoReconnectAdvice(0x00000003))
+              .empty());
 }
 
 // batch669: [MS-RDPBCGR] 2.2.8.1.1.1.1 totalLength == 0x8000 names a T.128

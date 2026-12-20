@@ -246,11 +246,13 @@ void usage() {
         "  --disp: enable dynamic display resize (Display Control dynamic\n"
         "  virtual channel); a local window resize asks the server to adopt\n"
         "  the new size.\n"
-        "  --microphone[=true|false]: redirect the local microphone into the\n"
+        "  --microphone[=true|false] / --no-microphone: redirect the local\n"
+        "  microphone into the\n"
         "  session (RDPEAI audio input over the drdynvc dynamic channel).\n"
         "  Off by default; requires a capture backend, otherwise the session\n"
         "  is told no device is available and nothing is streamed.\n"
-        "  --camera[=true|false]: redirect the local camera into the session\n"
+        "  --camera[=true|false] / --no-camera: redirect the local camera into\n"
+        "  the session\n"
         "  (USB video class device redirection over URBDRC, the RDP path for a\n"
         "  webcam). Off by default; only UVC-class devices are shared.\n"
         "  --record-microphone: also write the redirected microphone capture to\n"
@@ -587,7 +589,7 @@ std::unique_ptr<rtsc::net::Transport> CreateSessionTransport(
         uint16_t relay_port = 0;
         if (!SplitGatewayAddress(relay_address, relay_host, relay_port) ||
             relay_host.empty()) {
-            error = "--relay / RTSC_RELAY must be host:port";
+            error = "--relay must be host:port";
             return nullptr;
         }
         // A relay session id only has to be unique per relay for debugging; the
@@ -605,6 +607,31 @@ std::unique_ptr<rtsc::net::Transport> CreateSessionTransport(
 }
 
 }  // namespace
+
+// Defers the fullscreen toggle off the WM_COMMAND/TrackPopupMenu dispatch stack.
+// Clicking a popup-menu item dispatches WM_COMMAND while TrackPopupMenu is still
+// active; doing SetMenu(nullptr)+WS_POPUP in that stack re-enters the menu/window
+// message machinery and can land the window on WM_CLOSE (process exit). The
+// command is instead posted as a self-message and consumed by a LATER main-loop
+// iteration. F11/ESC/restore-button raise the same command, so they share this
+// path too.
+static void PostDeferredFullscreenToggle(
+    const std::vector<std::unique_ptr<rtsc::ui::Window>>& windows) {
+    if (windows.empty()) return;
+    windows.front()->RequestFullscreenToggle();
+}
+
+// Applies the toggle from a drained self-message and keeps the shared view/menu
+// state identical to the old synchronous path (every window shares the state).
+static void ApplyDeferredFullscreenToggle(
+    const std::vector<std::unique_ptr<rtsc::ui::Window>>& windows,
+    rtsc::ui::ViewMenuState& menu_state, bool& view_dirty) {
+    if (windows.empty()) return;
+    rtsc::ui::ToggleFullscreen(windows);
+    menu_state.fullscreen = windows[0]->fullscreen();
+    for (auto& w : windows) w->SetViewMenuState(menu_state);
+    view_dirty = true;
+}
 
 // The argument parsers moved to cli_args.{h,cpp} so the test suite can link
 // them directly. The wrappers below keep the existing call sites unchanged.
@@ -672,6 +699,11 @@ int main(int argc, char** argv) {
     bool standard_rdp = false;
     bool input_probe = false;
     bool rail_mode = false;
+    // Reconnect stability gate: a session that ends within this long of having
+    // become active is a reject, not a clean disconnect, and must keep the
+    // backoff floor so the peer is not hammered with instant retries.
+    constexpr auto kReconnectStableThreshold = std::chrono::seconds(30);
+    auto session_active_since = std::chrono::steady_clock::now();
     // alternate shell / working dir: empty = full desktop (mstsc's default).
     std::string alternate_shell;
     std::string working_dir;
@@ -894,10 +926,10 @@ std::string usb_spec_arg;
             remember_option(a);
             continue;
         }
-        if (std::strncmp(a, "--usb-spec=", 11) == 0 ||
-            std::strcmp(a, "--usb-spec") == 0) {
-            // Complete token only: the value must not land in a
-            // positional slot on re-entry (same rule as --drives).
+        if (std::strncmp(a, "--usb-spec=", 11) == 0) {
+            // usage: --usb-spec=<spec>; the value is mandatory. A bare
+            // --usb-spec is out of contract and falls through to the
+            // unsupported-option rejection (never reads past the NUL).
             usb_spec_arg = a + 11;
             have_usb_spec = true;
             remember_option(a);
@@ -910,8 +942,9 @@ if (std::strcmp(a, "--no-usb") == 0) {
             continue;
         }
         if (std::strncmp(a, "--clipboard=", 12) == 0 ||
+            std::strcmp(a, "--clipboard") == 0 ||
             std::strcmp(a, "--no-clipboard") == 0) {
-            bool v = false;
+            bool v = true;
             const bool with_value = a[11] == '=';
             if (with_value) {
                 if (!rtsc::gui::ParseToggleValue(a + 12, v)) {
@@ -920,7 +953,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
                                 a + 12);
                     return 2;
                 }
-            } else {
+            } else if (std::strcmp(a, "--no-clipboard") == 0) {
                 v = false;  // --no-clipboard
             }
             clipboard_switch = v;
@@ -929,8 +962,9 @@ if (std::strcmp(a, "--no-usb") == 0) {
             continue;
         }
         if (std::strncmp(a, "--audio=", 8) == 0 ||
+            std::strcmp(a, "--audio") == 0 ||
             std::strcmp(a, "--no-audio") == 0) {
-            bool v = false;
+            bool v = true;
             const bool with_value = a[7] == '=';
             if (with_value) {
                 if (!rtsc::gui::ParseToggleValue(a + 8, v)) {
@@ -939,7 +973,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
                                 a + 8);
                     return 2;
                 }
-            } else {
+            } else if (std::strcmp(a, "--no-audio") == 0) {
                 v = false;  // --no-audio
             }
             audio_switch = v;
@@ -948,7 +982,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
             continue;
         }
         if (std::strncmp(a, "--microphone=", 13) == 0 ||
-            std::strcmp(a, "--microphone") == 0) {
+            std::strcmp(a, "--microphone") == 0 ||
+            std::strcmp(a, "--no-microphone") == 0) {
             bool v = true;
             const bool with_value = a[12] == '=';
             if (with_value) {
@@ -958,6 +993,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
                                 a + 13);
                     return 2;
                 }
+            } else if (std::strcmp(a, "--no-microphone") == 0) {
+                v = false;  // --no-microphone
             }
             microphone_switch = v;
             have_microphone_switch = true;
@@ -970,7 +1007,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
             continue;
         }
         if (std::strncmp(a, "--camera=", 9) == 0 ||
-            std::strcmp(a, "--camera") == 0) {
+            std::strcmp(a, "--camera") == 0 ||
+            std::strcmp(a, "--no-camera") == 0) {
             bool v = true;
             const bool with_value = a[8] == '=';
             if (with_value) {
@@ -980,6 +1018,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
                                 a + 9);
                     return 2;
                 }
+            } else if (std::strcmp(a, "--no-camera") == 0) {
+                v = false;  // --no-camera
             }
             camera_switch = v;
             have_camera_switch = true;
@@ -1333,8 +1373,27 @@ if (std::strcmp(a, "--no-usb") == 0) {
     // colours from the system theme, which produced a bright white panel in the
     // middle of a dark session.
     rtsc::gui::SetModalReportsAllowed(ui_debug_port == 0);
+    // A self-signed / untrusted peer certificate (the common case for a work
+    // workstation such as mstsc's "DESKTOP-*" name) is rejected by the default
+    // strict policy with a chain error code that tells the operator nothing
+    // about how to connect. mstsc shows a "do you want to continue" prompt;
+    // this client's equivalent is the dialog's "忽略 TLS 证书" box or the
+    // --tls-insecure switch. Surface that remedy instead of a bare hex code.
+    const auto ConnectionFailureDetail = [&](const std::string& error) {
+        const bool cert_rejected =
+            error.find("certificate chain rejected") != std::string::npos ||
+            error.find("certificate host mismatch") != std::string::npos ||
+            error.find("certificate verify failed") != std::string::npos ||
+            error.find("kCertRejected") != std::string::npos;
+        if (!cert_rejected || tls_insecure) return error;
+        return error +
+               std::string("\n\nThe remote computer's certificate is not "
+                           "trusted. To connect anyway, tick \"忽略 TLS 证书\" "
+                           "(Ignore TLS certificate) in the connection dialog "
+                           "and connect again, or start with --tls-insecure.");
+    };
     const auto ReportError = [](const char* title, const std::string& detail,
-                                bool warning) {
+                                 bool warning) {
         rtsc::gui::ReportFailure(title, detail, warning);
     };
 
@@ -1394,6 +1453,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
         initial.clipboard =
             rtsc::gui::ApplyDialogToggle(0, clipboard_switch) ? 1 : 2;
         initial.audio = rtsc::gui::ApplyDialogToggle(0, audio_switch) ? 1 : 2;
+        initial.microphone = rtsc::gui::ApplyDialogToggle(0, microphone_switch) ? 1 : 2;
+        initial.camera = rtsc::gui::ApplyDialogToggle(0, camera_switch) ? 1 : 2;
         initial.printers = redirect_printers_flag ? 1 : 2;
         rtsc::gui::ConnectionRequest chosen;
         if (!rtsc::gui::ShowConnectionDialog(nullptr, initial, chosen,
@@ -1426,6 +1487,13 @@ if (std::strcmp(a, "--no-usb") == 0) {
             // once. Options that take a value are stored as two entries.
             for (const std::string& opt : recognised_options) {
                 args2.push_back(opt);
+            }
+            // Dialog values win over the replayed CLI: the dialog's explicit
+            // option suffix is appended last so the parser sees it last.
+            const size_t dialog_option_start =
+                (chosen.width != 0 && chosen.height != 0) ? 7u : 5u;
+            for (size_t k = dialog_option_start; k < dialog_args.size(); ++k) {
+                args2.push_back(dialog_args[k]);
             }
             std::vector<char*> argv2;
             argv2.reserve(args2.size() + 1);
@@ -1513,6 +1581,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
                 rtsc::gui::ApplyDialogToggle(0, clipboard_switch) ? 1 : 2;
             initial.audio =
                 rtsc::gui::ApplyDialogToggle(0, audio_switch) ? 1 : 2;
+            initial.microphone = rtsc::gui::ApplyDialogToggle(0, microphone_switch) ? 1 : 2;
+            initial.camera = rtsc::gui::ApplyDialogToggle(0, camera_switch) ? 1 : 2;
             initial.printers = redirect_printers_flag ? 1 : 2;
             rtsc::gui::ConnectionRequest filled;
             if (!rtsc::gui::ShowConnectionDialog(nullptr, initial, filled,
@@ -1888,7 +1958,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
         // an unreachable target (wrong port, firewall, server down) would make
         // the window vanish with no explanation. Surface the transport error
         // exactly like the later Client::Connect failure path does.
-        ReportError("RTSC: connection failed", error, false);
+        ReportError("RTSC: connection failed", ConnectionFailureDetail(error),
+                    false);
         return 1;
     }
 
@@ -2351,7 +2422,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
         // Console output is invisible when launched from the desktop/double
         // click, so surface the real reason in a modal box instead of letting
         // the window flash black and vanish. Batch 823 (feedback on failure).
-        ReportError("RTSC: connection failed", error, false);
+        ReportError("RTSC: connection failed", ConnectionFailureDetail(error),
+                    false);
         // batch796: this return skips the end-of-session summary, so the license
         // phase would never be reported -- the one failure where it matters most
         // (a server that demands a CAL the client refuses). Report it here.
@@ -3059,6 +3131,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
     std::printf("session active; desktop %ux%u; entering the render loop\n",
                 static_cast<unsigned>(client.desktop_width()),
                 static_cast<unsigned>(client.desktop_height()));
+    session_active_since = std::chrono::steady_clock::now();
     // Audio was requested but no playback device came up: the operator hears
     // nothing and (launched from the desktop) nothing tells them why. Surface
     // it once instead of leaving the silence unexplained.
@@ -3099,6 +3172,11 @@ if (std::strcmp(a, "--no-usb") == 0) {
     // consecutive missing pictures, not elapsed time.
     int idle_drain_streak = 0;
     int present_starve_streak = 0;
+    // D6: presents withheld because a protocol frame was open (MayPresent saw
+    // frame_open()). Exposed on the debug snapshot so a torn-looking picture
+    // can be told from a stuck pipeline: a positive count means the hard frame
+    // gate is holding, not that nothing arrived to present.
+    uint64_t frame_open_block_count = 0;
     constexpr int kStarvePresentAfter = 120;
     unsigned fps_frames = 0;
     unsigned fps_renders = 0;
@@ -3176,7 +3254,36 @@ if (std::strcmp(a, "--no-usb") == 0) {
     bool reconnecting = false;
     std::string last_reconnect_error;
     rtsc::client::ReconnectSchedule reconnect_schedule;
+    // A modeless connection-information dialog owned by this loop. It is
+    // opened by the "连接信息" menu command and pumped once per iteration, so
+    // the session (network pump, render, automation commands) keeps running
+    // underneath it instead of freezing while the box is open (batch1041).
+    void* conn_info_dialog = nullptr;
+    // The same contract for the help/about dialog: modeless, opened by the
+    // "帮助" menu command and pumped once per iteration (batch1044).
+    void* help_dialog = nullptr;
     while (!all_closed()) {
+        // Drive the modeless dialogs once per iteration: their window messages
+        // must be serviced while the network pump continues. On dismiss each
+        // dialog is destroyed here so its handle never dangles across a
+        // session exit.
+        if (conn_info_dialog != nullptr) {
+            if (!rtsc::gui::PumpConnectionInfoDialog(conn_info_dialog)) {
+                rtsc::gui::CloseConnectionInfoDialog(conn_info_dialog);
+                conn_info_dialog = nullptr;
+            }
+        }
+        if (help_dialog != nullptr) {
+            if (!rtsc::gui::PumpHelpDialog(help_dialog)) {
+                rtsc::gui::CloseHelpDialog(help_dialog);
+                help_dialog = nullptr;
+            }
+        }
+        // The modeless failure-report dialog: ReportFailure/ShowThemedMessage
+        // opened it (at most one), and it must be pumped every iteration so a
+        // failure announced during a live session (screenshot/save/smart-card/
+        // input write) never freezes the render loop (batch1045).
+        rtsc::gui::PumpOpenErrorDialogs();
         // Logon notification ([MS-RDPBCGR] 2.2.10.1.1): report the session id
         // and the account the server logged on, once per session.
         if (!logon_reported) {
@@ -3231,6 +3338,7 @@ if (std::strcmp(a, "--no-usb") == 0) {
              snap.pan_y = client.graphics().pan_y();
              snap.frames_rendered = renders;
              snap.loop_iterations = frames;
+             snap.frame_open_block_count = frame_open_block_count;
              snap.inbound_bytes_total = client.inbound_bytes_total();
              snap.pump_decode_ms = client.pump_decode_ms();
              snap.pump_data_calls = client.pump_data_calls();
@@ -3239,6 +3347,8 @@ if (std::strcmp(a, "--no-usb") == 0) {
              snap.read_calls = client.read_calls();
              snap.input_events_sent = input_sends;
              snap.input_forwarded = input_forwarded;
+             snap.fastpath_input_supported =
+                 client.driver().server_supports_fastpath_input();
              const auto& dr = client.graphics().dirty_region();
              snap.dirty_left = dr.left;
              snap.dirty_top = dr.top;
@@ -3402,6 +3512,8 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                         }
              snap.input_events_sent = input_sends;
              snap.input_forwarded = input_forwarded;
+             snap.fastpath_input_supported =
+                 client.driver().server_supports_fastpath_input();
              // batch526: capability-gated drops. These are the only way an
              // operator can tell "the server did not advertise INPUT_FLAG_*" from
              // "the input never reached the wire".
@@ -3424,7 +3536,7 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
         // Paced flush of queued CDP input: a few events per iteration so the render
         // loop never blocks on a large batch. Sending is still synchronous (the
         // TLS + socket write is cheap for one event), but the batch is spread.
-        if (!pending_input.empty()) {
+        if (!pending_input.empty() && transport != nullptr) {
             const size_t n = std::min<size_t>(pending_input.size(), pending_input_flush_per_frame);
             // Count what actually left the queue. The old code erased `n`
             // entries unconditionally, so a SendInput failure in the middle of
@@ -3474,8 +3586,22 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
             8;
         if (drain_budget > 8192) drain_budget = 8192;  // 128 MiB of reads
         bool pump_reached_idle = false;
-        const int pumped =
-            client.PumpDrain(*transport, error, &pump_reached_idle, drain_budget);
+        // batch1023: a peer that streams without pause (a test-pattern server,
+        // a saturated remote) makes every Read carry data, so an unlimited
+        // drain spends hundreds of milliseconds decoding per iteration. The
+        // Win32 window dispatches nothing meanwhile -- menus, clicks and keys
+        // queue behind the decode and the window looks frozen. Capping one
+        // drain's wall clock keeps the render loop returning to the message
+        // pump within ~20 ms no matter how fast the peer sends; reached_idle
+        // stays false under an open frame, so the picture is never presented
+        // partial.
+        int pumped = -1;
+        if (transport != nullptr) {
+            pumped = client.PumpDrain(*transport, error, &pump_reached_idle,
+                                      drain_budget, 20);
+        } else {
+            error = "no transport (reconnect pending)";
+        }
         if (pumped == 0 || pump_reached_idle) {
             ++idle_drain_streak;
         } else {
@@ -3506,8 +3632,22 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
         const bool blockable = !(protocol_ready || whole_by_heuristic);
         const bool starved_for_present =
             blockable && ++present_starve_streak >= kStarvePresentAfter;
+        // D6: an open protocol frame is mid-picture by definition, and the two
+        // escape routes above (the heuristic and the starve window) do not know
+        // that. Over a slow link the drain can stop on its budget with data still
+        // queued (reached_idle=false), the heuristic guesses wrong, the starve
+        // window opens, and "the new frame's top over the old frame's bottom"
+        // reaches the screen -- the tear the expose-surface gate exists to suppress.
+        // The pipeline withholds the dirty rectangle during an open frame, but the
+        // starve escape publishes exactly one of those withheld mid-frame
+        // rectangles. So the present verdict itself hard-blocks an open frame,
+        // before either escape can sneak a partial picture onto the screen.
+        if (client.graphics().frame_open()) {
+            ++frame_open_block_count;
+        }
         const bool may_present =
-            protocol_ready || whole_by_heuristic || starved_for_present;
+            !client.graphics().frame_open() &&
+            (protocol_ready || whole_by_heuristic || starved_for_present);
         if (pumped < 0) {
             // Set Error Info ([MS-RDPBCGR] 2.2.5.1.1): name the server's
             // reason before the generic transport error, so the user can tell
@@ -3524,6 +3664,45 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                 }
             }
             std::printf("session ended: %s\n", error.c_str());
+            if (client.driver().has_error_info()) {
+                const uint32_t info = client.driver().error_info();
+                if (rtsc::proto::SetErrorInfoStopsReconnect(info)) {
+                    const char* advice =
+                        rtsc::proto::SetErrorInfoReconnectAdvice(info);
+                    std::printf("reconnect: not retried: %s\n",
+                                advice[0] != '\0'
+                                    ? advice
+                                    : rtsc::proto::SetErrorInfoText(info));
+                    for (auto& w : windows) {
+                        w->SetTitle(rtsc::client::WindowTitleText(
+                            host, port, zs,
+                            rtsc::client::WindowConnectionState::kDisconnected));
+                    }
+#if defined(_WIN32)
+                    rtsc::gui::ReportFailure(
+                        "RTSC: session rejected by server",
+                        advice[0] != '\0' ? advice
+                                          : rtsc::proto::SetErrorInfoText(info),
+                        true);
+#endif
+                    break;
+                }
+            }
+            // A session that ran long enough before dropping is a clean
+            // disconnect: reset the backoff so the next attempt is immediate.
+            // A drop moments after connecting is a reject (the peer keeps
+            // kicking us); keeping the backoff floor prevents an instant
+            // retry storm that lands a fresh session on the peer each time.
+            // Only a real disconnect (a transport existed) resets: a
+            // null-transport self-retry pass must keep the counter climbing,
+            // else Reset(true) zeroes it every pass once the session has been
+            // up >= the stable threshold and the delay sticks at 0 (busy spin,
+            // never exhausted).
+            if (transport != nullptr) {
+                reconnect_schedule.Reset(
+                    std::chrono::steady_clock::now() - session_active_since >=
+                    kReconnectStableThreshold);
+            }
             // Reconnect ([MS-RDPBCGR] 1.3.1.5): on a clean disconnect or
             // protocol failure, attempt to reconnect with the same cookie.
             // The client preserves its graphics surface and statistics;
@@ -3572,19 +3751,48 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                 // message pump for up to the full delay (15 s) and keep
                 // rebuilding the transport after every window was closed.
                 for (int waited = 0; waited < delay_ms; waited += 250) {
-                    for (auto& w : windows) {
+                    // The backoff window must not swallow the operator's
+                    // intent: PollEvent pops the event, and a menu command that
+                    // is not handled here (a click during a 15 s backoff) would
+                    // be discarded, so a session mid-backoff looks stuck and
+                    // every menu item does nothing. WM_CLOSE and the explicit
+                    // "断开" menu command both close the session; every other
+                    // command is replayed into the window's queue so the main
+                    // loop below applies it once the retry is done.
+                    std::vector<std::pair<rtsc::ui::Window*, rtsc::ui::InputEvent>>
+                        deferred;
+for (auto& body_window : windows) {
                         rtsc::ui::InputEvent backoff_event;
-                        while (w->PollEvent(backoff_event)) {
+                        while (body_window->PollEvent(backoff_event)) {
                             if (backoff_event.kind ==
-                                rtsc::ui::InputEvent::Kind::kClose) {
-                                for (auto& close_window : windows) {
-                                    close_window->Close();
-                                }
+                                    rtsc::ui::InputEvent::Kind::kClose ||
+                                (backoff_event.kind ==
+                                     rtsc::ui::InputEvent::Kind::kUiCommand &&
+ backoff_event.command ==
+ rtsc::ui::kCmdDisconnect)) {
+                                for (auto& w : windows) w->Close();
                                 break;
                             }
+                            deferred.emplace_back(body_window.get(),
+                                                  std::move(backoff_event));
                         }
                         if (all_closed()) break;
                     }
+                    for (auto& [target, replay] : deferred) {
+                        target->PushEventForTest(std::move(replay));
+                    }
+                    // batch1048 defect1: this backoff can sleep up to 15 s while
+                    // the render loop (the only other dbg_queue drain) is not
+                    // running. A debug command enqueued during it would wait out
+                    // its 5 s budget and report "ui thread did not answer",
+                    // indistinguishable from a hung UI. Answer queued commands
+                    // with an explicit busy reply so the operator learns the
+                    // session is reconnecting. This does NOT swallow a genuine
+                    // kCmdDisconnect: that intent travels through the window
+                    // PollEvent path above (which closes all windows), not
+                    // through dbg_queue.
+                    dbg_queue.AnswerAllWith(
+                        "\"ok\":false,\"error\":\"busy: reconnecting\"");
                     if (all_closed()) break;
                     std::this_thread::sleep_for(
                         std::chrono::milliseconds(250));
@@ -3609,14 +3817,15 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                 if (!transport) {
                     std::printf("reconnect: transport rebuild failed: %s\n", error.c_str());
                     reconnecting = false;
-                    // The transport is null now, and the top of the loop
-                    // dereferences it unconditionally in client.Pump(*transport,
-                    // ...). Continuing would crash there (observed:
-                    // rtsc_gui!Client::Pump+0x50, mov rax,[rax] with rax=0).
-                    // Ending the session loop is the only safe continuation.
-                    // Tell the operator why the window is about to disappear:
-                    // the exhausted-reconnect path above shows a box, and
-                    // closing silently made this look like a crash.
+                    // The transport is null now. Continuing is safe because
+                    // the loop-top guard turns a null transport into
+                    // pumped = -1 without dereferencing it, which re-enters
+                    // this reconnect block with the next (longer) delay;
+                    // NextDelayMs < 0 still ends the session when the attempts
+                    // are exhausted. Ending the loop here instead made a
+                    // brief server outage (measured on a killed test-pattern
+                    // peer) exit on attempt 1. The reason must reach the
+                    // user, not just stdout.
 #if defined(_WIN32)
                     {
                         const std::u16string wide =
@@ -3625,7 +3834,7 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                                                 error, true);
                     }
 #endif
-                    break;
+                    continue;
                 }
                 // Reconnect on the same client object.
                 if (!client.Reconnect(*transport, error)) {
@@ -3633,10 +3842,16 @@ if (rtsc::debug::ParseInputEvents(cmd.body, snap.desktop_width, snap.desktop_hei
                     // A failed reconnect leaves `transport` established but
                     // handshake-less: Client::Pump then answers kReadTimeout
                     // with true forever, so the top of the loop would spin on a
-                    // session that can never recover. Like the transport-rebuild
-                    // failure above, ending the session loop is the only safe
-                    // continuation (observed pattern: 3225 break). The reason
-                    // must reach the user, not just stdout.
+                    // session that can never recover. Ending the loop here
+                    // (the previous behaviour) made a brief server outage
+                    // look like a dead program. Dropping the half-handshake
+                    // transport and continuing lets the schedule count this
+                    // attempt and retry after the next backoff; the loop-top
+                    // null-transport guard turns the retry into a fresh
+                    // session-ended pass instead of dereferencing null, and
+                    // NextDelayMs < 0 still ends the session when the attempts
+                    // are exhausted. The reason must reach the user, not just
+                    // stdout.
 reconnecting = false;
 #if defined(_WIN32)
                     {
@@ -3646,11 +3861,12 @@ reconnecting = false;
                                                 error, true);
                     }
 #endif
-                    break;
+                    transport.reset();
+                    continue;
                 }
                 std::printf("reconnect: success\n");
                 reconnecting = false;
-                reconnect_schedule.Reset();
+                session_active_since = std::chrono::steady_clock::now();
                 rebind_static_channels();
                 // The backoff set every title to "connecting"; the session is
                 // live again now, so restore the normal endpoint/zoom title.
@@ -4035,18 +4251,18 @@ reconnecting = false;
                 }
                 // Fullscreen is a window-owner command the 鐩爣(M) menu raises
                 // (kCmdToggleFullscreen). It must never fall through to the
-                // send path: EncodeInput turns kUiCommand into nothing, so
-                // without this branch the menu item was a silent no-op. Every
-                // window toggles together; the View menu tick follows the state
-                // of the first window (they all share it).
+                 // send path: EncodeInput turns kUiCommand into nothing, so
+                 // without this branch the menu item was a silent no-op. Every
+                 // window toggles together; the View menu tick follows the state
+                 // of the first window (they all share it). The toggle is POSTED
+                 // to a self-message and applied on a LATER loop iteration:
+                 // applying it inside the TrackPopupMenu WM_COMMAND dispatch
+                 // stack (SetMenu(nullptr)+WS_POPUP) can re-enter the menu/window
+                 // machinery and land on WM_CLOSE / exit the process. F11/ESC/
+                 // restore-button raise the same command and share this path.
                 if (ev.kind == rtsc::ui::InputEvent::Kind::kUiCommand &&
                     ev.command == rtsc::ui::kCmdToggleFullscreen) {
-                    rtsc::ui::ToggleFullscreen(windows);
-                    // Every window shares the same fullscreen state and menu
-                    // tick; under /multimon the per-window menus would
-                    // otherwise disagree after a toggle.
-                    menu_state.fullscreen = windows[0]->fullscreen();
-                    for (auto& w : windows) w->SetViewMenuState(menu_state);
+                    PostDeferredFullscreenToggle(windows);
                     continue;
                 }
                 // Connection information is a window-owner command the 杩炴帴淇℃伅(C)
@@ -4067,21 +4283,27 @@ reconnecting = false;
                 // about box and not a Windows Help viewer.
                 if (ev.kind == rtsc::ui::InputEvent::Kind::kUiCommand &&
                     ev.command == rtsc::ui::kCmdHelp) {
-                    // batch992: --ui-debug-port is an automated run with nobody
-                    // to dismiss a modal box, so opening one there would block
-                    // the render loop and turn every later debug command into
-                    // "a modal dialog is open" -- a one-way trap. The save-as
-                    // commands already gate on this; the two remaining modal
-                    // entry points now do too.
+#if defined(_WIN32)
                     if (rtsc::gui::ModalReportsAllowed()) {
-                        rtsc::gui::ShowHelpDialog(windows[0]->native_handle(),
-                                                  kVersion, &dbg_queue);
+                        // Modeless (batch1044): opening returns immediately and
+                        // the render loop pumps the dialog every iteration, so
+                        // the session stays live while the box is open. If one
+                        // is already up, treat the command as bring-to-front
+                        // (do not stack a second instance).
+                        if (help_dialog == nullptr) {
+                            help_dialog = rtsc::gui::OpenHelpDialog(
+                                windows[0]->native_handle(), kVersion,
+                                &dbg_queue);
+                        }
                     } else {
                         std::printf(
                             "help: no dialog in automation mode "
                             "(version %s)\n",
                             kVersion);
                     }
+#else
+                    std::printf("help: no dialog backend on this platform\n");
+#endif
                     continue;
                 }
                 // Windows-key routing is a window-owner command the view menu
@@ -4357,8 +4579,16 @@ reconnecting = false;
                     // unwanted modal here also blocks the render loop for the
                     // rest of an automated run.
                     if (rtsc::gui::ModalReportsAllowed()) {
-                        rtsc::gui::ShowConnectionInfoDialog(
-                            windows[wi]->native_handle(), collect, &dbg_queue);
+                        // Modeless (batch1041): opening returns immediately and
+                        // the render loop pumps the dialog every iteration, so
+                        // the session stays live while the box is open. If one
+                        // is already up, treat the command as bring-to-front
+                        // (do not stack a second instance).
+                        if (conn_info_dialog == nullptr) {
+                            conn_info_dialog = rtsc::gui::OpenConnectionInfoDialog(
+                                windows[wi]->native_handle(), collect,
+                                &dbg_queue);
+                        }
                     } else {
                         // Print the same facts the dialog would show, so an
                         // automated run still gets an answer.
@@ -4500,16 +4730,41 @@ reconnecting = false;
                 // MCS Send Data Request on the I/O channel, then Standard RDP
                 // Security applies RC4 and TLS/CredSSP wraps it in TLS.
                 std::string input_error;
-                if (!client.SendInput(*transport, ev, input_error)) {
+                bool encoded = false;
+                if (!client.SendInput(*transport, ev, input_error, &encoded)) {
                     std::printf("input write failed: %s\n",
                                 input_error.c_str());
                     for (auto& w : windows) w->Close();
                     break;
                 }
+                // batch1048 defect2: a driver that refuses the PDU during a
+                // reconnect (no user/I/O channel ids) drops it before the wire.
+                // encoded=false means nothing reached the server, so counting
+                // it as forwarded would inflate debug state with a phantom
+                // "sent" input. The drop is observable via
+                // Client::input_wire_empty_count().
+                if (!encoded) continue;
                 ++input_sends;
                 ++input_forwarded;
                 client.NoteInputSent();  // close the round-trip on next inbound
             }
+        }
+
+        // A fullscreen toggle raised by a menu item / F11 / ESC / the connection
+        // bar was posted as self-messages above. PeekMessageW in PollEvent has
+        // since dispatched them (on a LATER pump iteration, clear of the
+        // TrackPopupMenu WM_COMMAND stack), so apply one toggle per request
+        // now. Doing the SetMenu(nullptr)+WS_POPUP swap synchronously in the
+        // command handler is what could re-enter the menu/window machinery
+        // and exit the process. Pump returns a COUNT (not a bool): N requests
+        // in one frame yield N toggles, so a rapid double F11/ESC returns to
+        // the original windowed state instead of stranding in fullscreen.
+        int fullscreen_toggles_due = 0;
+        for (auto& w : windows) {
+            fullscreen_toggles_due += w->PumpFullscreenToggleRequest();
+        }
+        for (int i = 0; i < fullscreen_toggles_due; ++i) {
+            ApplyDeferredFullscreenToggle(windows, menu_state, view_dirty);
         }
 
         // A window resize invalidates the current frame (the backend recreated
@@ -4585,6 +4840,11 @@ reconnecting = false;
         // desktop. One drain can complete several frames, so every pending id is
         // acknowledged, oldest first -- draining only the newest leaves the
         // server's window stuck on the ones before it.
+        // batch D5: this lambda serves the bitmap-cache FRAME_ACKNOWLEDGE path
+        // ([MS-RDPRFX] surface-bits frames completed by GraphicsPipeline::CloseFrame).
+        // RDPGFX sessions acknowledge separately on the drdynvc channel
+        // (rdpgfx_client's FRAME_ACKNOWLEDGE), so drain_frame_acks stays empty
+        // there by design; it is not a missing ack path.
         const auto drain_frame_acks = [&]() {
             if (client.graphics().frame_ack_overflow()) {
                 // Ids were dropped because the queue filled: one "acknowledge

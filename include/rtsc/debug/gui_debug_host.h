@@ -35,6 +35,12 @@ struct DebugSnapshot {
     int pan_y = 0;
     unsigned frames_rendered = 0;
     unsigned loop_iterations = 0;
+    // D6: how many times the render loop withheld a present because a protocol
+    // frame was still open (MayPresent saw frame_open()). Distinct from "no
+    // frame complete yet": a positive count proves the hard frame gate is what
+    // is holding a torn picture, so an operator can tell it from a stuck
+    // pipeline.
+    uint64_t frame_open_block_count = 0;
     // Cumulative inbound bytes; the honest "is the peer sending at all"
     // measure (unlike bandwidth_mbps, which divides by a sparse window).
     size_t inbound_bytes_total = 0;
@@ -81,6 +87,11 @@ struct DebugSnapshot {
     // input_injected: sharing one counter makes a CDP query report the local
     // mouse traffic as if the debug client had injected it.
     unsigned input_forwarded = 0;
+    // Whether the server advertised INPUT_FLAG_FASTPATH_INPUT2 and the client
+    // therefore frames its input as fast-path (no Share Control Header) instead
+    // of slow-path TS_INPUT_PDU_DATA. Written by main() from
+    // client.driver().server_supports_fastpath_input().
+    bool fastpath_input_supported = false;
     // Capability-gated input drops (batch526). Each counter is produced by
     // Client::EncodeInput/EncodeSlowPathInput when the server did not advertise
     // the matching input capability, so the event never reaches the wire. Without

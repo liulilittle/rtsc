@@ -62,9 +62,9 @@ enum : int {
 // CP_UTF8 above, and keeping the literals ASCII removes any dependence on the
 // compilation unit's encoding.
 constexpr const char* kPurposeText =
-    "A C++ reimplementation of the Remote Desktop Protocol client.";
+    "RTSC \u662F\u5BF9\u8FDC\u7A0B\u684C\u9762\u534F\u8BAE\u5BA2\u6237\u7AEF\u7684 C++ \u91CD\u5199\u5B9E\u73B0\u3002";
 constexpr const char* kNoticeText =
-    "Help content is not bundled with this build.";
+    "\u5F53\u524D\u6784\u5EFA\u672A\u5305\u542B\u5E2E\u52A9\u5185\u5BB9\u3002";
 
 std::wstring ToWide(const std::string& s) {
     if (s.empty()) return std::wstring();
@@ -126,28 +126,34 @@ class HelpDialog {
         return true;
     }
 
-    void RunModal() {
-        if (parent_ != nullptr) EnableWindow(parent_, FALSE);
+    // Makes the dialog visible. Non-blocking: the caller keeps pumping the
+    // session loop and calls Pump() to drive this dialog's messages.
+    void Show() {
         ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
+    }
+
+    // Drives this dialog once: dispatches its queued window messages and
+    // answers the debug command queue. Returns true while the dialog is still
+    // open, false once it was dismissed (the caller then calls Close()).
+    bool Pump() {
         MSG msg;
-        // PeekMessageW (not GetMessageW) so the loop keeps running when no
-        // window message is pending: the debug command queue is drained every
-        // iteration. With GetMessageW the whole in-process debug channel went
-        // dark while this dialog was open -- the HTTP thread queued a command
-        // and nothing drained it, so every request answered "ui thread did not
-        // answer" for as long as the dialog stayed up.
-        while (!done_) {
-            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-                if (IsDialogMessageW(hwnd_, &msg)) continue;
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            DrainCommands();
-            if (!done_) ::Sleep(10);  // yield: the modal loop must not spin
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (IsDialogMessageW(hwnd_, &msg)) continue;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
+        DrainCommands();
+        return !done_;
+    }
+
+    void Close() {
+        if (hwnd_ != nullptr) {
+            DestroyWindow(hwnd_);
+            hwnd_ = nullptr;
+        }
+        done_ = true;
         if (parent_ != nullptr) {
-            EnableWindow(parent_, TRUE);
             SetForegroundWindow(parent_);
         }
     }
@@ -157,10 +163,9 @@ class HelpDialog {
     }
 
  private:
-    // Answers queued debug commands while the dialog owns the message loop.
-    // A command that reaches this handler is refused explicitly instead of
-    // silently timing out: the render loop is not running, so no state-changing
-    // op can be honoured from here.
+    // Answers queued debug commands. While the dialog is up the pump inside
+    // this code answers the queue directly; a command that reaches this
+    // handler is refused explicitly instead of silently timing out.
     void DrainCommands() {
         if (commands_ == nullptr) return;
         commands_->AnswerAllWith(
@@ -427,12 +432,30 @@ class HelpDialog {
 
 }  // namespace
 
-void ShowHelpDialog(void* parent, const char* version,
-                    rtsc::debug::PendingCommandQueue* commands) {
-    HelpDialog dlg;
-    if (!dlg.Create(parent, version)) return;
-    dlg.SetCommands(commands);
-    dlg.RunModal();
+void* OpenHelpDialog(void* parent, const char* version,
+                     rtsc::debug::PendingCommandQueue* commands) {
+    auto* dlg = new HelpDialog();
+    if (dlg == nullptr) return nullptr;
+    if (!dlg->Create(parent, version)) {
+        delete dlg;
+        return nullptr;
+    }
+    dlg->SetCommands(commands);
+    dlg->Show();
+    return dlg;
+}
+
+bool PumpHelpDialog(void* handle) {
+    if (handle == nullptr) return false;
+    auto* dlg = static_cast<HelpDialog*>(handle);
+    return dlg->Pump();
+}
+
+void CloseHelpDialog(void* handle) {
+    if (handle == nullptr) return;
+    auto* dlg = static_cast<HelpDialog*>(handle);
+    dlg->Close();
+    delete dlg;
 }
 
 }  // namespace rtsc::gui
@@ -440,8 +463,12 @@ void ShowHelpDialog(void* parent, const char* version,
 #else  // !_WIN32
 
 namespace rtsc::gui {
-void ShowHelpDialog(void* /*parent*/, const char* /*version*/,
-                    rtsc::debug::PendingCommandQueue* /*commands*/) {}
+void* OpenHelpDialog(void* /*parent*/, const char* /*version*/,
+                     rtsc::debug::PendingCommandQueue* /*commands*/) {
+    return nullptr;
+}
+bool PumpHelpDialog(void* /*handle*/) { return false; }
+void CloseHelpDialog(void* /*handle*/) {}
 }  // namespace rtsc::gui
 
 #endif  // _WIN32

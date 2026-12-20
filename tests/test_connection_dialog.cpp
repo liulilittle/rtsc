@@ -1328,16 +1328,20 @@ RTSC_TEST(connection_dialog_cmake_links_dwmapi_only_for_the_gui) {
                    "user32 gdi32 d2d1 dwmapi uxtheme") == std::string::npos);
 }
 
-// Reconnect transport-rebuild failure must end the session loop, not continue
-// it: a `continue` returns to the top of the loop, where `client.Pump(*transport,
-// ...)` dereferences the now-null unique_ptr and crashes with 0xC0000005
-// (observed as rtsc_gui!Client::Pump+0x50, `mov rax,[rax]` with rax=0, on every
-// reconnect attempt after the peer is gone). Guarded structurally because
-// main.cpp lives in the rtsc_gui executable and cannot be linked here.
-RTSC_TEST(gui_reconnect_transport_rebuild_failure_breaks_the_loop) {
+// Batch1034 REVERSED this: rebuild failure now continues and retries under
+// the backoff schedule. It is safe only because every *transport use in the
+// render loop is now null-guarded (PumpDrain, the pending-input flush, and
+// the backoff Reset), so the loop top turns a null transport into
+// pumped = -1 instead of dereferencing it -- the crash the old break existed
+// to avoid (rtsc_gui!Client::Pump+0x50, `mov rax,[rax]` with rax=0) cannot
+// recur. Behaviour measured on a killed test-pattern peer: delays
+// 0,1000,2000,4000,8000,15000... exhausted at 10 attempts, graceful exit, no
+// busy spin, no crash. Guarded structurally because main.cpp lives in the
+// rtsc_gui executable and cannot be linked here.
+RTSC_TEST(gui_reconnect_transport_rebuild_failure_retries_the_loop) {
     const std::string src = ReadSource("tools/rtsc_gui/main.cpp");
     if (src.empty()) {
-        SkipTest("gui_reconnect_transport_rebuild_failure_breaks_the_loop",
+        SkipTest("gui_reconnect_transport_rebuild_failure_retries_the_loop",
                  "cannot open tools/rtsc_gui/main.cpp");
         return;
     }
@@ -1348,16 +1352,16 @@ RTSC_TEST(gui_reconnect_transport_rebuild_failure_breaks_the_loop) {
     CHECK(rebuild_fail != std::string::npos);
     const size_t branch_open = src.rfind("if (!transport)", rebuild_fail);
     CHECK(branch_open != std::string::npos);
-    const size_t branch_end = src.find("break;", rebuild_fail);
+    const size_t branch_end = src.find("continue;", rebuild_fail);
     CHECK(branch_end != std::string::npos);
     if (branch_open == std::string::npos || branch_end == std::string::npos ||
         branch_end <= branch_open) {
         return;  // the CHECKs above already recorded the failure
     }
     const std::string branch =
-        src.substr(branch_open, branch_end - branch_open + 6);
-    CHECK(branch.find("break") != std::string::npos);
-    CHECK(branch.find("continue") == std::string::npos);
+        src.substr(branch_open, branch_end - branch_open + 9);
+    CHECK(branch.find("continue") != std::string::npos);
+    CHECK(branch.find("break") == std::string::npos);
 }
 
 // Post-active input under TLS/CredSSP must still be framed as an MCS Send Data
@@ -2258,12 +2262,281 @@ RTSC_TEST(gui_help_dialog_sizes_each_text_box_to_its_wrapped_height) {
     const size_t create = src.find("bool Create(void* parent");
     const size_t create_end =
         create == std::string::npos ? std::string::npos
-                                    : src.find("void RunModal()", create);
+                                    : src.find("void Show()", create);
     CHECK(create != std::string::npos);
     CHECK(create_end != std::string::npos);
     if (create == std::string::npos || create_end == std::string::npos) return;
     const std::string create_body = src.substr(create, create_end - create);
     CHECK(create_body.find("ResizeToContent();") != std::string::npos);
+}
+
+
+// Batch1041: the connection-info and help dialogs run a modal loop that
+// enables the parent window only on exit and disabled it on entry
+// (EnableWindow(parent_, FALSE)). While they are open the main window is dead
+// -- its menus, drags and resize all queue behind the modal loop -- which is
+// exactly the "menu items all dead + window frozen" the user kept reporting.
+// The dialogs must leave the parent enabled for the whole session: the parent
+// keeps its toolbar/menu active and its message pump runs the session, so the
+// connection never looks frozen. The modal loop may still exist, but it must
+// not disable the parent.
+RTSC_TEST(gui_info_and_help_dialogs_do_not_disable_the_parent) {
+    for (const char* path : {"tools/rtsc_gui/help_dialog_win32.cpp",
+                             "tools/rtsc_gui/connection_info_dialog_win32.cpp"}) {
+        const std::string src = ReadSource(path);
+        if (src.empty()) {
+            SkipTest("gui_info_and_help_dialogs_do_not_disable_the_parent",
+                     std::string("cannot open ") + path);
+            return;
+        }
+        // Disabling the parent on entry is the freeze. The dialog may re-enable
+        // it on exit (EnableWindow(parent_, TRUE) after the loop), but the
+        // FALSE arm must be gone.
+        CHECK(src.find("EnableWindow(parent_, FALSE)") == std::string::npos);
+    }
+}
+// Batch1041: the connection-info dialog's OK / toggle-details buttons are the
+// only way to dismiss it. If they sit below the visible client area (dialog
+// frame smaller than the control rows + button row), the box can never be
+// closed from the mouse and every click "does nothing" -- the frozen-looking
+// dialog. The full-height frame must be computed from the same scaled metrics
+// the controls and buttons use.
+RTSC_TEST(conninfo_full_height_fits_the_button_row) {
+    const std::string src = ReadSource("tools/rtsc_gui/connection_info_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("conninfo_full_height_fits_the_button_row",
+                 "cannot open connection_info_dialog_win32.cpp");
+        return;
+    }
+    const size_t begin = src.find("void CreateControls()");
+    const size_t end = begin == std::string::npos
+                           ? std::string::npos
+                           : src.find("void ApplyInfo(", begin);
+    CHECK(begin != std::string::npos);
+    CHECK(end != std::string::npos);
+    if (begin == std::string::npos || end == std::string::npos) return;
+    const std::string body = src.substr(begin, end - begin);
+    // The buttons must be placed from the scaled full-height metric, never an
+    // unscaled constant, or a DPI-scaled control row pushes them past the
+    // bottom.
+    CHECK(body.find("kFullClientHeightFn()") != std::string::npos);
+}
+
+// Batch1052: the last detail row ("远程计算机") sat at y = kDetailTop + 246,
+// height 20 (bottom 354), while the OK/toggle buttons were created at
+// kFullClientHeight - kButtonBottomGap = 360 - 36 = 324, height 24 -- the
+// button covered the lower half of that row and the user saw only its top.
+// The button row must clear the last detail row in BOTH the expanded and the
+// collapsed layout, with every control still inside the client area.
+RTSC_TEST(conninfo_button_row_clears_last_detail_row) {
+    const std::string src =
+        ReadSource("tools/rtsc_gui/connection_info_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("conninfo_button_row_clears_last_detail_row",
+                 "cannot open connection_info_dialog_win32.cpp");
+        return;
+    }
+    auto constant = [&](const char* name) -> int {
+        const std::regex re(std::string(name) + "\\s*=\\s*(\\d+)");
+        std::smatch m;
+        if (std::regex_search(src, m, re) && m.size() > 1) {
+            return std::stoi(m[1].str());
+        }
+        return 0;
+    };
+    const int full_h = constant("kFullClientHeightBase");
+    const int collapsed_h = constant("kCollapsedClientHeightBase");
+    const int gap = constant("kButtonBottomGapBase");
+    const int detail_top = constant("kDetailTopBase");
+    CHECK(full_h > 0);
+    CHECK(collapsed_h > 0);
+    CHECK(gap > 0);
+    CHECK(detail_top > 0);
+    // Structural contract: the button is created at (height - gap) with a
+    // scaled height of 24, so this arithmetic is the actual layout, not a
+    // guess. Both placements use the same expression.
+    CHECK(src.find("kFullClientHeightFn() - kButtonBottomGapFn()") !=
+          std::string::npos);
+    CHECK(src.find("button_y = height - kButtonBottomGapFn()") !=
+          std::string::npos);
+    constexpr int kLastRowOffset = 246;  // kIdRemoteComputer: Sx(246)
+    constexpr int kRowHeight = 20;       // every detail row: Sx(20)
+    constexpr int kButtonHeight = 24;    // both buttons: Sx(24)
+    const int last_row_bottom = detail_top + kLastRowOffset + kRowHeight;
+    const int button_top = full_h - gap;
+    CHECK(button_top > last_row_bottom);
+    CHECK(button_top + kButtonHeight <= full_h);
+    // Collapsed: the header's last row is at 64 + 20 = 84; the toggle must
+    // still sit below it or the only way back from collapsed is lost.
+    CHECK(collapsed_h - gap > 64 + kRowHeight);
+}
+
+// Batch1052: the OK / toggle-details buttons used BS_DEFPUSHBUTTON /
+// BS_PUSHBUTTON, which paint the system light face (#EDECEA) inside the dark
+// surface. WM_CTLCOLORBTN cannot restyle a themed push button; the sibling
+// help/connect dialogs already solve this with a BS_OWNERDRAW button and a
+// WM_DRAWITEM handler that fills the rect with the dark surface brush. The
+// connection-info dialog must use that same mature pattern, and Enter must
+// still activate OK via DM_SETDEFID (an owner-draw button carries no default
+// style of its own).
+RTSC_TEST(conninfo_buttons_are_owner_drawn_dark) {
+    const std::string src =
+        ReadSource("tools/rtsc_gui/connection_info_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("conninfo_buttons_are_owner_drawn_dark",
+                 "cannot open connection_info_dialog_win32.cpp");
+        return;
+    }
+    std::string code;
+    code.reserve(src.size());
+    size_t pos = 0;
+    while (pos <= src.size()) {
+        const size_t end = src.find('\n', pos);
+        const std::string line =
+            src.substr(pos, end == std::string::npos ? std::string::npos
+                                                     : end - pos);
+        const size_t comment = line.find("//");
+        code += (comment == std::string::npos ? line : line.substr(0, comment));
+        code += '\n';
+        if (end == std::string::npos) break;
+        pos = end + 1;
+    }
+    CHECK(code.find("BS_OWNERDRAW") != std::string::npos);
+    CHECK(code.find("WM_DRAWITEM") != std::string::npos);
+    CHECK(code.find("DrawButton") != std::string::npos);
+    CHECK(code.find("FillRect") != std::string::npos);
+    CHECK(code.find("SharedSurfaceBrush()") != std::string::npos);
+    // The stock push-button styles that paint the light system face must be
+    // gone from the code (comments excluded).
+    CHECK(code.find("BS_DEFPUSHBUTTON") == std::string::npos);
+    CHECK(code.find("BS_PUSHBUTTON") == std::string::npos);
+    CHECK(code.find("DM_SETDEFID") != std::string::npos);
+}
+
+
+// Batch1041-modeless: the connection-info dialog was modal (Open -> private
+// RunModal loop that owns the thread). While it was open the render loop, the
+// network pump and every automation command stopped, so the whole client
+// looked frozen -- exactly the "menu items all dead / window stuck" the user
+// reports. The dialog must become modeless: opening returns a handle
+// immediately, the main loop pumps it every frame (so the session keeps
+// running), and closing destroys it. This guards the new async contract on
+// both the implementation and the call site.
+RTSC_TEST(conninfo_dialog_is_modeless_and_pumped_by_the_main_loop) {
+    const std::string dlg =
+        ReadSource("tools/rtsc_gui/connection_info_dialog_win32.cpp");
+    if (dlg.empty()) {
+        SkipTest("conninfo_dialog_is_modeless_and_pumped_by_the_main_loop",
+                 "cannot open connection_info_dialog_win32.cpp");
+        return;
+    }
+    // The public API must be open -> pump -> close, not a blocking Show.
+    CHECK(dlg.find("OpenConnectionInfoDialog") != std::string::npos);
+    CHECK(dlg.find("PumpConnectionInfoDialog") != std::string::npos);
+    CHECK(dlg.find("CloseConnectionInfoDialog") != std::string::npos);
+    CHECK(dlg.find("ShowConnectionInfoDialog") == std::string::npos);
+    // Open must not run a modal loop: no nested Execute/while(PeekMessage) that
+    // blocks until done_ in the open path.
+    const size_t open_begin = dlg.find("OpenConnectionInfoDialog");
+    CHECK(open_begin != std::string::npos);
+    if (open_begin == std::string::npos) return;
+    const size_t open_block =
+        dlg.find("while (!done_)", open_begin);
+    CHECK(open_block == std::string::npos);
+
+    const std::string main = ReadSource("tools/rtsc_gui/main.cpp");
+    if (main.empty()) {
+        SkipTest("conninfo_dialog_is_modeless_and_pumped_by_the_main_loop",
+                 "cannot open main.cpp");
+        return;
+    }
+    // The call site must open it once and pump it in the render loop, not call
+    // a blocking Show.
+    CHECK(main.find("OpenConnectionInfoDialog") != std::string::npos);
+    CHECK(main.find("PumpConnectionInfoDialog") != std::string::npos);
+    CHECK(main.find("CloseConnectionInfoDialog") != std::string::npos);
+}
+
+
+// Batch1043-modeless: the help dialog was still a synchronous ShowHelpDialog
+// whose RunModal loop owned the thread (it no longer disables the parent, but
+// it still blocks the render loop, the network pump and every automation
+// command while open -- the same frozen-window symptom that motivated the
+// connection-info dialog's modeless conversion). It must become modeless too:
+// opening returns a handle immediately, the main loop pumps it every frame,
+// and closing destroys it. This guards the new async contract on both the
+// implementation and the call site.
+RTSC_TEST(help_dialog_is_modeless_and_pumped_by_the_main_loop) {
+    const std::string dlg =
+        ReadSource("tools/rtsc_gui/help_dialog_win32.cpp");
+    if (dlg.empty()) {
+        SkipTest("help_dialog_is_modeless_and_pumped_by_the_main_loop",
+                 "cannot open tools/rtsc_gui/help_dialog_win32.cpp");
+        return;
+    }
+    // The public API must be open -> pump -> close, not a blocking Show.
+    CHECK(dlg.find("OpenHelpDialog") != std::string::npos);
+    CHECK(dlg.find("PumpHelpDialog") != std::string::npos);
+    CHECK(dlg.find("CloseHelpDialog") != std::string::npos);
+    CHECK(dlg.find("ShowHelpDialog") == std::string::npos);
+    // Open must not run a modal loop: no nested Execute/while(PeekMessage)
+    // that blocks until done_ in the open path.
+    const size_t open_begin = dlg.find("OpenHelpDialog");
+    CHECK(open_begin != std::string::npos);
+    if (open_begin == std::string::npos) return;
+    const size_t open_block = dlg.find("while (!done_)", open_begin);
+    CHECK(open_block == std::string::npos);
+
+    const std::string main = ReadSource("tools/rtsc_gui/main.cpp");
+    if (main.empty()) {
+        SkipTest("help_dialog_is_modeless_and_pumped_by_the_main_loop",
+                 "cannot open main.cpp");
+        return;
+    }
+    // The call site must open it once and pump it in the render loop, not
+    // call a blocking Show.
+    CHECK(main.find("OpenHelpDialog") != std::string::npos);
+    CHECK(main.find("PumpHelpDialog") != std::string::npos);
+    CHECK(main.find("CloseHelpDialog") != std::string::npos);
+}
+
+
+// Batch1045-modeless: the failure-report dialog (ShowThemedMessage /
+// ReportFailure) was still a synchronous modal loop (`while (!st.done &&
+// GetMessageW(...))`) that owned the thread until the operator clicked OK.
+// During a live session a failure (screenshot not saved, smart-card toggle
+// failed, connection file not saved, input write failed) froze the whole
+// window -- the same frozen-window symptom that motivated the help and
+// connection-info modeless conversions. It must become modeless too: opening
+// returns a handle immediately, the render loop pumps it every frame (via
+// PumpOpenErrorDialogs), and closing destroys it. This guards the async
+// contract on both the implementation and the call site.
+RTSC_TEST(error_dialog_is_modeless_and_pumped_by_the_main_loop) {
+    const std::string dlg =
+        ReadSource("tools/rtsc_gui/error_dialog_win32.cpp");
+    if (dlg.empty()) {
+        SkipTest("error_dialog_is_modeless_and_pumped_by_the_main_loop",
+                 "cannot open tools/rtsc_gui/error_dialog_win32.cpp");
+        return;
+    }
+    // The API must be open -> pump -> close, plus the render-loop pump
+    // entry point, not a blocking Show.
+    CHECK(dlg.find("OpenErrorDialog") != std::string::npos);
+    CHECK(dlg.find("PumpErrorDialog") != std::string::npos);
+    CHECK(dlg.find("CloseErrorDialog") != std::string::npos);
+    CHECK(dlg.find("PumpOpenErrorDialogs") != std::string::npos);
+    // No nested modal loop: the old implementation had `while (!st.done &&
+    // GetMessageW(...))` owning the thread.
+    CHECK(dlg.find("GetMessageW") == std::string::npos);
+
+    const std::string main = ReadSource("tools/rtsc_gui/main.cpp");
+    if (main.empty()) {
+        SkipTest("error_dialog_is_modeless_and_pumped_by_the_main_loop",
+                 "cannot open main.cpp");
+        return;
+    }
+    // The render loop must pump the modeless failure box every iteration.
+    CHECK(main.find("PumpOpenErrorDialogs()") != std::string::npos);
 }
 
 
@@ -2907,4 +3180,189 @@ RTSC_TEST(error_dialog_window_draws_the_model_layout) {
     CHECK(body.find("layout.title") != std::string::npos);
     CHECK(body.find("layout.button") != std::string::npos);
     CHECK(body.find("layout.card") != std::string::npos);
+}
+
+// The connection-info dialog groups its fields with BS_GROUPBOX captions.
+// User report (2026-12-14): the captions were raw English bracket labels
+// ("[Client details]") inside an otherwise Chinese UI, which reads as junk
+// ("这都是什么东西"). The captions must be Chinese and carry no bracketed
+// English group names.
+RTSC_TEST(conninfo_group_captions_are_chinese_without_bracket_english) {
+    const std::string src = ReadSource("tools/rtsc_gui/connection_info_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("conninfo_group_captions_are_chinese_without_bracket_english",
+                 "cannot open connection_info_dialog_win32.cpp");
+        return;
+    }
+    const size_t begin = src.find("void CreateControls()");
+    const size_t end = begin == std::string::npos
+                           ? std::string::npos
+                           : src.find("void ApplyInfo(", begin);
+    CHECK(begin != std::string::npos);
+    CHECK(end != std::string::npos);
+    if (begin == std::string::npos || end == std::string::npos) return;
+    const std::string body = src.substr(begin, end - begin);
+    CHECK(body.find("[Client details]") == std::string::npos);
+    CHECK(body.find("[Network details]") == std::string::npos);
+    CHECK(body.find("[Remote computer details]") == std::string::npos);
+CHECK(body.find("L\"\\u5BA2\\u6237\\u7AEF\"") != std::string::npos ||
+          body.find("客户端") != std::string::npos);
+}
+
+// The help/about dialog shipped English-only copy inside the Chinese UI. The
+// purpose/notice lines the user actually reads must be Chinese.
+RTSC_TEST(help_dialog_copy_is_chinese) {
+    const std::string src = ReadSource("tools/rtsc_gui/help_dialog_win32.cpp");
+    if (src.empty()) {
+        SkipTest("help_dialog_copy_is_chinese",
+                 "cannot open help_dialog_win32.cpp");
+        return;
+    }
+    CHECK(src.find("kPurposeText") != std::string::npos);
+    CHECK(src.find("A C++ reimplementation of the Remote Desktop Protocol client.") ==
+          std::string::npos);
+    CHECK(src.find("Help content is not bundled with this build.") ==
+          std::string::npos);
+}
+
+// Batch1060: the connection dialog emits --no-microphone / --no-camera for an
+// unticked microphone/camera box, but the front-end parser only knew the
+// positive forms and rejected them as unsupported options (exit 2). Each off
+// form must live in the same branch as its positive form, with the value
+// semantics pinned (v=false, have_*_switch=true, complete argv remembered for
+// the dialog re-entry replay). Checking only --help would miss a branch that
+// parses the switch but keeps the wrong value.
+RTSC_TEST(connection_dialog_source_accepts_no_microphone_and_no_camera_switches) {
+    std::string src = ReadSource("tools/rtsc_gui/main.cpp");
+    if (src.empty()) {
+        SkipTest("connection_dialog_source_accepts_no_microphone_and_no_camera_switches",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    // Normalise line endings so multi-line slices are stable on LF and CRLF.
+    for (size_t p = src.find("\r\n"); p != std::string::npos;
+         p = src.find("\r\n", p)) {
+        src.replace(p, 2, "\n");
+    }
+    struct ToggleBranch {
+        const char* option_eq;
+        const char* no_form;
+        const char* switch_name;
+        const char* have_name;
+    };
+    const ToggleBranch branches[] = {
+        {"--microphone=", "--no-microphone", "microphone_switch",
+         "have_microphone_switch"},
+        {"--camera=", "--no-camera", "camera_switch", "have_camera_switch"},
+    };
+    for (const ToggleBranch& b : branches) {
+        const std::string eq_anchor =
+            std::string("std::strncmp(a, \"") + b.option_eq + "\"";
+        const size_t start = src.find(eq_anchor);
+        CHECK(start != std::string::npos);
+        if (start == std::string::npos) continue;
+        const size_t end = src.find("continue;", start);
+        CHECK(end != std::string::npos);
+        if (end == std::string::npos) continue;
+        const std::string block = src.substr(start, end - start);
+        // Existing exact-match anchors for the positive long options stay.
+        CHECK(block.find(std::string("std::strcmp(a, \"") +
+                         (b.no_form == std::string("--no-microphone")
+                              ? "--microphone"
+                              : "--camera") +
+                         "\") == 0") != std::string::npos);
+        // Positive bare form still defaults to true.
+        CHECK(block.find("bool v = true;") != std::string::npos);
+        // The off form is recognised and forces v=false in this branch.
+        CHECK(block.find(std::string("std::strcmp(a, \"") + b.no_form +
+                         "\") == 0") != std::string::npos);
+        CHECK(block.find("v = false;") != std::string::npos);
+        CHECK(block.find(std::string(b.switch_name) + " = v;") !=
+              std::string::npos);
+        CHECK(block.find(std::string(b.have_name) + " = true;") !=
+              std::string::npos);
+        CHECK(block.find("remember_option(a);") != std::string::npos);
+    }
+}
+
+// Batch1060: both dialog call sites (no-target and credential repair) must
+// seed microphone/camera with the 1/2 dialog codes, mirroring clipboard/audio.
+// A seed left at 0 wrote "unset" for an unticked box instead of "off", and a
+// static 2 would emit --no-* unconditionally. Two call sites, derived from the
+// effective switches, exactly like the clipboard/audio seed rule.
+RTSC_TEST(connection_dialog_source_seeds_microphone_and_camera_toggles_before_showing) {
+    const std::string src = ReadSource("tools/rtsc_gui/main.cpp");
+    if (src.empty()) {
+        SkipTest("connection_dialog_source_seeds_microphone_and_camera_toggles_before_showing",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    size_t count = 0;
+    for (size_t at = src.find("initial.microphone ="); at != std::string::npos;
+         at = src.find("initial.microphone =", at + 1)) {
+        ++count;
+    }
+    CHECK_EQ(static_cast<int>(count), 2);
+    count = 0;
+    for (size_t at = src.find("initial.camera ="); at != std::string::npos;
+         at = src.find("initial.camera =", at + 1)) {
+        ++count;
+    }
+    CHECK_EQ(static_cast<int>(count), 2);
+    const char* seeds[] = {
+        "initial.microphone = rtsc::gui::ApplyDialogToggle(0, microphone_switch) ? 1 : 2;",
+        "initial.camera = rtsc::gui::ApplyDialogToggle(0, camera_switch) ? 1 : 2;",
+    };
+    for (const char* seed : seeds) {
+        size_t hits = 0;
+        for (size_t at = src.find(seed); at != std::string::npos;
+             at = src.find(seed, at + 1)) {
+            ++hits;
+        }
+        CHECK_EQ(static_cast<int>(hits), 2);
+    }
+}
+
+// Batch1060: on the no-target dialog re-entry path, the CLI recognised_options
+// are replayed after the dialog positional args. A CLI --microphone=false (or
+// any other explicit option) therefore won over the dialog's explicit value by
+// last-wins. The dialog's own option suffix (everything after the positional
+// slots in ConnectionRequestToArgs) must be appended after the replay so the
+// dialog value wins.
+RTSC_TEST(connection_dialog_reentry_dialog_values_win_over_replayed_cli) {
+    std::string src = ReadSource("tools/rtsc_gui/main.cpp");
+    if (src.empty()) {
+        SkipTest("connection_dialog_reentry_dialog_values_win_over_replayed_cli",
+                 "cannot open tools/rtsc_gui/main.cpp");
+        return;
+    }
+    for (size_t p = src.find("\r\n"); p != std::string::npos;
+         p = src.find("\r\n", p)) {
+        src.replace(p, 2, "\n");
+    }
+    const size_t replay =
+        src.find("for (const std::string& opt : recognised_options)");
+    CHECK(replay != std::string::npos);
+    const size_t decl = src.find("const size_t dialog_option_start =");
+    CHECK(decl != std::string::npos);
+    if (replay == std::string::npos || decl == std::string::npos) {
+        return;
+    }
+    CHECK(decl > replay);
+    const std::string suffix = src.substr(decl, 600);
+    CHECK(suffix.find("dialog_option_start") != std::string::npos);
+    CHECK(suffix.find("(chosen.width != 0 && chosen.height != 0) ? 7u : 5u") !=
+          std::string::npos);
+    CHECK(suffix.find("for (size_t k = dialog_option_start; k < "
+                      "dialog_args.size(); ++k)") != std::string::npos);
+    CHECK(suffix.find("args2.push_back(dialog_args[k]);") != std::string::npos);
+    // The dialog suffix must be appended before the re-entered argv is built,
+    // so the parser sees it last.
+    const size_t argv2 = src.find("std::vector<char*> argv2;", decl);
+    const size_t push = src.find("args2.push_back(dialog_args[k]);", decl);
+    CHECK(argv2 != std::string::npos);
+    CHECK(push != std::string::npos);
+    if (argv2 != std::string::npos && push != std::string::npos) {
+        CHECK(push < argv2);
+    }
 }

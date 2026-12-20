@@ -57,13 +57,16 @@ Renderer RendererFromEnvironment() {
     char* value = nullptr;
     size_t len = 0;
     if (_dupenv_s(&value, &len, "RTSC_RENDER") != 0 || value == nullptr) {
-        return Renderer::kGdi;
+        // D2D is the default presenter; only the explicit "gdi" token opts
+        // back into the GDI path.
+        return Renderer::kD2d;
     }
     const Renderer renderer = ParseRenderer(value);
     std::free(value);
     return renderer;
 #else
-    return Renderer::kGdi;
+    // Environment probing is MSVC-only today; the default presenter is D2D.
+    return Renderer::kD2d;
 #endif
 }
 

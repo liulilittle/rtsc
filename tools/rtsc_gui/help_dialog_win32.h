@@ -19,16 +19,28 @@ class PendingCommandQueue;
 
 namespace rtsc::gui {
 
-// Shows the modal about/help dialog. `parent` may be nullptr. `version` is the
-// full version line (e.g. "rtsc_gui 0.1.0"). The dialog owns no state: it is
-// built from the strings passed in, so it can be exercised without a client.
+// MODELESS help/about dialog. Opening returns an opaque handle immediately;
+// the render loop pumps it every frame with PumpHelpDialog, and the session
+// (network pump, rendering, automation commands) keeps running underneath --
+// the client must not freeze while the box is open. `parent` may be nullptr.
+// `version` is the full version line (e.g. "rtsc_gui 0.1.0"). The dialog owns
+// no state: it is built from the strings passed in, so it can be exercised
+// without a client.
 //
-// `commands` is the in-process debug channel's queue. The dialog owns the
-// message loop while it is up, so it must answer that queue itself: otherwise
-// the render loop is not running and every debug request times out with "ui
-// thread did not answer" for as long as the dialog stays open. State-changing
-// commands are refused honestly while a modal dialog owns the loop.
-void ShowHelpDialog(void* parent, const char* version,
-                    rtsc::debug::PendingCommandQueue* commands);
+// `commands` is the in-process debug channel's queue. While the dialog is up
+// the render loop keeps running (it pumps the dialog), so the normal debug
+// answer path stays live; the dialog answers its own queued commands from its
+// pump.
+void* OpenHelpDialog(void* parent, const char* version,
+                     rtsc::debug::PendingCommandQueue* commands);
+
+// Drives an open help dialog: dispatches its queued window messages. Returns
+// true while the dialog is still open (the caller keeps pumping), false once
+// it was dismissed (the caller then calls CloseHelpDialog). Must be called
+// with the handle returned by OpenHelpDialog.
+bool PumpHelpDialog(void* handle);
+
+// Destroys an open help dialog. Safe on a null handle. Close is idempotent.
+void CloseHelpDialog(void* handle);
 
 }  // namespace rtsc::gui

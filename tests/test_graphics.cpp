@@ -7629,8 +7629,12 @@ RTSC_TEST(graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band) {
         CHECK(a <= s * 1.6);
     }
 #else
-    SkipTest("graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band",
-             "requires NDEBUG");
+// This branch compiles only in Debug builds (NDEBUG is unset), where the
+// timing budget is not meaningful; report the skip without needing the
+// per-file SkipTest helper some other suites define.
+std::printf("  SKIP %s: %s\n",
+            "graphics_auto_banding_does_not_lose_to_serial_on_a_wide_short_band",
+            "requires NDEBUG");
 #endif  // NDEBUG
 }
 

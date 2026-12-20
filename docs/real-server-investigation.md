@@ -6,7 +6,7 @@
 
 - 服务器：`192.168.1.7:3389`（Windows 11 22H2，机器名 `DESKTOP-5BFDKO3`）
 - 客户端：`F:\rtsc`（RTSC，C++ 跨平台 RDP 客户端）
-- 账号（用户提供）：`MicrosoftAccount\windowsvipcuv@live.cn`，密码 `yy520o!`
+- 账号（用户提供）：`MicrosoftAccount\windowsvipcuv@live.cn`，密码 `<REDACTED>`
 - 观察：`net user windowsvipcuv` 无输出 → 该账号是 **Microsoft Account，不在本地 SAM**；服务器需**联网**校验 MSA。
   `net localgroup "Remote Desktop Users"` → 成员为空。
 
@@ -35,7 +35,7 @@ FAILED: CredSSP error: server reported an error (ntstatus 0xC000006D)
 
 ## 4. 已排除的凭据假设
 
-- `o` vs `0`（字母/数字歧义）：`yy520o!` 与 `yy5200!` **均** `0xC000006D`。
+- `o` vs `0`（字母/数字歧义）：`<REDACTED>` 与 `<REDACTED>` **均** `0xC000006D`。
 - 域格式：空域 → `NTLMv2 computation failed`；`MicrosoftAccount` → `0xC000006D`（域格式正确）。
 - OS 级 NTLM：`net use` → 1326（**独立于 rtsc**）。
 

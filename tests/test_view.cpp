@@ -2669,6 +2669,41 @@ RTSC_TEST(reconnect_schedule_backs_off_and_gives_up) {
     CHECK_EQ(s.NextDelayMs(), 0);
 }
 
+// A reconnect that "succeeded" for only moments must not reset the backoff to
+// 0 ms. Each reconnect attempt lands a fresh session on the peer, so a server
+// that rejects every session would otherwise be hammered with a 0-ms
+// reconnect storm that fills its console slots (observed against a busy
+// remote host: every fast drop was followed by "waiting 0 ms before attempt
+// 1"). The unstable reset keeps the counter high enough that the next delay
+// is a real backoff.
+RTSC_TEST(reconnect_schedule_unstable_reset_keeps_a_backoff_floor) {
+    rtsc::client::ReconnectSchedule s;
+    // Simulate several rejects: 0, 1s, 2s, 4s.
+    CHECK_EQ(s.NextDelayMs(), 0);
+    CHECK_EQ(s.NextDelayMs(), 1000);
+    CHECK_EQ(s.NextDelayMs(), 2000);
+    CHECK_EQ(s.NextDelayMs(), 4000);
+    // A session then "connected" but died immediately -- unstable reset.
+    s.Reset(false);
+    // The counter was not cleared: attempts keep their backoff value instead
+    // of starting the storm over.
+    CHECK(s.attempts() > 0u);
+    CHECK(s.NextDelayMs() != 0);
+}
+
+RTSC_TEST(reconnect_schedule_exhausts_across_unstable_resets) {
+    rtsc::client::ReconnectSchedule s;
+    int d = 0;
+    unsigned cycles = 0;
+    while (cycles < 20 && (d = s.NextDelayMs()) >= 0) {
+        ++cycles;
+        s.Reset(false);
+    }
+    CHECK(d < 0);
+    CHECK(s.exhausted());
+    CHECK_EQ(cycles, rtsc::client::ReconnectSchedule::kMaxAttempts);
+}
+
 // A scaled frame is split into destination-row bands and rendered on up to 16
 // threads whenever the dirty rectangle is big enough (kParallelMinPixels). Each
 // band owns a disjoint row range, so the result must be byte-identical to a

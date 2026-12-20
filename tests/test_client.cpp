@@ -456,6 +456,32 @@ RTSC_TEST(client_send_input_without_flag_keeps_old_contract) {
     CHECK_EQ(t.writes, 1);
 }
 
+// batch1048 defect2: SendApplicationPdu returns empty when the reconnection
+// has not yet reattached the MCS user/I/O channel ids (user_channel==0 or
+// io_channel_id_==0). In that window SendPdu returned true on the empty wire,
+// so the GUI's CDP/window input paths did ++input_sends/++input_forwarded and
+// reported "sent" while zero bytes reached the server. Mirroring the batch377
+// SendChannelPdu triage, a dropped-before-wire input must be counted and must
+// NOT be reported as encoded (the flag the GUI uses to gate its counters).
+RTSC_TEST(client_send_input_wire_empty_is_counted_and_not_reported_encoded) {
+    Client c(MakeDriver(), 16, 16);
+    // Deliberately do NOT SetChannelIdsForTest: both channel ids stay 0, the
+    // exact guard that makes ConnectionDriver::SendApplicationPdu return {}.
+    ScriptedTransport t;
+    InputEvent k;
+    k.kind = InputEvent::Kind::kKey;
+    k.scancode = 0x1E;
+    std::string error;
+    bool encoded = true;
+    CHECK(c.SendInput(t, k, error, &encoded));  // drop is not a transport failure
+    // No bytes reached the transport.
+    CHECK_EQ(t.writes, 0);
+    // But it must be observable as a drop, and must not be presented to the
+    // caller as a successful injection (encoded==true would inflate counters).
+    CHECK(!encoded);
+    CHECK(c.input_wire_empty_count() > 0);
+}
+
 RTSC_TEST(client_encodes_mouse_button) {
     Client c(MakeDriver(), 16, 16);
     InputEvent b;
@@ -1590,6 +1616,24 @@ RTSC_TEST(client_send_input_uses_slow_path_without_fastpath_capability) {
     CHECK_EQ(p[12], static_cast<uint8_t>(0x1E));  // keyCode
 }
 
+// The outbound-byte counter must reflect every PDU Client::SendPdu writes to
+// the transport. It previously accumulated only in Client::Pump (the receive
+// path's resposes), so an operator reading outbound_bytes_total saw 0 after
+// sending input even though the wire carried it -- "input_events_sent=1,
+// outbound=0" looked like the input was dropped when it was only miscounted.
+RTSC_TEST(client_send_pdu_counts_outbound_bytes) {
+    Client c(MakeDriver(), 16, 16);
+    c.driver().SetChannelIdsForTest(0x03EA, 1003);
+    ScriptedTransport t;
+    InputEvent k;
+    k.kind = InputEvent::Kind::kKey;
+    k.scancode = 0x1E;
+    std::string error;
+    CHECK_EQ(c.outbound_bytes_total(), static_cast<size_t>(0));
+    CHECK(c.SendInput(t, k, error));
+    CHECK_EQ(c.outbound_bytes_total(), t.last_write.size());
+}
+
 // batch473: the input round-trip closes on the first inbound byte after a send.
 // The flags must not survive a reconnect -- an outstanding write belongs to the
 // dropped session, and counting the new session's first byte as its answer would
@@ -2149,6 +2193,47 @@ RTSC_TEST(client_pump_drain_reports_whether_it_reached_idle) {
     // keep working unchanged.
     BurstThenIdleTransport optional(3);
     CHECK_EQ(c.PumpDrain(optional, error), 3);
+}
+
+// A server that streams graphics continuously keeps every Read carrying data,
+// so the drain only ever ends on its read budget -- and a large budget (the
+// full-surface frame allowance, up to 8192 reads) can take hundreds of
+// milliseconds of decoding before the render loop's message pump runs again.
+// During that time the Win32 window dispatches nothing: menus, clicks and
+// keystrokes queue up behind the decode and the window looks frozen. The
+// time budget bounds one drain's wall clock; the caller passes one so the UI
+// thread regains control at a fixed cadence regardless of how fast the peer
+// streams.
+RTSC_TEST(client_pump_drain_stops_on_time_budget) {
+    class SlowAlwaysDataTransport final : public rtsc::net::Transport {
+     public:
+        int reads = 0;
+        int Read(uint8_t* buf, size_t size) override {
+            ++reads;
+            Sleep(5);
+            if (size == 0) return 0;
+            buf[0] = 0;
+            return 1;
+        }
+        bool Write(const uint8_t*, size_t) override { return true; }
+        void Close() override {}
+    };
+
+    Client c(MakeDriver(), 8, 8);
+    c.driver().Start();
+    std::string error;
+    SlowAlwaysDataTransport slow;
+    bool idle = true;
+    // 6 reads at 5 ms each = ~30 ms of drain; the 12 ms budget must cut in
+    // well before the read budget (1024) is exhausted. The exact count varies
+    // under scheduler load (Sleep(5) overshoots), so we only pin it: nonzero,
+    // far below the read budget, and not idle (the peer is still busy).
+    const int pumped = c.PumpDrain(slow, error, &idle, 1024, 12);
+    CHECK(pumped >= 1);
+    CHECK(pumped <= 4);
+    CHECK(slow.reads >= 1);
+    CHECK(slow.reads <= 6);
+    CHECK(!idle);
 }
 
 int main() { return ::rtsc::test::run_all("rtsc_client_tests"); }

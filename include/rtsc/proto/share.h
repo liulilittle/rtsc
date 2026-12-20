@@ -315,4 +315,13 @@ struct SuppressOutputPdu {
 // an ordinary session disconnect; anything else reports "unknown error".
 const char* SetErrorInfoText(uint32_t error_info);
 
+// True when reconnecting with the same client configuration cannot recover
+// and would only repeat the server's rejection. v1 recognises only
+// ERRINFO_GRAPHICSSUBSYSTEMFAILED (0x0000112F), proven in the field; add
+// codes one at a time with their own red evidence, never a range check.
+bool SetErrorInfoStopsReconnect(uint32_t error_info);
+
+// Operator-facing advice for a terminal code; empty for retryable codes.
+const char* SetErrorInfoReconnectAdvice(uint32_t error_info);
+
 }  // namespace rtsc::proto

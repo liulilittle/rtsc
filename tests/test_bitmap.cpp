@@ -317,6 +317,10 @@ RTSC_TEST(raw_bitmap_32bpp_decodes_without_a_staging_copy) {
 // and require the median to stay under a bound. It is a throughput assertion,
 // not a timing printout, so a regression in the decoder fails the suite instead
 // of merely showing up in a benchmark nobody reads.
+// The budget is only meaningful in an optimised Release build: a Debug build
+// (no NDEBUG) decodes at a fraction of the speed and must not fail the suite
+// on wall-clock. Guarded exactly like the graphics banding budget test.
+#ifdef NDEBUG
 RTSC_TEST(raw_32bpp_decode_stays_within_the_throughput_budget) {
     constexpr uint16_t kWidth = 1920;
     constexpr uint16_t kHeight = 1080;
@@ -361,6 +365,13 @@ RTSC_TEST(raw_32bpp_decode_stays_within_the_throughput_budget) {
     // specific best case.
     CHECK(median < 4.0);
 }
+#else  // !NDEBUG
+RTSC_TEST(raw_32bpp_decode_stays_within_the_throughput_budget) {
+    std::printf("  SKIP %s: %s\n",
+                "raw_32bpp_decode_stays_within_the_throughput_budget",
+                "requires NDEBUG");
+}
+#endif  // NDEBUG
 
 // The wire is bottom-up; a decoder that forgot to flip would still produce a
 // plausible-looking frame. Check the corners of the same 1920x1080 shape so the

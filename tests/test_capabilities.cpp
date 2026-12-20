@@ -1070,7 +1070,13 @@ RTSC_TEST(bitmap_codecs_roundtrip_nscodec) {
     // [MS-RDPBCGR] 2.2.7.2.10.1.1: NSCodec MUST use codecID 0x01.
     CHECK_EQ(codecs.codecs[0].codec_id, static_cast<uint8_t>(0x01));
     CHECK(codecs.codecs[0].properties ==
-          std::vector<uint8_t>({0x01, 0x01, 0x07}));
+          std::vector<uint8_t>({0x00, 0x01, 0x07}));
+    // [MS-RDPNSC] 2.2.1 named bit semantics: fAllowDynamicFidelity=FALSE (0),
+    // fAllowSubsampling=TRUE (1) and colorLossLevel=7 are retained.
+    CHECK_EQ(codecs.codecs[0].properties.size(), static_cast<size_t>(3));
+    CHECK_EQ(codecs.codecs[0].properties[0], static_cast<uint8_t>(0x00));
+    CHECK_EQ(codecs.codecs[0].properties[1], static_cast<uint8_t>(0x01));
+    CHECK_EQ(codecs.codecs[0].properties[2], static_cast<uint8_t>(0x07));
 }
 
 RTSC_TEST(bitmap_codecs_rejects_truncated) {
@@ -1099,6 +1105,12 @@ bool found = false;
         CHECK_EQ(codecs.codecs.size(), static_cast<size_t>(1));
         CHECK(codecs.codecs[0].is_nscodec());
         CHECK_EQ(codecs.codecs[0].codec_id, static_cast<uint8_t>(0x01));
+        // [MS-RDPNSC] 2.2.1: fAllowDynamicFidelity=0, fAllowSubsampling=1,
+        // colorLossLevel=7 in the default advertised capability set.
+        CHECK_EQ(codecs.codecs[0].properties.size(), static_cast<size_t>(3));
+        CHECK_EQ(codecs.codecs[0].properties[0], static_cast<uint8_t>(0x00));
+        CHECK_EQ(codecs.codecs[0].properties[1], static_cast<uint8_t>(0x01));
+        CHECK_EQ(codecs.codecs[0].properties[2], static_cast<uint8_t>(0x07));
         found = true;
     }
     CHECK(found);

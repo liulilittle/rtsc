@@ -511,11 +511,12 @@ bool Client::Pump(net::Transport& transport, std::string& error) {
 }
 
 int Client::PumpDrain(net::Transport& transport, std::string& error,
-                      bool* reached_idle, int max_reads) {
+                      bool* reached_idle, int max_reads, int time_budget_ms) {
     error.clear();
     if (reached_idle != nullptr) *reached_idle = true;
     if (max_reads <= 0) return 0;
     int with_data = 0;
+    const auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < max_reads; ++i) {
         const size_t data_before = pump_data_calls_;
         if (!Pump(transport, error)) return -1;
@@ -526,6 +527,20 @@ int Client::PumpDrain(net::Transport& transport, std::string& error,
             return with_data;
         }
         ++with_data;
+        // A peer that streams without pause must not monopolise the caller:
+        // the UI thread runs its message pump between drain calls, and a
+        // drain that decodes for hundreds of milliseconds freezes the window
+        // behind it (menus/clicks queue up and look dead). The time budget
+        // yields control back at a fixed cadence; `reached_idle` stays false
+        // because the socket is still busy, so the caller keeps pumping next
+        // iteration instead of presenting a partial picture.
+        if (time_budget_ms > 0 &&
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start)
+                    .count() >= time_budget_ms) {
+            if (reached_idle != nullptr) *reached_idle = false;
+            return with_data;
+        }
     }
     // The budget ran out with the last read still carrying data, so more may be
     // queued. Reporting "idle" here would let the caller present a picture that
@@ -799,18 +814,35 @@ std::vector<uint8_t> Client::EncodeSlowPathPauseKey() const {
 }
 
 bool Client::SendPdu(net::Transport& transport,
-                     const std::vector<uint8_t>& pdu, std::string& error) {
+                     const std::vector<uint8_t>& pdu, std::string& error,
+                     bool* dropped) {
     if (pdu.empty()) return true;
     // Post-active input is application data on the secured transport. Under
     // TLS the driver's security layer wraps it; under Standard RDP Security
     // the driver puts it inside an MCS Send Data Request and applies RC4.
     const auto wire = driver_.SendApplicationPdu(pdu);
-    if (wire.empty()) return true;
+    if (wire.empty()) {
+        // batch1048 defect2: the driver refuses the PDU before the wire when a
+        // reconnect has not yet reattached the MCS user/I/O channel ids. Count
+        // the silent drop and report it to SendInput so the caller does not
+        // inflate its "sent" counters. Mirrors SendChannelPdu's wire_empty
+        // triage (batch377). Still returns true: a drop is not a write failure.
+        ++input_wire_empty_count_;
+        if (dropped != nullptr) *dropped = true;
+        return true;
+    }
+    if (dropped != nullptr) *dropped = false;
     if (!transport.Write(wire.data(), wire.size())) {
         error = "input write failed";
         return false;
     }
+    outbound_bytes_total_ += wire.size();
     return true;
+}
+
+bool Client::SendPdu(net::Transport& transport,
+                     const std::vector<uint8_t>& pdu, std::string& error) {
+    return SendPdu(transport, pdu, error, nullptr);
 }
 
 bool Client::SendInput(net::Transport& transport, const ui::InputEvent& ev,
@@ -836,8 +868,15 @@ bool Client::SendInput(net::Transport& transport, const ui::InputEvent& ev,
         driver_.server_supports_fastpath_input()
             ? fast
             : (slow_wire = EncodeSlowPathInput(ev));
-    if (encoded != nullptr) *encoded = !pdu.empty();
-    return SendPdu(transport, pdu, error);
+    // batch1048 defect2: encoded must mean "actually written to the wire", not
+    // merely "produced a PDU". During a reconnect the driver can refuse the
+    // PDU (no user/I/O channel ids) and SendPdu drops it before the transport;
+    // report that as encoded=false so the GUI's counter gating does not claim
+    // the input was sent.
+    bool dropped = false;
+    const bool ok = SendPdu(transport, pdu, error, &dropped);
+    if (encoded != nullptr) *encoded = !pdu.empty() && !dropped;
+    return ok;
 }
 
 bool Client::SendChannelPdu(net::Transport& transport, uint16_t channel_id,

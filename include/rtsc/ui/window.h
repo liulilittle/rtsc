@@ -386,6 +386,22 @@ class Window {
     virtual void SetFullscreen(bool on) { (void)on; }
     virtual bool fullscreen() const { return false; }
 
+    // Requests that the fullscreen toggle be applied on a LATER message-pump
+    // iteration, never synchronously inside the caller's WM_COMMAND/TrackPopupMenu
+    // dispatch stack. Entering/leaving fullscreen swaps the menu/style
+    // (SetMenu(nullptr) + WS_POPUP) and re-enters the window message machinery;
+    // doing that while a popup menu is still dispatching can land the window on
+    // WM_CLOSE and exit the process. The default is a no-op (headless/X11/Wayland
+    // have no such re-entrancy); the Win32 backend posts a self-message.
+    virtual void RequestFullscreenToggle() {}
+
+    // Drains all fullscreen-toggle requests accumulated since the last pump
+    // and returns how many were pending (0 when none). The front-end applies
+    // one toggle per returned request, so N requests in one frame produce N
+    // toggles and never coalesce into one. Default 0 so other backends need
+    // not act.
+    virtual int PumpFullscreenToggleRequest() { return 0; }
+
     // True while the fullscreen connection bar is shown (Win32). The bar is a
     // client-side overlay: it reveals at the top edge, auto-hides, and its
     // buttons (pin/minimize/close) are handled locally. The default is false

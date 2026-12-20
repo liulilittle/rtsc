@@ -22,6 +22,7 @@
 #include "rtsc/clipboard/drop_files.h"
 #include "window_win32_d2d.h"
 #include "connection_bar_glyphs.h"
+#include "menu_tick_glyph.h"
 #include "win32_frame_theme.h"
 
 #if defined(_WIN32)
@@ -38,6 +39,7 @@
 #include <cstring>
 #include <climits>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <memory>
 #include <string>
@@ -92,6 +94,13 @@ constexpr COLORREF kBorderColor = RGB(0x2A, 0x2A, 0x2A);
 
 // Per-window pointer, set with SetWindowLongPtr in WM_NCCREATE.
 constexpr const char* kProp = "rtsc_window";
+
+// Deferred fullscreen toggle. A popup menu's WM_COMMAND is dispatched while
+// TrackPopupMenu is still on the stack; applying SetMenu(nullptr)+WS_POPUP right
+// there re-enters the menu/window message machinery and can end on WM_CLOSE.
+// The command is instead posted to this self-message and consumed by a later
+// PollEvent iteration, well clear of the popup dispatch stack.
+constexpr UINT kDeferredFullscreenToggle = WM_APP + 1;
 
 // Menu command ids. These become InputEvent::kUiCommand values and are never
 // forwarded to the server. The zoom presets are kMenuZoomBase + index.
@@ -398,6 +407,12 @@ class Win32Window final : public Window {
         // connection bar). The remote surface keeps its 1:1 pixel contract.
         bar_ = ConnectionBar(DpiScaledBarConfig(WindowDpi(hwnd_)));
         ShowWindow(hwnd_, SW_SHOW);
+        // The connection dialog is ownerless, so its teardown cannot hand the
+        // foreground back to this process. Without this, the session window can
+        // stay behind the previous foreground application and the user's first
+        // physical click lands there instead of the remote surface. Best-effort:
+        // Windows may refuse when the caller is not allowed to steal focus.
+        SetForegroundWindow(hwnd_);
         UpdateWindow(hwnd_);
         // The dark title bar, caption text and border match the connection
         // dialog. Every attribute call is best-effort: Windows 10 builds that
@@ -561,6 +576,26 @@ class Win32Window final : public Window {
     }
 
     bool fullscreen() const override { return fullscreen_; }
+
+    // Queue the toggle on a self-message so the SetMenu(nullptr)/WS_POPUP swap
+    // happens on a later message-pump iteration, never inside the TrackPopupMenu
+    // WM_COMMAND dispatch stack that can otherwise fall through to WM_CLOSE.
+    void RequestFullscreenToggle() override {
+        if (hwnd_ == nullptr) return;
+        PostMessageW(hwnd_, kDeferredFullscreenToggle, 0, 0);
+    }
+
+    // Called from PollEvent after the message pump has drained. Returns the
+    // number of posted requests accumulated since the last pump and resets the
+    // count to zero, so N requests dispatched in one frame produce N toggles;
+    // the front-end applies one toggle per returned request and refreshes the
+    // shared menu state / view. A plain bool would coalesce two rapid F11s
+    // into one toggle and strand the window in fullscreen (D-1).
+    int PumpFullscreenToggleRequest() override {
+        const int count = fullscreen_toggle_count_;
+        fullscreen_toggle_count_ = 0;
+        return count;
+    }
 
     // Requests the dark title bar, the dialog's caption and border colours and
     // Windows 11 rounded corners (square while maximized or fullscreen). Every
@@ -747,6 +782,7 @@ class Win32Window final : public Window {
     void Close() override {
         ReleaseHeldKeys();
         ReleaseHeldButtons();
+        fullscreen_toggle_count_ = 0;
         if (hwnd_ != nullptr) {
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
@@ -763,6 +799,9 @@ class Win32Window final : public Window {
     // handled, so WndProc must not also call DefWindowProc for it.
     bool OnNativeMessage(UINT msg, WPARAM wp, LPARAM lp) {
         switch (msg) {
+            case kDeferredFullscreenToggle:
+                ++fullscreen_toggle_count_;
+                return true;
             case WM_MEASUREITEM:
                 MeasureOwnedItem(hwnd_,
                                  reinterpret_cast<MEASUREITEMSTRUCT*>(lp));
@@ -772,8 +811,20 @@ class Win32Window final : public Window {
                               reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
                 return true;
             case WM_CLOSE:
+                // Attribution log: a fullscreen menu click that exits the
+                // process leaves no dump (graceful PostQuitMessage). Print the
+                // message source and window state so a real click can be
+                // correlated with a console capture. Kept in all builds: one
+                // line per window close, negligible cost.
+                std::printf("win32: WM_CLOSE hwnd=%p wp=%llu lp=%lld "
+                            "fullscreen=%d bar_visible=%d\n",
+                            reinterpret_cast<void*>(hwnd_),
+                            static_cast<unsigned long long>(wp),
+                            static_cast<long long>(lp), fullscreen_ ? 1 : 0,
+                            bar_.visible() ? 1 : 0);
                 ReleaseHeldKeys();
                 ReleaseHeldButtons();
+                fullscreen_toggle_count_ = 0;
                 closed_ = true;
                 // DefWindowProc below destroys the window; drop the handle now
                 // so the destructor's Destroy() does not re-issue
@@ -933,6 +984,16 @@ class Win32Window final : public Window {
                 // locally: the remote never sees the ESC that ended our own
                 // fullscreen transition.
                 if (vk == VK_ESCAPE && fullscreen_ &&
+                    (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)) {
+                    PushCommand(kCmdToggleFullscreen);
+                    return true;
+                }
+                // F11 is the mstsc fullscreen toggle. It must never reach the
+                // remote (the remote would see a bare F11 keypress), so it is
+                // consumed and raised as the same command the View menu item
+                // and the restore button use. Both directions work: F11 enters
+                // windowed fullscreen and leaves it again.
+                if (vk == VK_F11 &&
                     (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)) {
                     PushCommand(kCmdToggleFullscreen);
                     return true;
@@ -1544,7 +1605,6 @@ class Win32Window final : public Window {
     // exactly that on the connection bar). The band that satisfies both at once
     // is narrow -- luminance 0.1415 to 0.1640 -- and this tone sits inside it.
     static constexpr COLORREF MenuHot() { return RGB(0x66, 0x6E, 0x80); }
-    static constexpr const wchar_t* kMenuTick = L"\u2713";
 
     // One owner-drawn entry. The HMENU stores this pointer as its item data, so
     // the record must not move: unique_ptr keeps each one at a stable address.
@@ -1708,7 +1768,7 @@ class Win32Window final : public Window {
             // starts at the item's left edge rather than at an invented inset.
             RECT tick = r;
             tick.right = text_rect.left;
-            DrawTextW(dis->hDC, kMenuTick, -1, &tick,
+            DrawTextW(dis->hDC, rtsc::ui::kMenuTickGlyph, -1, &tick,
                       DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         }
         DrawTextW(dis->hDC, item->label.c_str(), -1, &text_rect,
@@ -2318,6 +2378,11 @@ class Win32Window final : public Window {
     int wheel_accum_h_ = 0;
     bool pause_down_ = false;
     bool fullscreen_ = false;
+    // Incremented once per dispatched kDeferredFullscreenToggle self-message;
+    // drained to zero by PumpFullscreenToggleRequest from the main loop, off
+    // the popup stack. A count (not a bool) keeps N same-frame requests as N
+    // separate toggles; Close() resets it so none leak into a new session.
+    int fullscreen_toggle_count_ = 0;
     ConnectionBar bar_;
     RECT saved_rect_{};
     LONG_PTR saved_style_ = 0;

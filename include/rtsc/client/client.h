@@ -202,7 +202,8 @@ class Client {
     // picture, which is exactly the tear this method exists to avoid; the caller
     // must keep pumping (and must not present) until idle.
     int PumpDrain(net::Transport& transport, std::string& error,
-                  bool* reached_idle = nullptr, int max_reads = 512);
+                  bool* reached_idle = nullptr, int max_reads = 512,
+                  int time_budget_ms = 0);
 
     // Encodes a window input event as a Fast-Path input PDU.
     std::vector<uint8_t> EncodeInput(const ui::InputEvent& ev) const;
@@ -448,6 +449,18 @@ size_t dropped_extended_button_count() const noexcept {
         return channel_write_ok_count_;
     }
 
+    // batch1048 defect2: outbound input triage, mirroring the channel counters
+    // above. SendApplicationPdu can refuse an input PDU before the wire when a
+    // reconnect has not yet reattached the MCS user/I/O channel ids; SendPdu
+    // previously returned true on the resulting empty wire, so the GUI counted
+    // the event as sent while zero bytes reached the server. This monotonic
+    // counter makes that silent drop observable, and SendInput clears its
+    // `encoded` flag on the same path so callers that gate "sent" counters on
+    // `encoded` stop inflating them.
+    size_t input_wire_empty_count() const noexcept {
+        return input_wire_empty_count_;
+    }
+
  private:
     // Applies one inbound post-session PDU (Fast-Path or slow-path).
     void OnSessionPdu(const std::vector<uint8_t>& pdu);
@@ -460,8 +473,12 @@ size_t dropped_extended_button_count() const noexcept {
 
     // Wraps `pdu` in the security layer and writes it to `transport`. Returns
     // false with `error` set on a write failure. An empty PDU is not sent.
+    // batch1048: the `dropped` out-param, when non-null, reports that the
+    // driver refused the PDU before the wire (see input_wire_empty_count()).
     bool SendPdu(net::Transport& transport, const std::vector<uint8_t>& pdu,
                  std::string& error);
+    bool SendPdu(net::Transport& transport, const std::vector<uint8_t>& pdu,
+                 std::string& error, bool* dropped);
 
     security::ConnectionDriver driver_;
     GraphicsPipeline graphics_;
@@ -533,6 +550,8 @@ size_t dropped_extended_button_count() const noexcept {
     size_t channel_wire_empty_count_ = 0;
     size_t channel_write_failed_count_ = 0;
     size_t channel_write_ok_count_ = 0;
+    // batch1048 defect2: see input_wire_empty_count() above.
+    size_t input_wire_empty_count_ = 0;
 };
 
 }  // namespace rtsc::client

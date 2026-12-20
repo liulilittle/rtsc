@@ -1307,6 +1307,26 @@ foreach(host_cli_case IN ITEMS help refuse_no_enhanced refuse_any_credentials
                      -DCASE=${host_cli_case}
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/host_cli_check.cmake)
 endforeach()
+
+# rtsc_gui also owns its own main(), so its command line is driven as a
+# process. These cases pin the dialog-emitted --no-microphone/--no-camera
+# switches (before batch1060 the front-end rejected them with exit 2), the
+# positive toggle forms, and the --relay error text.
+if(WIN32)
+    foreach(gui_cli_case IN ITEMS no_camera_help no_microphone_help
+                                   no_audio_help
+                                   microphone_camera_positive_forms
+                                   clipboard_audio_positive_forms
+                                   relay_bad_port
+                                   usb_spec_bare_rejected)
+        add_test(NAME gui_cli_${gui_cli_case}
+                 COMMAND ${CMAKE_COMMAND}
+                         -DGUI=$<TARGET_FILE:rtsc_gui>
+                         -DCASE=${gui_cli_case}
+                         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/gui_cli_check.cmake)
+    endforeach()
+endif()
 if(WIN32)
     add_test(NAME desktop_gdi COMMAND rtsc_desktop_gdi_tests)
 endif()

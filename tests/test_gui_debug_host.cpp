@@ -32,6 +32,7 @@ DebugSnapshot MakeSnapshot() {
     s.fit = true;
     s.frames_rendered = 42;
     s.loop_iterations = 1000;
+    s.frame_open_block_count = 3;
     s.input_events_sent = 7;
     s.dirty_left = 10;
     s.dirty_top = 20;
@@ -46,6 +47,11 @@ DebugSnapshot MakeSnapshot() {
 }  // namespace
 
 RTSC_TEST(gui_debug_state_reports_the_mode_controls) {
+    // The mode controls (fullscreen, Windows-key routing, smart card) are
+    // kUiCommand items: their only observable effect is the state they flip. A
+    // "state" reply that omits them makes those menu items unverifiable -- an
+    // operator can inject the command, see "injected":1, and still have no way
+    // to tell a working control from one that silently dropped the command.
     // The mode controls (fullscreen, Windows-key routing, smart card) are
     // kUiCommand items: their only observable effect is the state they flip. A
     // "state" reply that omits them makes those menu items unverifiable -- an
@@ -84,7 +90,16 @@ RTSC_TEST(gui_debug_state_reports_every_field) {
     CHECK(out.find("\"fit\":true") != std::string::npos);
     CHECK(out.find("\"frames_rendered\":42") != std::string::npos);
     CHECK(out.find("\"loop_iterations\":1000") != std::string::npos);
+    // D6: frame-open blocks are distinct from "no frame presented": a
+    // frame-incomplete present is the tear, and a non-zero block count must be
+    // observable so an operator can tell the gate from a stuck pipeline.
+    CHECK(out.find("\"frame_open_block_count\":3") != std::string::npos);
     CHECK(out.find("\"input_events_sent\":7") != std::string::npos);
+    // D7: the input framing (fast-path vs slow-path) is a wire-format decision
+    // made by the client from the server's advertised capabilities. Reporting
+    // it lets an operator explain a 0x10CA/UNKNOWNPDUTYPE server reject: if
+    // fast-path is not advertised the client must send slow-path TS_INPUT_PDU.
+    CHECK(out.find("\"fastpath_input_supported\":false") != std::string::npos);
     // batch526: capability-gated input drops are invisible unless the snapshot
     // carries them -- an operator would see a silent "clicks do nothing" with no
     // counter to explain it.

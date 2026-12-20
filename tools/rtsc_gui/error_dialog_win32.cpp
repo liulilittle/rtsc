@@ -25,6 +25,11 @@ namespace {
 // Set once at start-up; read from the UI thread only.
 bool g_modal_allowed = true;
 
+// The single modeless error box currently up (see ShowThemedMessage). The
+// render loop pumps it every iteration via PumpOpenErrorDialogs; when it is
+// dismissed the handle is cleared here so a stale pointer never dangles.
+void* g_active_error = nullptr;
+
 constexpr const wchar_t* kClassName = L"RtscErrorDialog";
 
 // The connection dialog's palette, so a failure report belongs to the same
@@ -71,13 +76,15 @@ RECT ToRect(const ErrorDialogRect& r) {
     return out;
 }
 
-// State shared with the window procedure. The dialog is modal, so one
-// instance per call is enough; the pointer travels through GWLP_USERDATA.
+// State shared with the window procedure. The dialog is modeless: the state
+// is heap-allocated for the life of the box, the pointer travels through
+// GWLP_USERDATA, and CloseErrorDialog frees it after destroying the window.
 struct DialogState {
     const char* title = "";
     std::string detail;
     bool warning = false;
     int dpi = 96;
+    HWND hwnd = nullptr;
     HFONT title_font = nullptr;
     HFONT body_font = nullptr;
     HFONT button_font = nullptr;
@@ -191,6 +198,7 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT button = ToRect(layout.button);
             if (PtInRect(&button, pt)) {
                 st->done = true;
+                st->hwnd = nullptr;
                 DestroyWindow(hwnd);
             }
             return 0;
@@ -199,17 +207,22 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_SPACE) {
                 if (st != nullptr) {
                     st->done = true;
+                    st->hwnd = nullptr;
                     DestroyWindow(hwnd);
                 }
                 return 0;
             }
             break;
         case WM_CLOSE:
-            if (st != nullptr) st->done = true;
+            if (st != nullptr) {
+                st->done = true;
+                st->hwnd = nullptr;
+            }
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
-            PostQuitMessage(0);
+            // Modeless: no GetMessage loop of our own is running, so nothing
+            // is posted here (a PostQuitMessage would kill the render loop).
             return 0;
         default:
             break;
@@ -233,13 +246,30 @@ void ReportFailure(const char* title, const std::string& detail,
 
 void ShowThemedMessage(const char* title, const std::string& detail,
                        bool warning) {
-    DialogState st;
-    st.title = title != nullptr ? title : "";
-    st.detail = detail;
-    st.warning = warning;
+    // Modeless (batch1045): the dialog must never own the thread. While it is
+    // up the session (network pump, render, automation) keeps running in the
+    // main loop, exactly as the help and connection-info dialogs now do. A
+    // failure reported mid-live-session (screenshot/save/smart-card/input
+    // write) therefore no longer freezes the window.
+    //
+    // At most one error box exists at a time: a newer failure replaces the
+    // current one instead of stacking a second instance.
+    if (g_active_error != nullptr) {
+        CloseErrorDialog(g_active_error);
+        g_active_error = nullptr;
+    }
+    g_active_error = OpenErrorDialog(title, detail, warning);
+}
+
+void* OpenErrorDialog(const char* title, const std::string& detail,
+                      bool warning) {
+    auto* st = new DialogState();
+    st->title = title != nullptr ? title : "";
+    st->detail = detail;
+    st->warning = warning;
 
     const UINT dpi = GetDpiForSystem();
-    st.dpi = static_cast<int>(dpi != 0 ? dpi : 96);
+    st->dpi = static_cast<int>(dpi != 0 ? dpi : 96);
 
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{};
@@ -250,19 +280,20 @@ void ShowThemedMessage(const char* title, const std::string& detail,
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     if (RegisterClassExW(&wc) == 0 &&
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        return;
+        delete st;
+        return nullptr;
     }
 
     // The client size comes from the model, which derived it from the card and
     // the wrapped text. Nothing here re-estimates the text height.
     const ErrorDialogLayout layout = ComputeErrorDialogLayout(detail.c_str(),
-                                                              st.dpi);
+                                                              st->dpi);
     const int client_w = layout.client_width;
     const int client_h = layout.client_height;
 
-    st.title_font = CreateUiFont(-ScaleErrorMetric(17, st.dpi), FW_SEMIBOLD);
-    st.body_font = CreateUiFont(-ScaleErrorMetric(14, st.dpi), FW_NORMAL);
-    st.button_font = CreateUiFont(-ScaleErrorMetric(14, st.dpi), FW_NORMAL);
+    st->title_font = CreateUiFont(-ScaleErrorMetric(17, st->dpi), FW_SEMIBOLD);
+    st->body_font = CreateUiFont(-ScaleErrorMetric(14, st->dpi), FW_NORMAL);
+    st->button_font = CreateUiFont(-ScaleErrorMetric(14, st->dpi), FW_NORMAL);
 
     RECT wr{0, 0, client_w, client_h};
     AdjustWindowRectEx(&wr, WS_CAPTION | WS_SYSMENU | WS_POPUP, FALSE,
@@ -279,29 +310,53 @@ void ShowThemedMessage(const char* title, const std::string& detail,
     HWND hwnd = CreateWindowExW(
         WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, kClassName, L"RTSC",
         WS_CAPTION | WS_SYSMENU | WS_POPUP, x, y, win_w, win_h, nullptr,
-        nullptr, inst, &st);
+        nullptr, inst, st);
     if (hwnd == nullptr) {
-        if (st.title_font != nullptr) DeleteObject(st.title_font);
-        if (st.body_font != nullptr) DeleteObject(st.body_font);
-        if (st.button_font != nullptr) DeleteObject(st.button_font);
-        return;
+        if (st->title_font != nullptr) DeleteObject(st->title_font);
+        if (st->body_font != nullptr) DeleteObject(st->body_font);
+        if (st->button_font != nullptr) DeleteObject(st->button_font);
+        delete st;
+        return nullptr;
     }
+    st->hwnd = hwnd;
 
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
     UpdateWindow(hwnd);
+    return st;
+}
 
-    // Modal message loop: the dialog owns the thread until it is dismissed.
+bool PumpErrorDialog(void* handle) {
+    if (handle == nullptr) return false;
+    auto* st = static_cast<DialogState*>(handle);
     MSG msg;
-    while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    return !st->done;
+}
 
-    if (IsWindow(hwnd)) DestroyWindow(hwnd);
-    if (st.title_font != nullptr) DeleteObject(st.title_font);
-    if (st.body_font != nullptr) DeleteObject(st.body_font);
-    if (st.button_font != nullptr) DeleteObject(st.button_font);
+void CloseErrorDialog(void* handle) {
+    if (handle == nullptr) return;
+    auto* st = static_cast<DialogState*>(handle);
+    if (st->hwnd != nullptr) {
+        DestroyWindow(st->hwnd);
+        st->hwnd = nullptr;
+    }
+    st->done = true;
+    if (st->title_font != nullptr) DeleteObject(st->title_font);
+    if (st->body_font != nullptr) DeleteObject(st->body_font);
+    if (st->button_font != nullptr) DeleteObject(st->button_font);
+    delete st;
+}
+
+void PumpOpenErrorDialogs() {
+    if (g_active_error == nullptr) return;
+    if (!PumpErrorDialog(g_active_error)) {
+        CloseErrorDialog(g_active_error);
+        g_active_error = nullptr;
+    }
 }
 
 }  // namespace rtsc::gui
@@ -324,6 +379,17 @@ void ShowThemedMessage(const char* title, const std::string& detail,
     (void)detail;
     (void)warning;
 }
+
+void* OpenErrorDialog(const char* /*title*/, const std::string& /*detail*/,
+                      bool /*warning*/) {
+    return nullptr;
+}
+
+bool PumpErrorDialog(void* /*handle*/) { return false; }
+
+void CloseErrorDialog(void* /*handle*/) {}
+
+void PumpOpenErrorDialogs() {}
 
 void ReportFailure(const char* title, const std::string& detail,
                    bool warning) {
